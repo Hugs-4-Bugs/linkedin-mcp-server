@@ -99,6 +99,9 @@ import {
   capabilitiesTool,
 } from '../tools/draftTools.js';
 import { SqlDraftStore } from '../drafts/draftStore.js';
+import { UPLOAD_MEDIA_TOOL_SPEC, PUBLISH_WITH_MEDIA_TOOL_SPEC, UploadMediaInputSchema, PublishWithMediaInputSchema, uploadMediaTool, publishWithMediaTool } from '../tools/mediaTools.js';
+import { LinkedInRealMediaProvider } from '../auth/linkedin/realMediaProvider.js';
+import { LinkedInMockMediaProvider } from '../auth/linkedin/mockMediaProvider.js';
 
 const log = createLogger('mcp:server');
 
@@ -128,6 +131,8 @@ export interface AppRuntime {
   postOps: PostOperationStore | SqlPostOperationStore;
   /** Persistent drafts (issue #39); undefined in local memory mode. */
   drafts?: import('../drafts/draftStore.js').SqlDraftStore | undefined;
+  /** Media provider (issue #40) when LINKEDIN_MEDIA_ENABLED. */
+  mediaProvider?: import('../auth/linkedin/mediaProvider.js').LinkedInMediaProvider | undefined;
   /** Per-tenant daily publish budget (application safety limit, ADR-015). */
   publishBudgets: BucketRegistry;
   /** M5: 'postgres' | 'sqlite' | 'in-memory'. */
@@ -171,6 +176,12 @@ export function buildRuntime(config: AppConfig): AppRuntime {
     config.OAUTH_PROVIDER === 'linkedin'
       ? new LinkedInRealProvider()
       : new LinkedInMockProvider();
+  // Batch 2 (issue #40): media lifecycle provider, gated fail-closed.
+  const mediaProvider = config.LINKEDIN_MEDIA_ENABLED
+    ? config.OAUTH_PROVIDER === 'linkedin'
+      ? new LinkedInRealMediaProvider()
+      : new LinkedInMockMediaProvider()
+    : undefined;
   const vaultKey = config.TOKEN_VAULT_KEY ?? generateVaultKey();
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
@@ -188,6 +199,7 @@ export function buildRuntime(config: AppConfig): AppRuntime {
     postOps: new PostOperationStore({
       duplicateWindowMs: config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
     }),
+    mediaProvider,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: 'in-memory',
     authStore: undefined,
@@ -261,6 +273,12 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     config.OAUTH_PROVIDER === 'linkedin'
       ? new LinkedInRealProvider()
       : new LinkedInMockProvider();
+  // Batch 2 (issue #40): media lifecycle provider, gated fail-closed.
+  const mediaProvider = config.LINKEDIN_MEDIA_ENABLED
+    ? config.OAUTH_PROVIDER === 'linkedin'
+      ? new LinkedInRealMediaProvider()
+      : new LinkedInMockMediaProvider()
+    : undefined;
   const vaultKey = config.TOKEN_VAULT_KEY ?? generateVaultKey();
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
@@ -322,6 +340,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     mockProvider: undefined,
     postOps,
     drafts,
+    mediaProvider,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: exec.kind,
     authStore,
@@ -364,6 +383,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     mockProvider: config.OAUTH_PROVIDER === 'mock' ? (provider as LinkedInMockProvider) : undefined,
     postOps,
     drafts,
+    mediaProvider,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: exec.kind,
     authStore,
@@ -393,6 +413,8 @@ function toolContext(runtime: AppRuntime): ToolContext {
     postOps: runtime.postOps,
     // Batch 1 (issue #39): persistent drafts on the request context.
     drafts: runtime.drafts,
+    // Batch 2 (issue #40): media provider on the request context.
+    mediaProvider: runtime.mediaProvider,
     publishBudget: runtime.publishBudgets.for(`publish:${tenant.tenantId}`),
     publishBudgetSql: runtime.publishBudgetSql,
     scheduledPosts: runtime.scheduledPosts,
@@ -571,6 +593,37 @@ function registerProfileTools(server: McpServer, runtime: AppRuntime): void {
 function registerPublishTools(server: McpServer, runtime: AppRuntime): void {
   // per-call ctx: currentTenant() must resolve inside the request's ALS scope
 
+  // ---- Batch 2 (issue #40): official media publishing pipeline ---- //
+  server.registerTool(
+    UPLOAD_MEDIA_TOOL_SPEC.name,
+    {
+      title: UPLOAD_MEDIA_TOOL_SPEC.title,
+      description: UPLOAD_MEDIA_TOOL_SPEC.description,
+      inputSchema: UPLOAD_MEDIA_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(UPLOAD_MEDIA_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(UPLOAD_MEDIA_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, UPLOAD_MEDIA_TOOL_SPEC.name, () =>
+          uploadMediaTool(ctx, UploadMediaInputSchema.parse(args ?? {})))());
+    },
+  );
+  server.registerTool(
+    PUBLISH_WITH_MEDIA_TOOL_SPEC.name,
+    {
+      title: PUBLISH_WITH_MEDIA_TOOL_SPEC.title,
+      description: PUBLISH_WITH_MEDIA_TOOL_SPEC.description,
+      inputSchema: PUBLISH_WITH_MEDIA_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(PUBLISH_WITH_MEDIA_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(PUBLISH_WITH_MEDIA_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, PUBLISH_WITH_MEDIA_TOOL_SPEC.name, () =>
+          publishWithMediaTool(ctx, PublishWithMediaInputSchema.parse(args ?? {})))());
+    },
+  );
   // ---- Batch 1 (issue #39): persistent drafts + capability catalog ---- //
   server.registerTool(
     SAVE_DRAFT_TOOL_SPEC.name,

@@ -87,6 +87,11 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   linkedin_update_draft: 'B',
   linkedin_delete_draft: 'B',
   linkedin_capabilities: 'A',
+  // Batch 2 (issue #40): media upload is a write to the account's asset
+  // library (tier B); media PUBLISHING is publishing (tier C, same as
+  // text publish).
+  linkedin_upload_media: 'B',
+  linkedin_publish_post_with_media: 'C',
   linkedin_preview_post: 'B',
   linkedin_publish_post: 'C',
   linkedin_schedule_post: 'C',

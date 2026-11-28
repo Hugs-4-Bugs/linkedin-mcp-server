@@ -318,9 +318,15 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
     },
     {
       capability: 'image-post-publishing',
-      status: 'not-implemented',
+      status: ctx.config.LINKEDIN_MEDIA_ENABLED ? (connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection') : 'disabled',
       detail:
-        'Official API media publishing is not implemented in this deployment. LinkedIn image uploads require the w_member_social scope AND registered media-upload access; the capability is reported as not-implemented rather than assumed.',
+        ctx.config.LINKEDIN_MEDIA_ENABLED
+          ? connected
+            ? has('w_member_social')
+              ? 'Image publishing via the official Images API lifecycle (initializeUpload, binary transfer, readiness, content.media publish).'
+              : 'Media publishing enabled but the w_member_social scope was not granted by this connection.'
+            : 'Media publishing enabled; connect an account with w_member_social first.'
+          : 'Media publishing is disabled on this deployment (LINKEDIN_MEDIA_ENABLED unset); requires LinkedIn app media-upload access.',
       requiredScope: 'w_member_social',
     },
     {

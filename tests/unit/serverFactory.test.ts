@@ -38,6 +38,8 @@ describe('tool catalog (in-memory transport)', () => {
         'linkedin_disconnect',
         'linkedin_get_my_profile',
         'linkedin_list_granted_scopes',
+        'linkedin_upload_media',
+        'linkedin_publish_post_with_media',
         'linkedin_save_draft',
         'linkedin_list_drafts',
         'linkedin_get_draft',

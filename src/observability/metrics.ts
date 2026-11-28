@@ -49,6 +49,8 @@ export const METERED_TOOLS: readonly string[] = [
   'linkedin_update_draft',
   'linkedin_delete_draft',
   'linkedin_capabilities',
+  'linkedin_upload_media',
+  'linkedin_publish_post_with_media',
   'linkedin_preview_post',
   'linkedin_publish_post',
   'linkedin_schedule_post',

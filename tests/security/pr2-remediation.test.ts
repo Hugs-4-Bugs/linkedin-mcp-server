@@ -139,7 +139,7 @@ describe('issue #28 — disconnect cascade cancels outstanding schedules', () =>
       callBudget: new TokenBucket(60, 86_400_000),
       vault,
       provider,
-      postOps: new PostOperationStore(600_000),
+      postOps: new PostOperationStore({ duplicateWindowMs: 600_000 }),
       publishBudget: new TokenBucket(50, 86_400_000),
       now: () => Date.now(),
       scheduledPosts: store,

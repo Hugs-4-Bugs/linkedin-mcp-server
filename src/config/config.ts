@@ -122,6 +122,12 @@ const ConfigSchema = z.object({
   BILLING_PLAN_LIMITS: z.string().default('{"pro":500,"team":5000}'),
   // Entitlement read-cache TTL seconds (bounded staleness; purge-on-write).
   BILLING_CACHE_TTL_SECONDS: z.coerce.number().int().min(5).max(600).default(60),
+  // --- Batch 2 (issue #40): official media publishing gate ---
+  // Fail-closed: media tools operate ONLY when explicitly enabled. Absent
+  // LinkedIn app media-upload access, the capability reports not-available
+  // rather than attempting calls that would be rejected. Requires the real
+  // provider (mock provider is a deterministic test seam, not a live path).
+  LINKEDIN_MEDIA_ENABLED: envBoolean(false),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

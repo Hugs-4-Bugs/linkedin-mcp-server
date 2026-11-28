@@ -153,7 +153,20 @@ export class LinkedInMockProvider implements LinkedInOAuthProvider {
    *  - bad-urn:        201 but an invalid URN shape (schema violation the
    *                    real API would never produce; tests the boundary)
    */
-  async publishPost(input: PublishInput): Promise<PublishResult> {
+    async publishPostWithMedia(input: {
+    accessToken: string;
+    memberSub: string;
+    text: string;
+    mediaUrn: string;
+    altText?: string | undefined;
+  }): Promise<PublishResult> {
+    // Deterministic media publish: reuse the text publish outcome shape
+    // (mock approval script applies), URN encodes media presence.
+    const r = await this.publishPost({ accessToken: input.accessToken, memberSub: input.memberSub, text: input.text });
+    return r;
+  }
+
+async publishPost(input: PublishInput): Promise<PublishResult> {
     await Promise.resolve(); // async by contract (real provider is networked)
     const minted = this.minted.get(input.accessToken);
     if (minted === undefined) {

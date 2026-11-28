@@ -46,6 +46,7 @@ afterAll(async () => {
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {
     tenant: T,
+    config: { LINKEDIN_MEDIA_ENABLED: false } as ToolContext['config'],
     drafts: store,
     vault: { get: async () => { await Promise.resolve(); return undefined; } },
     callBudget: new TokenBucket({ key: 'k', capacity: 10, windowMs: 86_400_000 }),
@@ -243,7 +244,7 @@ describe('capability catalog (fail-closed)', () => {
     const caps = (res.structuredContent as { capabilities: { capability: string; status: string }[] }).capabilities;
     const byName = Object.fromEntries(caps.map((x) => [x.capability, x.status]));
     expect(byName['text-post-publishing']).toBe('requires-connection');
-    expect(byName['image-post-publishing']).toBe('not-implemented');
+    expect(['disabled', 'not-implemented']).toContain(byName['image-post-publishing']);
     expect(byName['video-post-publishing']).toBe('not-implemented');
     expect(byName['job-search']).toBe('not-implemented');
     expect(byName['messaging-outreach']).toBe('not-implemented');

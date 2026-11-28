@@ -147,7 +147,7 @@ describe('issue #34 F5 — duplicate fingerprint defeats trivial evasion', () =>
     // closed); DIFFERENT words ('cafe' vs 'café') must remain distinct.
     expect(fingerprintPostText('caf\u00e9')).toBe(fingerprintPostText('cafe\u0301'));
     expect(fingerprintPostText('cafe')).not.toBe(fingerprintPostText('caf\u00e9'));
-    const mem = new PostOperationStore(600_000);
+    const mem = new PostOperationStore({ duplicateWindowMs: 600_000 });
     try {
       // enter() takes the CONTENT HASH — drive it with the fingerprint
       // so the store-level duplicate semantics are tested as the tool
