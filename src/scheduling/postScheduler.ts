@@ -41,7 +41,9 @@ export interface SchedulerOptions {
   readonly maxAttempts: number;    // bounded retries
   readonly now: () => number;       // injectable clock
   /** Hard cap per scheduled execution; a wedged executor cannot wedge
-   * the drain loop. Default 60s. */
+   * the drain loop. Default 60s (issue #34 F1: previously optional and
+   * unset in the production factory — a hung provider call then wedged
+   * the single-flight guard and silently halted ALL tenants' queues). */
   readonly executionTimeoutMs?: number;
   readonly executor: (post: { id: string; tenantId: string; postText: string }) => Promise<PublishOutcome>;
 }
@@ -144,7 +146,13 @@ export class PostScheduler {
     private readonly opts: SchedulerOptions,
   ) {
     this.store = new SqlScheduledPostStore(storeExec.exec, { maxAttempts: opts.maxAttempts });
+    // F1 (#34): materialize the watchdog default here so EVERY wiring
+    // (including the production factory, which passes no timeout) gets
+    // the cap — withTimeout() previously no-oped on undefined, letting a
+    // single hung execution wedge the drain loop's re-entrancy guard.
+    this.executionTimeoutMs = opts.executionTimeoutMs ?? 60_000;
   }
+  private readonly executionTimeoutMs: number;
 
   /** Start the worker loop (idempotent). */
   start(): void {
@@ -203,7 +211,7 @@ export class PostScheduler {
       // stuck socket) must not wedge the drain loop forever — bound each
       // execution with a hard timeout. On timeout the row is retried
       // (bounded) like any other infrastructure error.
-      outcome = await withTimeout(execution, this.opts.executionTimeoutMs, 'scheduled execution timed out');
+      outcome = await withTimeout(execution, this.executionTimeoutMs, 'scheduled execution timed out');
     } catch (err) {
       // Thrown = unexpected infrastructure error: retryable (bounded).
       retryable = true;

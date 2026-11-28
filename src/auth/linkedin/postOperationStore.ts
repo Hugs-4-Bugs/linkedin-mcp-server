@@ -31,7 +31,12 @@ export const POST_FINGERPRINT_ALGORITHM = 'sha256';
 
 /** Fingerprint post content without storing or echoing the text itself. */
 export function fingerprintPostText(text: string): string {
-  return createHash(POST_FINGERPRINT_ALGORITHM).update(text, 'utf8').digest('hex');
+  // F5 (#34): NFC + whitespace collapse BEFORE hashing, so trivially
+  // evaded variants ("post" vs "post " vs NBSP/combining-accent forms)
+  // collide as intended. Residual: meaningful text differences still
+  // differ (correct — the window scopes identical CONTENT, per ADR-016).
+  const normalized = text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return createHash(POST_FINGERPRINT_ALGORITHM).update(normalized, 'utf8').digest('hex');
 
 }
 

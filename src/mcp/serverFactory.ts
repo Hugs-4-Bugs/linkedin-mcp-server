@@ -269,6 +269,19 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     : undefined;
   const { billing, billingStore } = buildBilling(config, exec);
   const scheduledPosts = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
+  // F2 (#34): recover crash-orphaned publish ledger rows BEFORE the
+  // scheduler starts executing new work. Best-effort and non-fatal: a
+  // failure here degrades to the pre-fix behavior (logged), never
+  // blocks boot.
+  try {
+    const bootMs = Date.now();
+    const recovered = await postOps.recoverInFlight(bootMs);
+    if (recovered > 0) log.warn('recovered crash-stranded publish ledger rows', { count: recovered });
+  } catch (err) {
+    log.warn('publish ledger recovery sweep failed (continuing boot)', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
   // The scheduler runs OUTSIDE requests: its executions pin the post's
   // tenant (runWithTenant inside PostScheduler.executeOne), so the
   // ToolContext resolved at fire time is the post's tenant, not a
