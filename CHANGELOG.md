@@ -3,6 +3,65 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-11-28h] (Run 1 acceptance: issue #44 — strong fencing)
+
+### Priority 0 — scheduler (#41): STRONG lease fencing
+- REDEFECTED: the timestamp fencing token compared updated_at, which on
+  SQLite has SECOND precision — two lease events inside one clock second
+  minted IDENTICAL tokens, so a stale worker could retain authority. 
+- Fixed by migration m5: scheduled_posts gains lease_generation, a
+  monotonically increasing INTEGER. EVERY authoritative transition bumps
+  it (claim, cancel, recovery), and every protected mutation (markPublished,
+  markFailed both branches, recovery UPDATE) requires the claim's exact
+  generation in the same atomic conditional UPDATE. Generations are
+  unique per transition: same-second supersession is now impossible.
+- cancel() bumps the generation, so cancelling a running row
+  PERMANENTLY invalidates the executing worker (writes match 0 rows).
+- recoverInterrupted bumps the generation too — a crashed worker can
+  never write after recovery, and recovery never resurrects cancelled/
+  completed rows.
+- NEW pre-flight fence at the publication boundary: PostScheduler calls
+  store.isLeaseHeld(id, generation) immediately BEFORE invoking the
+  executor (the real LinkedIn publish) — a provably-stale worker never
+  fires the external, non-revocable provider call.
+- Documented distributed-systems limit (unchanged, now explicit): a DB
+  lease cannot revoke a provider request already accepted externally;
+  exactly-once EXTERNAL publication is not promised. Internal state is
+  guarded; the pre-flight check narrows the window but cannot close it.
+- Deterministic tests: r1-strong-fencing.test.ts — 12 SQLite + 3 real
+  embedded-PostgreSQL cases covering same-second supersession, distinct
+  generations per claim, late-worker mutation/publish, cancel-before-
+  mutation/publish, exactly-one-claim among competing instances,
+  truthful recovery accounting, restart recovery with dead old worker.
+
+### Priority 1 — drafts (#39): persistence-boundary validation
+- DEFECT: draft text/title bounds existed only in the tool-layer zod
+  schemas; the STORE accepted a 3MB text and persisted it (verified by
+  test). Fixed: store-level bounds on create() and update() (text
+  1..3000, title <= 200, ownership identifiers required, id format) —
+  the persistence boundary now enforces them itself.
+- New acceptance tests: cursor consistency under concurrent mutation
+  (insert between pages, row updated between pages — no duplicates, no
+  phantom rows, documented keyset semantics); empty/final page edges;
+  MCP error surfaces carry no stack traces or SQL details.
+
+### Priority 2 — media (#40): provider-layer redirect policy tests
+- New tests at the REAL provider layer: a 302-answering official endpoint
+  is refused fail-closed (redirect target NEVER requested); policy-
+  violating URLs (http, foreign host, credentials, port, fragment) never
+  reach fetch at all; initializeUpload policy-checks the provider-
+  returned URL (a hostile response cannot direct our bytes elsewhere).
+
+### Production readiness
+- Health (/healthz), readiness (/ready), and graceful SIGTERM/SIGINT
+  shutdown with hard-stop fallback verified present and smoke-tested
+  (stdio/HTTP/schedule-restart smokes all PASS).
+
+### Verification
+- 524 tests / 47 files green (was 501); typecheck/lint/build clean;
+  audit 0 vulnerabilities; secret scan clean. SQLite and real embedded
+  PostgreSQL suites reported separately (3 PG fencing tests on real PG).
+
 ## [Unreleased — 2026-11-28g] (Run 1 closure: issue #44)
 
 ### Batch 1 gap closure

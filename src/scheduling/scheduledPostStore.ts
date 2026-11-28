@@ -49,12 +49,15 @@ export interface NewScheduledPost {
 export interface ClaimedPost {
   readonly id: string;
   /**
-   * Fencing token (#44 §6.4): updated_at as written by the claim. Later
-   * state mutations by the claimer must present it; if the row's
-   * updated_at has moved (newer claim/lease/recovery), the mutation
-   * affects 0 rows and the late worker's write is discarded.
+   * Fencing token (issue #44 P0 §2.1): the monotonically increasing
+   * lease_generation written by THIS claim. Every protected state
+   * mutation must present exactly this integer; any later authoritative
+   * transition (new claim, cancel, recovery) bumps the generation, so a
+   * superseded worker's write matches 0 rows and is discarded. Unlike
+   * a timestamp token, generations are unique per transition — two
+   * lease events inside the same clock second still differ.
    */
-  readonly leaseUpdatedAt: string;
+  readonly leaseGeneration: number;
   readonly tenantId: string;
   readonly postText: string;
   readonly attempts: number;
@@ -129,29 +132,29 @@ export class SqlScheduledPostStore {
       return { claimed: false };
     }
     const affected = await this.exec.execute({
-      sql: `UPDATE scheduled_posts SET status = 'running', attempts = attempts + 1, updated_at = ${this.nowFn()}
+      sql: `UPDATE scheduled_posts SET status = 'running', attempts = attempts + 1,
+                  lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
             WHERE id = $1 AND status = 'scheduled'`,
       params: [id],
     });
     if (affected !== 1) {
       return { claimed: false }; // lost the race — another worker owns it
     }
-    // Fencing token: the EXACT updated_at value the claim wrote, read
-    // back from the DB (single SELECT right after the atomic claim —
-    // another recovery worker cannot race a FRESH row, and a competing
-    // claim already lost the atomic UPDATE above). Using the stored
-    // representation keeps dialect equality exact.
+    // Fencing token: the generation THIS claim wrote. Read-back after
+    // the atomic UPDATE is race-free: only the winning worker may mutate
+    // a 'running' row, and any superseding transition (cancel, recovery,
+    // re-claim) must FIRST end 'running' — so the generation read here
+    // is exactly the claim's, or the row already left 'running' and the
+    // claim is surrendered (fail closed, no unfenced lease handed out).
     const leased = await this.exec.query({
-      sql: `SELECT updated_at FROM scheduled_posts WHERE id = $1 AND status = 'running'`,
+      sql: `SELECT lease_generation FROM scheduled_posts WHERE id = $1 AND status = 'running'`,
       params: [id],
     });
-    const readBack: unknown = leased[0]?.updated_at;
-    if (typeof readBack !== 'string' || readBack.length === 0) {
-      // Cannot happen after a successful claim; fail the claim closed
-      // rather than hand out an unfenced lease.
+    const gen: unknown = leased[0]?.lease_generation;
+    if (typeof gen !== 'number' || !Number.isInteger(gen) || gen < 1) {
+      // Row left 'running' between claim and read: surrender the claim.
       return { claimed: false };
     }
-    const leaseUpdatedAt = readBack;
     return {
       claimed: true,
       post: {
@@ -159,9 +162,26 @@ export class SqlScheduledPostStore {
         tenantId: String(row.tenant_id),
         postText: String(row.post_text),
         attempts: attempts + 1,
-        leaseUpdatedAt,
+        leaseGeneration: gen,
       },
     };
+  }
+
+  /**
+   * Pre-flight fence check (issue #44 P0 §2.2): does this worker still
+   * hold the lease it claimed? Called immediately BEFORE the external,
+   * non-revocable provider publication. Losing the lease here means a
+   * cancel/newer claim/recovery superseded us — the provider call is
+   * skipped. (The DB conditional writes remain the authority; this
+   * check exists so a provably-stale worker never fires an external
+   * request it no longer has the right to fire.)
+   */
+  async isLeaseHeld(id: string, leaseGeneration: number): Promise<boolean> {
+    const rows = await this.exec.query({
+      sql: `SELECT 1 FROM scheduled_posts WHERE id = $1 AND status = 'running' AND lease_generation = $2`,
+      params: [id, leaseGeneration],
+    });
+    return rows.length === 1;
   }
 
   /**
@@ -170,14 +190,16 @@ export class SqlScheduledPostStore {
    * returns false when the row was cancelled mid-execution — the caller
    * keeps the cancelled state instead of silently overwriting it.
    */
-  async markPublished(id: string, postUrn: string, leaseUpdatedAt?: string): Promise<boolean> {
-    // Lease fencing (#44 §6.4): a late worker's publish-mark is discarded
-    // when a NEWER owner (re-claim, recovery, renewal) has touched the row
-    // since this worker's claim. The guard is part of the SAME atomic
-    // UPDATE — no SELECT-then-UPDATE window.
-    const fence = leaseUpdatedAt !== undefined ? ` AND updated_at = $3` : '';
+  async markPublished(id: string, postUrn: string, leaseGeneration?: number): Promise<boolean> {
+    // Generation fencing (issue #44 P0 §2.1): a late worker's
+    // publish-mark is discarded when a NEWER authoritative transition
+    // (re-claim, cancel, recovery) bumped the generation since its
+    // claim. The guard is part of the SAME atomic UPDATE — no
+    // SELECT-then-UPDATE window, and generations never collide within
+    // a clock second.
+    const fence = leaseGeneration !== undefined ? ' AND lease_generation = $3' : '';
     const params: unknown[] = [postUrn, id];
-    if (leaseUpdatedAt !== undefined) params.push(leaseUpdatedAt);
+    if (leaseGeneration !== undefined) params.push(leaseGeneration);
     const affected = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'published', post_urn = $1, updated_at = ${this.nowFn()}
             WHERE id = $2 AND status = 'running'${fence}`,
@@ -187,7 +209,7 @@ export class SqlScheduledPostStore {
   }
 
   /** Mark a claimed post failed (terminal or awaiting-retry recycles it). */
-  async markFailed(id: string, reason: string, retryable: boolean, nowMs: number = Date.now(), leaseUpdatedAt?: string): Promise<void> {
+  async markFailed(id: string, reason: string, retryable: boolean, nowMs: number = Date.now(), leaseGeneration?: number): Promise<void> {
     if (retryable) {
       // Back to 'scheduled' for a RETRY — with the next attempt pushed
       // one backoff interval into the future so a single drain() loop
@@ -197,8 +219,8 @@ export class SqlScheduledPostStore {
       // terminates at maxAttempts.
       const backoffIso = new Date(nowMs + (this.opts.retryBackoffMs ?? 60_000)).toISOString();
       const params: unknown[] = [reason, backoffIso, id];
-      if (leaseUpdatedAt !== undefined) params.push(leaseUpdatedAt);
-      const fence = leaseUpdatedAt !== undefined ? ' AND updated_at = $4' : '';
+      if (leaseGeneration !== undefined) params.push(leaseGeneration);
+      const fence = leaseGeneration !== undefined ? ' AND lease_generation = $4' : '';
       const affected = await this.exec.execute({
         sql: `UPDATE scheduled_posts SET status = 'scheduled', last_error = $1, run_at = $2, updated_at = ${this.nowFn()}
               WHERE id = $3 AND status = 'running'${fence}`,
@@ -212,8 +234,8 @@ export class SqlScheduledPostStore {
       return;
     }
     const paramsT: unknown[] = [reason, id];
-    if (leaseUpdatedAt !== undefined) paramsT.push(leaseUpdatedAt);
-    const fenceT = leaseUpdatedAt !== undefined ? ' AND updated_at = $3' : '';
+    if (leaseGeneration !== undefined) paramsT.push(leaseGeneration);
+    const fenceT = leaseGeneration !== undefined ? ' AND lease_generation = $3' : '';
     const affectedT = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'failed', last_error = $1, updated_at = ${this.nowFn()}
             WHERE id = $2 AND status = 'running'${fenceT}`,
@@ -226,8 +248,12 @@ export class SqlScheduledPostStore {
 
   /** User cancellation — allowed only while not yet executed. */
   async cancel(id: string, tenantId: string): Promise<boolean> {
+    // Generation bump included: cancelling a 'running' row permanently
+    // invalidates the executing worker's lease — even its in-flight
+    // post-claim mutations now match 0 rows (§2.1: cancellation must
+    // invalidate the authority of the previous worker).
     const affected = await this.exec.execute({
-      sql: `UPDATE scheduled_posts SET status = 'cancelled', updated_at = ${this.nowFn()}
+      sql: `UPDATE scheduled_posts SET status = 'cancelled', lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
             WHERE id = $1 AND tenant_id = $2 AND status IN ('scheduled', 'running')`,
       params: [id, tenantId],
     });
@@ -264,27 +290,35 @@ export class SqlScheduledPostStore {
       ? `now() - interval '${leaseSeconds} seconds'`
       : `datetime('now', '-${leaseSeconds} seconds')`;
     const rows = await this.exec.query({
-      sql: `SELECT id, attempts FROM scheduled_posts WHERE status = 'running' AND updated_at < ${staleCutoff}`,
+      sql: `SELECT id, attempts, lease_generation FROM scheduled_posts WHERE status = 'running' AND updated_at < ${staleCutoff}`,
       params: [],
     });
     let recovered = 0;
     for (const r of rows) {
       const id = String(r.id);
       const attempts = Number(r.attempts ?? 0);
+      const gen: unknown = r.lease_generation;
+      const genLock = typeof gen === 'number' && Number.isInteger(gen) ? gen : 0;
       // Each mutation is a SINGLE conditional UPDATE carrying the FULL
       // eligibility guard: still 'running', still stale, same attempts
-      // count as selected. Anything that landed between SELECT and
-      // UPDATE (cancellation, re-claim, renewal, another recovery
+      // count AND same lease_generation as selected — and it BUMPS the
+      // generation, so the crashed worker that held the old generation
+      // can never write afterwards. Anything that landed between SELECT
+      // and UPDATE (cancellation, re-claim, renewal, another recovery
       // worker) makes this affect 0 rows — and the count below only
-      // increments on REAL mutations (#44 §6.1/§6.2).
+      // increments on REAL mutations (#44 §6.1/§6.2; P0 §2.1).
       const attemptsLock = String(attempts);
       const affected = await this.exec.execute({
         sql: attempts >= this.opts.maxAttempts
-          ? `UPDATE scheduled_posts SET status = 'failed', last_error = 'interrupted (crash recovery)', updated_at = ${this.nowFn()}
-              WHERE id = $1 AND status = 'running' AND updated_at < ${staleCutoff} AND attempts = $2`
-          : `UPDATE scheduled_posts SET status = 'scheduled', last_error = 'interrupted (crash recovery)', updated_at = ${this.nowFn()}
-              WHERE id = $1 AND status = 'running' AND updated_at < ${staleCutoff} AND attempts = $2`,
-        params: [id, attemptsLock],
+          ? `UPDATE scheduled_posts SET status = 'failed', last_error = 'interrupted (crash recovery)',
+                  lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
+              WHERE id = $1 AND status = 'running' AND updated_at < ${staleCutoff}
+                AND attempts = $2 AND lease_generation = $3`
+          : `UPDATE scheduled_posts SET status = 'scheduled', last_error = 'interrupted (crash recovery)',
+                  lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
+              WHERE id = $1 AND status = 'running' AND updated_at < ${staleCutoff}
+                AND attempts = $2 AND lease_generation = $3`,
+        params: [id, attemptsLock, genLock],
       });
       if (affected === 1) {
         recovered += 1; // truthful count: only successful mutations

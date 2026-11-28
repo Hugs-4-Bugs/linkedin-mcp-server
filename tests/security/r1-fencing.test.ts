@@ -36,25 +36,23 @@ describe('late-worker fencing (#44 §6.4/§6.5)', () => {
     const id = await freshRow('late-publish');
     const first = await store.claimDue(Date.now());
     expect(first.claimed).toBe(true);
-    const firstToken = first.post.leaseUpdatedAt;
-    // The lease is superseded — a NEWER owner renews the row directly
-    // (lease renewal is the exact scenario fencing exists for). SQLite
-    // datetime('now') has SECOND precision, so the renewal is written
-    // explicitly to a strictly newer value (deterministic, no sleeps):
-    const renewedAt = '2999-12-31 23:59:59';
+    const staleGen = first.post.leaseGeneration;
+    // The lease is superseded — a NEWER owner takes over (manual renewal:
+    // bump the generation directly, the fencing-relevant effect).
+    const renewedGen = staleGen + 5;
     await exec.execute({
-      sql: `UPDATE scheduled_posts SET updated_at = $1 WHERE id = $2`,
-      params: [renewedAt, id],
+      sql: `UPDATE scheduled_posts SET lease_generation = $1, updated_at = '2999-12-31 23:59:59' WHERE id = $2`,
+      params: [renewedGen, id],
     });
-    // LATE WORKER (still holding the FIRST lease's token) marks published:
-    const late = await store.markPublished(id, 'urn:li:share:late', firstToken);
+    // LATE WORKER (still holding the FIRST lease's generation) marks published:
+    const late = await store.markPublished(id, 'urn:li:share:late', staleGen);
     expect(late).toBe(false); // discarded: the fence sees the newer lease
-    const row = (await exec.query({ sql: `SELECT status, post_urn, updated_at FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
+    const row = (await exec.query({ sql: `SELECT status, post_urn FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row?.status)).toBe('running');
     const postUrn: unknown = row?.post_urn;
     expect(postUrn === null || postUrn === undefined || postUrn === '').toBe(true);
-    // The CURRENT owner (renewed lease) can still complete:
-    const ok = await store.markPublished(id, 'urn:li:share:new', renewedAt);
+    // The CURRENT owner (renewed generation) can still complete:
+    const ok = await store.markPublished(id, 'urn:li:share:new', renewedGen);
     expect(ok).toBe(true);
     const row2 = (await exec.query({ sql: `SELECT status, post_urn FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row2?.status)).toBe('published');
@@ -65,21 +63,21 @@ describe('late-worker fencing (#44 §6.4/§6.5)', () => {
     const id = await freshRow('late-retry');
     const first = await store.claimDue(Date.now());
     expect(first.claimed).toBe(true);
-    const staleToken = first.post.leaseUpdatedAt;
-    // A NEWER owner renews the lease explicitly:
-    const renewedAt = '2999-12-31 23:59:59';
+    const staleGen = first.post.leaseGeneration;
+    // A NEWER owner renews the lease explicitly (generation bump):
+    const renewedGen = staleGen + 5;
     await exec.execute({
-      sql: `UPDATE scheduled_posts SET updated_at = $1 WHERE id = $2`,
-      params: [renewedAt, id],
+      sql: `UPDATE scheduled_posts SET lease_generation = $1, updated_at = '2999-12-31 23:59:59' WHERE id = $2`,
+      params: [renewedGen, id],
     });
     // Late worker's retry-mark is discarded (0 rows affected):
-    await store.markFailed(id, 'late-worker infra error', true, Date.now(), staleToken);
+    await store.markFailed(id, 'late-worker infra error', true, Date.now(), staleGen);
     const row = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row?.status)).toBe('running'); // newer owner still holds it
     const lastErr: unknown = row?.last_error;
     expect(lastErr).not.toBe('late-worker infra error');
     // The CURRENT owner's retry-mark applies:
-    await store.markFailed(id, 'real infra error', true, Date.now(), renewedAt);
+    await store.markFailed(id, 'real infra error', true, Date.now(), renewedGen);
     const row2 = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row2?.status)).toBe('scheduled');
     expect(String(row2?.last_error)).toBe('real infra error');
@@ -88,10 +86,10 @@ describe('late-worker fencing (#44 §6.4/§6.5)', () => {
   it('a late worker cannot markFailed (terminal branch) after a newer owner', async () => {
     const id = await freshRow('late-terminal');
     const first = await store.claimDue(Date.now());
-    const staleToken = first.post.leaseUpdatedAt;
-    const renewedAt = '2999-12-31 23:59:59';
-    await exec.execute({ sql: `UPDATE scheduled_posts SET updated_at = $1 WHERE id = $2`, params: [renewedAt, id] });
-    await store.markFailed(id, 'late-worker refusal', false, Date.now(), staleToken);
+    const staleGen = first.post.leaseGeneration;
+    const renewedGen = staleGen + 5;
+    await exec.execute({ sql: `UPDATE scheduled_posts SET lease_generation = $1, updated_at = '2999-12-31 23:59:59' WHERE id = $2`, params: [renewedGen, id] });
+    await store.markFailed(id, 'late-worker refusal', false, Date.now(), staleGen);
     const row = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row?.status)).toBe('running'); // late write discarded
     const lastErr: unknown = row?.last_error;

@@ -87,3 +87,25 @@ Live LinkedIn validation (owner credentials), Razorpay live mode (owner decision
 ## Next actionable task
 
 Owner actions only: close #22-#29 + #32-#35 after reviewing evidence; delete probe issue #30; optional PAT rotation (exposure was sandbox-local only); branch protection on develop (403 for this token — needs admin). Engineering work on develop is complete for this batch.
+
+### Run 1 acceptance hardening (2026-11-28h, issue #44) — pending commit
+
+- P0: timestamp fencing REPLACED by monotonic lease_generation (migration
+  m5). The timestamp token's SQLite second-precision flaw was real: same-
+  second lease events minted identical tokens. Now every authoritative
+  transition bumps an integer generation; every protected mutation (publish-
+  mark, both fail-marks, recovery) requires the claim's exact generation
+  in one atomic conditional UPDATE. cancel and recovery bump generations —
+  a cancelled/superseded/crashed worker is permanently fenced out. New
+  isLeaseHeld pre-flight check skips the provider call when the lease was
+  lost before publication. 12 SQLite + 3 real-PG deterministic tests.
+- P1: draft store now enforces text/title bounds itself (tool-layer zod
+  was the only gate; store accepted 3MB texts — fixed). Cursor
+  consistency under concurrent mutation tested (insert/update between
+  pages: no duplicates/phantoms). MCP errors carry no stack traces.
+- P2: real-provider redirect policy tests: 302 refused fail-closed,
+  policy-violating URLs never fetched, hostile initializeUpload URL
+  rejected by policy before transfer.
+- Battery: 524/524 (47 files), typecheck/lint/build 0, audit 0, secret
+  scan clean; stdio/HTTP/schedule-restart MCP smokes PASS; health/readiness/
+  graceful-shutdown verified.

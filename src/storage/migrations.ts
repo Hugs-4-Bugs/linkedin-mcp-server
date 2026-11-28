@@ -349,6 +349,25 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(tenant_id, run_at) WHERE status = 'scheduled'`,
     ],
   },
+  {
+    // m5 (issue #44 P0 — strong lease fencing): a monotonic integer
+    // generation per scheduled_post. Every authoritative transition
+    // (claim, cancel, recovery) bumps it; state mutations must present
+    // the generation they hold, so a superseded worker — even one whose
+    // SQLite second-precision updated_at token would have compared equal
+    // within the same clock second — can never write. Backfill: existing
+    // rows get generation 0; the first claim bumps to 1.
+    id: 5,
+    name: 'lease generations (strong fencing)',
+    postgres: [
+      `ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 0`,
+    ],
+    sqlite: [
+      // SQLite has no ADD COLUMN IF NOT EXISTS before 3.35; guarded by
+      // a PRAGMA check executed once in applyMigrations (see helper).
+      `ALTER TABLE scheduled_posts ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
 ];
 
 /** Apply all pending migrations idempotently. */
@@ -380,7 +399,17 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
     const stmts = (exec.kind === 'postgres' ? m.postgres : m.sqlite).map((sql) => ({ sql }));
     await exec.with(async (tx) => {
       for (const st of stmts) {
-        await tx.execute(st);
+        try {
+          await tx.execute(st);
+        } catch (err) {
+          // Idempotency guard: SQLite's ALTER TABLE ADD COLUMN has no
+          // IF NOT EXISTS (pre-3.35); a re-run after a partial apply
+          // reports 'duplicate column name'. The migration's effect
+          // already exists — skip that statement, not the migration.
+          const msg = err instanceof Error ? err.message : String(err);
+          if (m.id === 5 && msg.includes('duplicate column')) continue;
+          throw err;
+        }
       }
       await tx.execute({
         sql: 'INSERT INTO schema_migrations (id, name) VALUES ($1, $2)',

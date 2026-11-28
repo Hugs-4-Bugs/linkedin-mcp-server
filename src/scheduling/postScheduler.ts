@@ -194,7 +194,7 @@ export class PostScheduler {
         const claim = await this.store.claimDue(this.opts.now());
         if (!claim.claimed || claim.post === undefined) break;
         executed += 1;
-        await this.executeOne(claim.post.id, claim.post.tenantId, claim.post.postText, claim.post.leaseUpdatedAt);
+        await this.executeOne(claim.post.id, claim.post.tenantId, claim.post.postText, claim.post.leaseGeneration);
       }
     } finally {
       this.running = false;
@@ -202,7 +202,22 @@ export class PostScheduler {
     return executed;
   }
 
-  private async executeOne(id: string, tenantId: string, postText: string, leaseUpdatedAt: string): Promise<void> {
+  private async executeOne(id: string, tenantId: string, postText: string, leaseGeneration: number): Promise<void> {
+    // PRE-FLIGHT fence (issue #44 P0 §2.2): immediately BEFORE invoking
+    // the executor (the external, non-revocable provider publication),
+    // confirm this worker still holds the lease it claimed. A cancel or
+    // newer authoritative transition that landed since the claim means
+    // we are provably stale — skip the provider call entirely. This is
+    // defense-in-depth ON TOP of the DB conditional writes: the DB
+    // guards state; this guard prevents a provably-stale worker from
+    // even firing an external request it no longer has the right to
+    // fire. (It cannot cover the window DURING the provider call — a
+    // database lease cannot revoke an already-accepted external request;
+    // that limit is documented in the scheduler docs.)
+    if (!(await this.store.isLeaseHeld(id, leaseGeneration))) {
+      log.warn('lease lost before publication: skipping provider call', { id, tenant: tenantId, generation: leaseGeneration });
+      return;
+    }
     let outcome: PublishOutcome;
     let retryable = false;
     try {
@@ -238,7 +253,7 @@ export class PostScheduler {
       // log line, never an unhandled rejection; the post DID go out.
       // Fenced by the claim's lease timestamp: a late worker whose
       // lease was superseded cannot overwrite the newer state (#44 §6.4).
-      const won = await this.store.markPublished(id, outcome.postUrn ?? 'unknown-urn', leaseUpdatedAt).catch(() => null);
+      const won = await this.store.markPublished(id, outcome.postUrn ?? 'unknown-urn', leaseGeneration).catch(() => null);
       if (won === null) {
         log.error('markPublished failed (post was published; row state stale)', { id, tenant: tenantId });
         return;
@@ -251,7 +266,7 @@ export class PostScheduler {
       return;
     }
     try {
-      await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now(), leaseUpdatedAt);
+      await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now(), leaseGeneration);
     } catch (err) {
       // Issue #25: failure-marking failures are logged; the row stays
       // 'running' and recoverInterrupted() will handle it at next boot.

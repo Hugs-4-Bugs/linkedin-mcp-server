@@ -16,6 +16,28 @@ import type { SqlExecutor } from '../storage/sqlExecutor.js';
 
 const CURSOR_PREFIX = 'd1:'; // cursor format version tag
 
+/** Store-level input bounds (issue #44 §3.2): the persistence boundary
+ * enforces them itself — the tool layer's zod schemas are the FIRST
+ * gate, but a direct store caller (internal worker, future transport)
+ * must not be able to bypass bounds and write unbounded rows. Values
+ * mirror the tool schemas (text <= 3000, title <= 200). */
+const DRAFT_TEXT_MAX = 3000;
+const DRAFT_TITLE_MAX = 200;
+const DRAFT_ID_PATTERN = /^[0-9a-f]{24}$/;
+
+/** Typed bound assertion shared by create() (store-level §3.2 gate). */
+function assertDraftInput(input: { tenantId: string; userId: string; text: string; title?: string | undefined }): void {
+  if (input.text.length < 1 || input.text.length > DRAFT_TEXT_MAX) {
+    throw new DraftError(`Draft text must be 1..${String(DRAFT_TEXT_MAX)} characters.`, 'invalid-input');
+  }
+  if (input.title !== undefined && input.title.length > DRAFT_TITLE_MAX) {
+    throw new DraftError(`Draft title must be at most ${String(DRAFT_TITLE_MAX)} characters.`, 'invalid-input');
+  }
+  if (input.tenantId.length === 0 || input.userId.length === 0) {
+    throw new DraftError('Draft ownership identifiers are required.', 'invalid-input');
+  }
+}
+
 /** Encode a page cursor bound to the calling owner (tenant+user+page end). */
 function encodeCursor(tenantId: string, userId: string, updatedAt: string, id: string): string {
   const payload = `${tenantId}\u0001${userId}\u0001${updatedAt}\u0001${id}`;
@@ -107,6 +129,7 @@ export class SqlDraftStore {
     nowIso: string,
     id = randomDraftId(),
   ): Promise<DraftRow> {
+    assertDraftInput(input);
     await this.exec.execute({
       sql: `INSERT INTO drafts (id, tenant_id, user_id, text, title, version, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, 1, $6, $6)`,
@@ -176,6 +199,7 @@ export class SqlDraftStore {
    * they last observed. A mismatch is a typed version-conflict error —
    * never a silent overwrite of another session's edit.
    */
+  // (input bounds asserted inside the method body)
   async update(
     tenantId: string,
     userId: string,
@@ -184,6 +208,17 @@ export class SqlDraftStore {
     patch: { text?: string | undefined; title?: string | null | undefined },
     nowIso: string,
   ): Promise<DraftRow> {
+    // Store-level bounds (issue #44 §3.2): same enforcement at the
+    // persistence boundary as create().
+    if (patch.text !== undefined && (patch.text.length < 1 || patch.text.length > DRAFT_TEXT_MAX)) {
+      throw new DraftError(`Draft text must be 1..${String(DRAFT_TEXT_MAX)} characters.`, 'invalid-input');
+    }
+    if (patch.title !== undefined && patch.title !== null && patch.title.length > DRAFT_TITLE_MAX) {
+      throw new DraftError(`Draft title must be at most ${String(DRAFT_TITLE_MAX)} characters.`, 'invalid-input');
+    }
+    if (!DRAFT_ID_PATTERN.test(id)) {
+      throw new DraftError('Draft id is malformed.', 'invalid-input');
+    }
     const sets: string[] = [];
     const params: unknown[] = [];
     if (patch.text !== undefined) {
