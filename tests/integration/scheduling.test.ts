@@ -75,7 +75,9 @@ describe('durable scheduling store', () => {
     // Simulate crash-mid-execution: force the row into 'running' with
     // attempts=1 (as a claim would have left it).
     await exec.execute({
-      sql: "UPDATE scheduled_posts SET status = 'running', attempts = 1 WHERE id = $1",
+      // updated_at forced stale: a crashed worker's row is by definition
+      // older than the lease horizon (#41 lease-guarded recovery).
+      sql: "UPDATE scheduled_posts SET status = 'running', attempts = 1, updated_at = '2000-01-01 00:00:00' WHERE id = $1",
       params: [row.id],
     });
     const recovered = await store.recoverInterrupted();

@@ -199,9 +199,16 @@ export class SqlScheduledPostStore {
 
   /** Recover rows stuck in 'running' (crashed worker): re-schedule if
    * attempts remain, else terminal-fail. Called at startup. */
-  async recoverInterrupted(): Promise<number> {
+  async recoverInterrupted(leaseMs = 300_000): Promise<number> {
+    // Multi-instance safety (#41 §4.4): only rows whose updated_at predates
+    // the lease horizon are reclaimed — a live worker's FRESH 'running'
+    // row is never stolen by another instance's recovery sweep.
+    const leaseSeconds = String(Math.max(1, Math.floor(leaseMs / 1000)));
+    const staleCutoff = this.exec.kind === 'postgres'
+      ? `now() - interval '${leaseSeconds} seconds'`
+      : `datetime('now', '-${leaseSeconds} seconds')`;
     const rows = await this.exec.query({
-      sql: `SELECT id, attempts FROM scheduled_posts WHERE status = 'running'`,
+      sql: `SELECT id, attempts FROM scheduled_posts WHERE status = 'running' AND updated_at < ${staleCutoff}`,
       params: [],
     });
     let recovered = 0;

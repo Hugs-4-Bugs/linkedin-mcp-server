@@ -3,6 +3,37 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-11-28f] (Batches 1-3: issues #39/#40/#41)
+
+### Batch 1 — Persistent drafts + capability catalog (#39)
+- migration m4 drafts table (tenant+user ownership, optimistic version,
+  keyset pagination index); SqlDraftStore; five MCP draft tools
+  (save/list/get/update/delete) — local-only, never publish
+- linkedin_capabilities: fail-closed capability discovery with real
+  scope/config state; retention sweep for drafts (90d)
+
+### Batch 2 — Official LinkedIn media publishing (#40)
+- Documented Images API pipeline (initializeUpload → signed-URL transfer →
+  readiness → posts content.media publish) on real + mock providers
+- linkedin_upload_media + linkedin_publish_post_with_media with the full
+  text-publish safety stack (confirm gate, budget, ledger, no blind
+  retry); LINKEDIN_MEDIA_ENABLED fail-closed gate; base64 schema
+  (JSON-representable); SSRF boundary (upload URLs only from our init)
+- Live LinkedIn media validation NOT performed (owner credentials) — all
+  integration tests are mock-provider, honestly labeled
+
+### Batch 3 — Scheduler durability (#41)
+- Watchdog timeout truthfulness: a timed-out execution is terminally
+  failed as UNCERTAIN (never re-scheduled for blind retry)
+- Lease-guarded recovery: recoverInterrupted(leaseMs) reclaims only rows
+  older than the lease horizon — a live worker's fresh running row is
+  never stolen by another instance; PostScheduler derives the horizon
+  from the watchdog window
+
+### Verification
+- 482 tests / 43 files green (clean npm ci + build); typecheck/lint/
+  build clean; audit 0; secret scan clean
+
 ## [Unreleased — 2026-11-28e] (round-4 final verification program)
 
 ### Fixed (issue #34, round-4 adversarial audit)

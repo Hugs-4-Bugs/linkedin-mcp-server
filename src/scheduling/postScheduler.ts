@@ -179,7 +179,7 @@ export class PostScheduler {
 
   /** Startup recovery: re-schedule rows a crash left 'running'. */
   async recover(): Promise<number> {
-    const n = await this.store.recoverInterrupted();
+    const n = await this.store.recoverInterrupted(2 * this.executionTimeoutMs + 30_000);
     if (n > 0) log.info('scheduler recovered interrupted posts', { count: n });
     return n;
   }
@@ -213,9 +213,21 @@ export class PostScheduler {
       // (bounded) like any other infrastructure error.
       outcome = await withTimeout(execution, this.executionTimeoutMs, 'scheduled execution timed out');
     } catch (err) {
-      // Thrown = unexpected infrastructure error: retryable (bounded).
-      retryable = true;
-      outcome = { published: false, error: err instanceof Error ? err.message : String(err) } satisfies PublishOutcome;
+      // Watchdog timeout is an UNCERTAIN outcome, not a cancellation:
+      // the underlying execution may still complete on LinkedIn. The
+      // row is terminally failed with an explicit ambiguity note and is
+      // NEVER re-executed (ADR-016: no blind retry after an uncertain
+      // provider outcome). Other infrastructure errors remain
+      // retryable (bounded) as before.
+      const message = err instanceof Error ? err.message : String(err);
+      const timedOut = err instanceof Error && err.message === 'scheduled execution timed out';
+      retryable = !timedOut;
+      outcome = {
+        published: false,
+        error: timedOut
+          ? 'execution timed out after the provider may have accepted the post; outcome unknown, not retried (verify manually)'
+          : message,
+      } satisfies PublishOutcome;
     }
     if (outcome.published) {
       // Issue #24: the store guard now reports whether the row was still
