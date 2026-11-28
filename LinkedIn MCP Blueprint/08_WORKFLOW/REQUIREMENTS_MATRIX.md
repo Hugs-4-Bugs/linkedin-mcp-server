@@ -1,6 +1,6 @@
 # Requirements-to-Implementation Matrix (audit deliverable, step 5)
 
-**Audit basis:** repository state at baseline `07e6a1c` + this session's implementation batches. Every claim below was verified against actual code and tests (not READMEs). Status vocabulary per the master assignment.
+**Audit basis:** repository state at `develop` **e110abc** (round-4 verification batch, 2026-11-28e). Every claim re-verified against actual code and tests (not READMEs). Status vocabulary per the master assignment. Round-4 audit findings (issue #34) are rows 21-22.
 
 | # | Requirement | Source documentation | Implementation location | Status | Test coverage | Security implications | API/Infra dependency | Remaining gap | Priority |
 |---|---|---|---|---|---|---|---|---|---|
@@ -31,9 +31,19 @@
 2. Roadmap reconciliation (M6-era) says M9/M10 = future; they are implemented (CHANGELOG 0.10.0). Roadmap history preserved as history; CHANGELOG is authoritative for status.
 3. TECHNICAL_DEVISION's suggested `jobs/` module never existed — now superseded by the implemented `src/scheduling/` (durable queue, Phase-2 item) — no dead doc reference remains.
 
-## Test inventory (this session's final state)
+## Test inventory (round-4 final state)
 
-32 test files, 394 tests + this batch: scheduling (12), autonomy tiers (9) → **413 tests across 34 files** in the final state. All green; PG suites on real embedded PostgreSQL; secret scan clean; typecheck/lint/build/audit clean.
+**435 tests across 39 files** (round-3 close: 428/37; +5 PR7 acceptance, +2 lint governance). All green on Node 24 clean build; PG suites on real embedded PostgreSQL; typecheck/lint/build/audit/secret-scan clean; CI `verify` check green on remote for e110abc (verified via GitHub API, not local claims).
+
+### Round-4 additions (issue #34) — all fixed in PR7 (15ceaf4, merged e110abc)
+| # | Requirement/finding | Source | Implementation | Status | Test evidence |
+|---|---|---|---|---|---|
+| 21 | Execution watchdog actually enforced in production wiring | round-4 audit F1 (P1) | postScheduler.ts constructor materializes 60s default | FIXED + VERIFIED | pr7-remediation.test.ts (F1) |
+| 22 | Crash-orphaned in-flight publish ledger rows recovered at boot | round-4 audit F2 (P2) | sqlPublishStores.recoverInFlight + buildPersistentRuntime wiring | FIXED + VERIFIED | pr7-remediation.test.ts (F2) |
+| 23 | Per-tenant LinkedIn-call budget enforced (was dead code) | round-4 audit F3 (P2) | profileTools.ts callBudget.take() refusal path | FIXED + VERIFIED | pr7-remediation.test.ts (F3: exhausted → rate-limited, provider never called) |
+| 24 | Session-cookie write path honors SESSION_COOKIE_NAME | round-4 audit F4 (P3) | http-entry.ts set-cookie templates | FIXED + VERIFIED | pr7-remediation.test.ts (F4: source contract + no hardcoded literals) |
+| 25 | Duplicate fingerprint NFC+whitespace normalization | round-4 audit F5 (P3) | postOperationStore.fingerprintPostText | FIXED + VERIFIED | pr7-remediation.test.ts (F5: variants collide; distinct words differ) |
+| 26 | Lint gate workspace/CI equivalence | round-4 audit (P3 governance) | package.json lint script pinned roots | FIXED + VERIFIED | lint-scope.test.ts (2, incl. running the exact CI command) |
 
 ## Key external blockers (not code defects)
 

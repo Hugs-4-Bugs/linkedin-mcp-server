@@ -73,6 +73,17 @@ Live LinkedIn validation (owner credentials), Razorpay live mode (owner decision
 - Issues: #32 remediated with completion evidence recorded as #33 (token cannot comment/close — owner action).
 - Skipped work (explicit): MCP catalog z.object-registration migration (deferred, unrelated to defects); /metrics proxy restriction (posture documented; operator-side config); docker-compose password URL-encoding edge (documented in #32; low practical risk).
 
+### round-4 final verification batch (2026-11-28e)
+
+- Baseline independently re-verified at start: develop 31517e8, main 093b77a untouched; workspace recovered from a sandbox-recycled stale main checkout (untracked remnants were byte-identical to remote files — discarded safely).
+- Round-4 adversarial audit (fresh-eyes subagent + maintainer spot-verification of every finding): issue #34 — F1 (P1 dead watchdog), F2 (P2 unrecoverable in-flight ledger), F3 (P2 dead callBudget), F4/F5 (P3 cookie-write hardcode, fingerprint evasion) — ALL fixed in PR7.
+- PR6 (3561453): lint scope governance — CI/local gate inequivalence closed.
+- PR7 (15ceaf4) merged: develop = **e110abc**; CI verify check independently verified SUCCESS on the remote (GitHub API). Suite 435/435 (39 files). Evidence recorded as issue #35.
+- All 28 previously-reported remediations re-verified present in source (mechanical grep pass; each fix's test suites green in the full run).
+- Test-quality pass: zero .skip, zero vacuous assertions; fixed sleeps confined to process-I/O drains (documented, bounded).
+- Probe issue #30: still open, still recommends owner delete (token cannot close).
+- SECRET INCIDENT (git-history scan, 2026-11-28e): commit 9b26ea4 (PR1-era ledger commit) embedded the PAT in scripts/gh-issue-helper.sh. Verified NOT reachable from current develop (e110abc) or main; current script is env-var-only; the remote task branch was already deleted. Residual: GitHub-side caches of the old PR context. **Owner action: ROTATE the PAT** (mandatory; also delete remote task branches fix/pr6/pr7 after review).
+
 ## Next actionable task
 
-Owner actions only: close #22-#29 + #32/#33 after reviewing evidence; delete probe issue #30; optional PAT rotation (exposure was sandbox-local only). Engineering work on develop is complete for this batch.
+Owner actions only: close #22-#29 + #32-#35 after reviewing evidence; delete probe issue #30; optional PAT rotation (exposure was sandbox-local only); branch protection on develop (403 for this token — needs admin). Engineering work on develop is complete for this batch.

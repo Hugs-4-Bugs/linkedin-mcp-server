@@ -3,6 +3,26 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-11-28e] (round-4 final verification program)
+
+### Fixed (issue #34, round-4 adversarial audit)
+- P1: scheduler execution watchdog now ON by default (60s) — production
+  wiring previously passed no executionTimeoutMs and withTimeout() no-oped,
+  so one hung provider call could silently halt ALL tenants' queues.
+- P2: crash-orphaned 'in-flight' publish ledger rows recovered at boot
+  (marked ambiguous+ended) — content no longer refused as duplicate
+  forever after a crash between enter()/exit().
+- P2: per-tenant LinkedIn-call budget actually enforced on
+  get_my_profile (was constructed but never consumed — dead control).
+- P3: session-cookie WRITE path honors SESSION_COOKIE_NAME (login +
+  logout clear); duplicate fingerprint NFC + whitespace normalization.
+- Governance: lint gate pinned to repo code roots — `eslint .` crawled
+  on-disk non-repo directories, making CI and local gates inequivalent.
+
+### Verification
+- 435/435 tests (39 files) clean build; typecheck/lint/build/audit/secret
+  scan clean; CI `verify` check green on remote for e110abc (API-verified).
+
 ## [Unreleased — 2026-11-28d] (next-execution: §7 tool annotations + §8 Agent Skills)
 
 ### Added
