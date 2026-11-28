@@ -21,6 +21,7 @@ import type { ToolResult } from './connectionTools.js';
 import { reportPostText } from './postValidation.js';
 import {
   validateMediaInput,
+  validateEncodedLength,
   MEDIA_READINESS_MAX_POLLS,
   MEDIA_READINESS_POLL_MS,
   isValidImageUrn,
@@ -138,9 +139,13 @@ export async function uploadMediaTool(
   if (gate !== undefined || ctx.mediaProvider === undefined) return gate ?? fail('Media provider missing.', 'not-available');
   const provider = ctx.mediaProvider;
 
-  // Validate BEFORE any provider interaction: mime, size bounds, base64.
+  // Validate BEFORE any provider interaction AND BEFORE decode/allocation
+  // (#44 §5.1): mime + declared size + ENCODED length gate first, so an
+  // oversized payload is refused without ever being materialized.
   const v = validateMediaInput(input.mimeType, input.sizeBytes);
   if (!v.ok) return fail(v.reason, 'validation');
+  const enc = validateEncodedLength(input.dataBase64.length);
+  if (!enc.ok) return fail(enc.reason, 'validation');
   let data: Uint8Array;
   try {
     const buf = Buffer.from(input.dataBase64, 'base64');

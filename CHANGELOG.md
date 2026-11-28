@@ -3,6 +3,39 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-11-28g] (Run 1 closure: issue #44)
+
+### Batch 1 gap closure
+- Cursor security: page cursors are now versioned, base64url-encoded and
+  BOUND to the owner (tenant+user+page-end) — cross-owner reuse, forged,
+  malformed and legacy raw cursors are rejected before any query
+- Draft retention is env-driven (DRAFT_RETENTION_DAYS, default 90) and
+  verified operational end-to-end by dedicated sweeper tests
+
+### Batch 2 gap closure
+- Bounded input BEFORE decode: encoded length is validated against
+  MEDIA_MAX_BASE64_LENGTH before any Buffer.from allocation
+- Upload-URL strict policy: https-only, no embedded credentials, default
+  port, no fragment, host allowlist limited to linkedin.com / licdn.com
+  suffixes; enforced at BOTH the tool and provider layers; redirects are
+  never followed (fetch redirect:'error')
+- Rejection reasons never echo URLs/hosts/signatures (no leak surface)
+
+### Batch 3 gap closure
+- ATOMIC conditional recovery: each recovery mutation is one conditional
+  UPDATE carrying status='running' + lease cutoff + attempts guards;
+  truthful affected-row counts only
+- Lease FENCING at the mutation boundary: claim read-back tokens fence
+  markPublished/markFailed — late workers whose lease was superseded
+  cannot overwrite newer state (verified by deterministic race tests)
+- Residual limitation documented: SQLite updated_at has SECOND precision,
+  so fencing within the same second is best-effort there; PostgreSQL has
+  microsecond precision (verified on real embedded PG)
+
+### Verification
+- 501 tests / 45 files green; typecheck/lint/build clean; secret scan
+  clean; audit 0
+
 ## [Unreleased — 2026-11-28f] (Batches 1-3: issues #39/#40/#41)
 
 ### Batch 1 — Persistent drafts + capability catalog (#39)

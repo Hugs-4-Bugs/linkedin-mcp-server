@@ -14,6 +14,50 @@
  */
 import type { SqlExecutor } from '../storage/sqlExecutor.js';
 
+const CURSOR_PREFIX = 'd1:'; // cursor format version tag
+
+/** Encode a page cursor bound to the calling owner (tenant+user+page end). */
+function encodeCursor(tenantId: string, userId: string, updatedAt: string, id: string): string {
+  const payload = `${tenantId}\u0001${userId}\u0001${updatedAt}\u0001${id}`;
+  return `${CURSOR_PREFIX}${Buffer.from(payload, 'utf8').toString('base64url')}`;
+}
+
+/**
+ * Decode+validate a page cursor. Fail-closed on anything not minted by
+ * this store for THIS owner: wrong version tag, bad base64, wrong field
+ * count, empty fields, owner mismatch — all typed invalid-input before
+ * any query runs. A cursor from another account is structurally invalid
+ * here, which is the pagination-boundary defense (#44 §4.4).
+ */
+function decodeCursor(raw: string, tenantId: string, userId: string): { updatedAt: string; id: string } {
+  if (!raw.startsWith(CURSOR_PREFIX)) {
+    throw new DraftError('Malformed pagination cursor (unrecognized format).', 'invalid-input');
+  }
+  let payload: string;
+  try {
+    payload = Buffer.from(raw.slice(CURSOR_PREFIX.length), 'base64url').toString('utf8');
+  } catch {
+    throw new DraftError('Malformed pagination cursor (bad encoding).', 'invalid-input');
+  }
+  const parts = payload.split('\u0001');
+  if (parts.length !== 4) {
+    throw new DraftError('Malformed pagination cursor (bad shape).', 'invalid-input');
+  }
+  const [cTenant, cUser, updatedAt, id] = parts as [string, string, string, string];
+  if (cTenant.length === 0 || cUser.length === 0 || updatedAt.length === 0 || id.length === 0) {
+    throw new DraftError('Malformed pagination cursor (empty field).', 'invalid-input');
+  }
+  if (cTenant !== tenantId || cUser !== userId) {
+    // Cross-owner cursor reuse: report not-found-flavored invalid input
+    // WITHOUT leaking whether such drafts exist for anyone.
+    throw new DraftError('Pagination cursor is not valid for this account.', 'invalid-input');
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/.test(updatedAt) || !/^[0-9a-f]{24}$/.test(id)) {
+    throw new DraftError('Malformed pagination cursor (bad boundary values).', 'invalid-input');
+  }
+  return { updatedAt, id };
+}
+
 /** Typed store errors surfaced to the MCP layer as tool codes. */
 export class DraftError extends Error {
   constructor(
@@ -103,10 +147,11 @@ export class SqlDraftStore {
     const params: unknown[] = [tenantId, userId, limit + 1];
     let where = '';
     if (opts.cursor !== undefined && opts.cursor !== '') {
-      const sep = opts.cursor.lastIndexOf('\x00');
-      if (sep <= 0) throw new DraftError('Malformed pagination cursor.', 'invalid-input');
+      // Owner-bound, validated cursor; forged/cross-owner/malformed are
+      // rejected BEFORE any query (fail-closed).
+      const c = decodeCursor(opts.cursor, tenantId, userId);
       where = ` AND (updated_at, id) < ($4, $5)`;
-      params.push(opts.cursor.slice(0, sep), opts.cursor.slice(sep + 1));
+      params.push(c.updatedAt, c.id);
     }
     const rows = await this.exec.query({
       sql: `SELECT id, tenant_id, user_id, text, title, version, created_at, updated_at
@@ -119,7 +164,9 @@ export class SqlDraftStore {
     if (page.length > limit) {
       page.length = limit;
       const last = page[limit - 1];
-      if (last !== undefined) nextCursor = `${last.updatedAt}\x00${last.id}`;
+      if (last !== undefined) {
+        nextCursor = encodeCursor(tenantId, userId, last.updatedAt, last.id);
+      }
     }
     return { drafts: page, nextCursor };
   }

@@ -13,6 +13,7 @@ import {
 } from './mediaProvider.js';
 import { ProviderError } from './provider.js';
 import { LINKEDIN_API_VERSION } from './realProvider.js';
+import { validateUploadUrl } from './mediaProvider.js';
 
 export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
   constructor(
@@ -76,6 +77,12 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     if (typeof uploadUrl !== 'string' || uploadUrl.length === 0) {
       throw new ProviderError('invalid-response', 'initializeUpload response lacked uploadUrl');
     }
+    // Policy-check the provider-supplied uploadUrl here too: a
+    // compromised/hostile response cannot direct our bytes elsewhere.
+    const verdict = validateUploadUrl(uploadUrl);
+    if (!verdict.allowed) {
+      throw new ProviderError('invalid-response', `initializeUpload upload URL rejected by policy: ${verdict.reason ?? 'policy'}`);
+    }
     if (typeof image !== 'string' || !IMAGE_URN_PATTERN.test(image)) {
       throw new ProviderError('invalid-response', 'initializeUpload response image URN failed validation');
     }
@@ -91,6 +98,15 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     data: Uint8Array;
     mimeType: string;
   }): Promise<{ accepted: boolean }> {
+    // Strict upload-URL policy BEFORE any network I/O (#44 §5.2): the
+    // signed URL is only ever used when it passes the https/host/port/
+    // credential allowlist. Redirects are NOT followed (redirect:
+    // 'error') so a signed URL can never bounce toward another origin.
+    const verdict = validateUploadUrl(input.uploadUrl);
+    if (!verdict.allowed) {
+      // Reason never contains the URL or its host: no signature leak.
+      throw new ProviderError('invalid-response', `refused media transfer: ${verdict.reason ?? 'upload URL policy'}`);
+    }
     let resp: Response;
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -99,6 +115,7 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     try {
       resp = await this.fetchImpl(input.uploadUrl, {
         method: 'PUT',
+        redirect: 'error', // signed upload URLs must never bounce cross-origin
         headers: {
           'content-type': input.mimeType,
         },

@@ -307,7 +307,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
         publishOpHorizonMs: config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
         auditRetentionMs: config.AUDIT_RETENTION_DAYS * 86_400_000,
         budgetWindowMs: 86_400_000,
-        draftRetentionMs: 90 * 86_400_000,
+        draftRetentionMs: config.DRAFT_RETENTION_DAYS * 86_400_000,
       } satisfies Partial<RetentionPolicy>)
     : undefined;
   const { billing, billingStore } = buildBilling(config, exec);

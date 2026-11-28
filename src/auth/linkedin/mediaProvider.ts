@@ -36,6 +36,60 @@ export const MEDIA_READINESS_MAX_POLLS = 30;
 export const MEDIA_ALLOWED_MIME_TYPES = ['image/jpeg', 'image/png', 'image/gif'] as const;
 /** Hard size bound — bounded resource consumption, no unbounded reads. */
 export const MEDIA_MAX_BYTES = 20 * 1024 * 1024;
+/**
+ * Encoded-length bound: base64 inflates ~4/3, so the ACCEPTED encoded
+ * input is capped at the ceiling of 4/3 of the decoded bound (plus tag
+ * slack). Checked BEFORE Buffer.from() — an oversized payload is
+ * rejected without ever being allocated (issue #44 §5.1).
+ */
+export const MEDIA_MAX_BASE64_LENGTH = Math.ceil((MEDIA_MAX_BYTES * 4) / 3) + 16;
+
+/**
+ * Upload-URL allowlist (#44 §5.2): the ONLY hosts a signed transfer URL
+ * may target. LinkedIn's media infrastructure lives under linkedin.com /
+* licdn.com. Scheme must be https, no userinfo, default port only.
+ */
+const UPLOAD_URL_ALLOWED_HOST_SUFFIXES = ['linkedin.com', 'licdn.com'] as const;
+
+/** Typed upload-URL policy verdict. */
+export interface UploadUrlVerdict {
+  readonly allowed: boolean;
+  readonly reason?: string;
+}
+
+/**
+ * Strict upload-URL validation. Runs BEFORE any transfer request:
+ * https-only, no embedded credentials, host on the LinkedIn-owned
+ * suffix allowlist, no non-default port, no fragment, plain path+query.
+ * Fail-closed: anything unexpected is refused, never guessed-valid.
+ */
+export function validateUploadUrl(raw: string): UploadUrlVerdict {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { allowed: false, reason: 'upload URL is not a valid absolute URL' };
+  }
+  if (url.protocol !== 'https:') {
+    return { allowed: false, reason: 'upload URL must use https' };
+  }
+  if (url.username !== '' || url.password !== '') {
+    return { allowed: false, reason: 'upload URL must not carry embedded credentials' };
+  }
+  if (url.port !== '' && url.port !== '443') {
+    return { allowed: false, reason: 'upload URL must use the default https port' };
+  }
+  if (url.hash !== '') {
+    return { allowed: false, reason: 'upload URL must not carry a fragment' };
+  }
+  const host = url.hostname.toLowerCase();
+  const ok = UPLOAD_URL_ALLOWED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  if (!ok) {
+    // Never echo the host back — that would leak the (signed) target.
+    return { allowed: false, reason: 'upload URL host is outside the official allowlist' };
+  }
+  return { allowed: true };
+}
 /** Pixel-count limit from the docs (<36,152,320). */
 export const MEDIA_MAX_PIXELS = 36_152_320;
 /** Signed uploadUrl lifetime documented as short; treat as minutes. */
@@ -124,6 +178,20 @@ export function validateMediaInput(mime: string, sizeBytes: number): { ok: true 
   }
   if (!Number.isInteger(sizeBytes) || sizeBytes < 1 || sizeBytes > MEDIA_MAX_BYTES) {
     return { ok: false, reason: `Media size must be 1..${String(MEDIA_MAX_BYTES)} bytes (got ${String(sizeBytes)}).` };
+  }
+  return { ok: true };
+}
+
+/**
+ * Encoded-length gate (#44 §5.1): reject BEFORE decode/allocation. This
+ * is the bound that prevents unbounded Buffer.from() consumption.
+ */
+export function validateEncodedLength(base64Length: number): { ok: true } | { ok: false; reason: string } {
+  if (!Number.isInteger(base64Length) || base64Length < 4 || base64Length > MEDIA_MAX_BASE64_LENGTH) {
+    return {
+      ok: false,
+      reason: `Encoded media input length must be 4..${String(MEDIA_MAX_BASE64_LENGTH)} characters (got ${String(base64Length)}).`,
+    };
   }
   return { ok: true };
 }

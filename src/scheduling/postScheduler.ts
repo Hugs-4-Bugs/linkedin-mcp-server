@@ -194,7 +194,7 @@ export class PostScheduler {
         const claim = await this.store.claimDue(this.opts.now());
         if (!claim.claimed || claim.post === undefined) break;
         executed += 1;
-        await this.executeOne(claim.post.id, claim.post.tenantId, claim.post.postText);
+        await this.executeOne(claim.post.id, claim.post.tenantId, claim.post.postText, claim.post.leaseUpdatedAt);
       }
     } finally {
       this.running = false;
@@ -202,7 +202,7 @@ export class PostScheduler {
     return executed;
   }
 
-  private async executeOne(id: string, tenantId: string, postText: string): Promise<void> {
+  private async executeOne(id: string, tenantId: string, postText: string, leaseUpdatedAt: string): Promise<void> {
     let outcome: PublishOutcome;
     let retryable = false;
     try {
@@ -236,7 +236,9 @@ export class PostScheduler {
       // 'cancelled' (no silent overwrite) and we log the collision.
       // Issue #25: store errors after a successful publish degrade to a
       // log line, never an unhandled rejection; the post DID go out.
-      const won = await this.store.markPublished(id, outcome.postUrn ?? 'unknown-urn').catch(() => null);
+      // Fenced by the claim's lease timestamp: a late worker whose
+      // lease was superseded cannot overwrite the newer state (#44 §6.4).
+      const won = await this.store.markPublished(id, outcome.postUrn ?? 'unknown-urn', leaseUpdatedAt).catch(() => null);
       if (won === null) {
         log.error('markPublished failed (post was published; row state stale)', { id, tenant: tenantId });
         return;
@@ -249,7 +251,7 @@ export class PostScheduler {
       return;
     }
     try {
-      await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now());
+      await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now(), leaseUpdatedAt);
     } catch (err) {
       // Issue #25: failure-marking failures are logged; the row stays
       // 'running' and recoverInterrupted() will handle it at next boot.
