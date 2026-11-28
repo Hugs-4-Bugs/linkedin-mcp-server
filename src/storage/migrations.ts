@@ -26,6 +26,40 @@ export interface Migration {
 }
 
 export const MIGRATIONS: readonly Migration[] = [
+
+  // m4 (issue #39 / Batch 1): persistent, tenant+user-owned drafts with
+  // optimistic versioning. Keyset pagination needs the (updated_at, id)
+  // index; retention sweeps delete by updated_at (ADR-010 TTL class).
+  {
+    id: 4,
+    name: 'persistent drafts',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        title TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_drafts_owner_page ON drafts(tenant_id, user_id, updated_at DESC, id DESC)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        title TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_drafts_owner_page ON drafts(tenant_id, user_id, updated_at DESC, id DESC)`,
+    ],
+  },
   {
     id: 1,
     name: 'core tables',

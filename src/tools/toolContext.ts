@@ -31,6 +31,8 @@ export interface ToolContext {
   publishBudget: TokenBucket;
   /** Time source; injectable for deterministic expiry tests. */
   now: () => number;
+  /** Persistent draft store (issue #39). Undefined in local stdio mode. */
+  drafts?: import('../drafts/draftStore.js').SqlDraftStore | undefined;
   /**
    * Audit sink (M7 issues #12/#16): tool name + outcome, NEVER payloads or
    * arguments. Undefined in local stdio mode; SQL audit rows in remote

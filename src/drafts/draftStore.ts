@@ -1,0 +1,225 @@
+/**
+ * Persistent draft store (issue #39 / Batch 1).
+ *
+ * Drafts are tenant/user-owned local content — never scraped LinkedIn
+ * content, never a publishing trigger. The store follows the established
+ * persistent-store conventions (ADR-018): every query filters by
+ * tenant_id (+ user_id) so isolation is enforced at the storage
+ * boundary, timestamps are ISO strings, and ownership is re-checked on
+ * reads AND mutations.
+ *
+ * Concurrency: optimistic versioning. An update that does not carry the
+ * caller's observed version fails with a typed conflict error instead
+ * of silently clobbering another session's edit.
+ */
+import type { SqlExecutor } from '../storage/sqlExecutor.js';
+
+/** Typed store errors surfaced to the MCP layer as tool codes. */
+export class DraftError extends Error {
+  constructor(
+    message: string,
+    readonly code:
+      | 'not-found'
+      | 'validation'
+      | 'version-conflict'
+      | 'limit'
+      | 'invalid-input',
+  ) {
+    super(message);
+    this.name = 'DraftError';
+  }
+}
+
+export interface DraftRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly text: string;
+  readonly title: string | null;
+  readonly version: number;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ListDraftsPage {
+  readonly drafts: readonly DraftRow[];
+  readonly nextCursor: string | null;
+}
+
+/**
+ * Pagination is keyset-based (updated_at, id) — stable under concurrent
+ * inserts, unlike OFFSET. Page size is bounded server-side.
+ */
+export class SqlDraftStore {
+  constructor(private readonly exec: SqlExecutor) {}
+
+  async create(
+    input: {
+      tenantId: string;
+      userId: string;
+      text: string;
+      title?: string | undefined;
+    },
+    nowIso: string,
+    id = randomDraftId(),
+  ): Promise<DraftRow> {
+    await this.exec.execute({
+      sql: `INSERT INTO drafts (id, tenant_id, user_id, text, title, version, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, 1, $6, $6)`,
+      params: [id, input.tenantId, input.userId, input.text, input.title ?? null, nowIso],
+    });
+    return {
+      id,
+      tenantId: input.tenantId,
+      userId: input.userId,
+      text: input.text,
+      title: input.title ?? null,
+      version: 1,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+  }
+
+  /** Ownership-checked fetch: tenant AND user must both match. */
+  async get(tenantId: string, userId: string, id: string): Promise<DraftRow> {
+    const rows = await this.exec.query({
+      sql: `SELECT id, tenant_id, user_id, text, title, version, created_at, updated_at
+            FROM drafts WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
+      params: [id, tenantId, userId],
+    });
+    const r = rows[0];
+    if (r === undefined) throw new DraftError('Draft not found (or not owned by this account).', 'not-found');
+    return rowOf(r);
+  }
+
+  async list(
+    tenantId: string,
+    userId: string,
+    opts: { limit?: number; cursor?: string | undefined } = {},
+  ): Promise<ListDraftsPage> {
+    const limit = clampPageSize(opts.limit);
+    // Keyset pagination over (updated_at, id): the cursor is the last
+    // row's composite "iso\x00id" — opaque to the caller, stable ordering.
+    const params: unknown[] = [tenantId, userId, limit + 1];
+    let where = '';
+    if (opts.cursor !== undefined && opts.cursor !== '') {
+      const sep = opts.cursor.lastIndexOf('\x00');
+      if (sep <= 0) throw new DraftError('Malformed pagination cursor.', 'invalid-input');
+      where = ` AND (updated_at, id) < ($4, $5)`;
+      params.push(opts.cursor.slice(0, sep), opts.cursor.slice(sep + 1));
+    }
+    const rows = await this.exec.query({
+      sql: `SELECT id, tenant_id, user_id, text, title, version, created_at, updated_at
+            FROM drafts WHERE tenant_id = $1 AND user_id = $2${where}
+            ORDER BY updated_at DESC, id DESC LIMIT $3`,
+      params,
+    });
+    const page = rows.map(rowOf);
+    let nextCursor: string | null = null;
+    if (page.length > limit) {
+      page.length = limit;
+      const last = page[limit - 1];
+      if (last !== undefined) nextCursor = `${last.updatedAt}\x00${last.id}`;
+    }
+    return { drafts: page, nextCursor };
+  }
+
+  /**
+   * Optimistic-concurrency update: the caller must present the version
+   * they last observed. A mismatch is a typed version-conflict error —
+   * never a silent overwrite of another session's edit.
+   */
+  async update(
+    tenantId: string,
+    userId: string,
+    id: string,
+    expectedVersion: number,
+    patch: { text?: string | undefined; title?: string | null | undefined },
+    nowIso: string,
+  ): Promise<DraftRow> {
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (patch.text !== undefined) {
+      params.push(patch.text);
+      sets.push(`text = $${params.length.toString()}`);
+    }
+    if (patch.title !== undefined) {
+      params.push(patch.title ?? null);
+      sets.push(`title = $${params.length.toString()}`);
+    }
+    if (sets.length === 0) {
+      throw new DraftError('Update requires text or title.', 'invalid-input');
+    }
+    // Positional params are appended in a FIXED order so $N indexes are
+    // stable regardless of which optional fields the patch carries:
+    //   $1..$k  set-columns, $(k+1) now, $(k+2) expectedVersion,
+    //   $(k+3) id, $(k+4) tenant, $(k+5) user.
+    params.push(nowIso, expectedVersion, id, tenantId, userId);
+    const k = params.length - 5;
+    const pNow = `$${(k + 1).toString()}`;
+    const pVersion = `$${(k + 2).toString()}`;
+    const pId = `$${(k + 3).toString()}`;
+    const pTenant = `$${(k + 4).toString()}`;
+    const pUser = `$${(k + 5).toString()}`;
+    // execute() returns the count of affected rows: 0 means the version
+    // guard matched nothing (stale version, foreign owner, or gone).
+    const affected = await this.exec.execute({
+      sql: `UPDATE drafts SET ${sets.join(', ')}, version = version + 1, updated_at = ${pNow}
+            WHERE id = ${pId} AND tenant_id = ${pTenant} AND user_id = ${pUser}
+              AND version = ${pVersion}`,
+      params,
+    });
+    if (affected === 0) {
+      // Distinguish foreign/missing from stale-version: get() throws
+      // not-found when the row is not ours; otherwise it is a conflict.
+      await this.get(tenantId, userId, id);
+      throw new DraftError('Draft was modified by another session; reload and retry.', 'version-conflict');
+    }
+    const rows = await this.exec.query({
+      sql: `SELECT id, tenant_id, user_id, text, title, version, created_at, updated_at
+            FROM drafts WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
+      params: [id, tenantId, userId],
+    });
+    const r = rows[0];
+    if (r === undefined) {
+      throw new DraftError('Draft not found (or not owned by this account).', 'not-found');
+    }
+    return rowOf(r);
+  }
+
+  /** Ownership-checked hard delete (retention sweep handles TTL expiry). */
+  async delete(tenantId: string, userId: string, id: string): Promise<void> {
+    const n = await this.exec.execute({
+      sql: `DELETE FROM drafts WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
+      params: [id, tenantId, userId],
+    });
+    if (n === 0) throw new DraftError('Draft not found (or not owned by this account).', 'not-found');
+  }
+}
+
+function rowOf(r: Record<string, unknown>): DraftRow {
+  return {
+    id: String(r.id),
+    tenantId: String(r.tenant_id),
+    userId: String(r.user_id),
+    text: typeof r.text === 'string' ? r.text : '',
+    title: typeof r.title === 'string' ? r.title : null,
+    version: Number(r.version ?? 1),
+    createdAt: new Date(String(r.created_at)).toISOString(),
+    updatedAt: new Date(String(r.updated_at)).toISOString(),
+  };
+}
+
+function clampPageSize(limit: number | undefined): number {
+  if (limit === undefined) return 20;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new DraftError('limit must be an integer between 1 and 100.', 'invalid-input');
+  }
+  return limit;
+}
+
+export function randomDraftId(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}

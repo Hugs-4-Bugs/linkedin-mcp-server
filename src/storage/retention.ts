@@ -42,6 +42,10 @@ export interface RetentionPolicy {
   /** Terminal scheduled-post retention (default 90d). Outstanding rows
    * (scheduled/running) are never swept — only terminal history. */
   scheduledPostRetentionMs: number;
+  /** Draft retention (issue #39): user content, default 90d from last
+   * edit (updated_at). Sweeping ONLY by age — drafts are never deleted
+   * by any publish/ledger flow. */
+  draftRetentionMs: number;
 }
 
 export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
@@ -55,6 +59,7 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
    * kept for 90 days for audit/debugging, then swept. Outstanding rows
    * (scheduled/running) are NEVER touched by retention. */
   scheduledPostRetentionMs: 90 * 86_400_000,
+  draftRetentionMs: 90 * 86_400_000,
 };
 
 export interface SweepReport {
@@ -125,6 +130,12 @@ export class RetentionSweeper {
     // scheduled_posts (issue #28): TERMINAL rows only — published,
     // failed or cancelled older than the retention horizon. Outstanding
     // work (scheduled/running) is never deleted by retention.
+    // drafts (issue #39): user content past retention from last edit.
+    deleted.drafts = await this.exec.execute({
+      sql: `DELETE FROM drafts WHERE updated_at < $1`,
+      params: [new Date(now - this.policy.draftRetentionMs).toISOString()],
+    });
+
     deleted.scheduled_posts = await this.exec.execute({
       sql: `DELETE FROM scheduled_posts WHERE status IN ('published', 'failed', 'cancelled') AND updated_at < $1`,
       params: [new Date(now - this.policy.scheduledPostRetentionMs).toISOString()],

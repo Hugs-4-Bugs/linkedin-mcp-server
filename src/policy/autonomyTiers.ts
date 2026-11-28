@@ -79,6 +79,14 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   linkedin_get_my_profile: 'A',
   linkedin_list_granted_scopes: 'A',
   linkedin_draft_post: 'B',
+  // Batch 1 (issue #39): persistent drafts are local user content —
+  // tier B for writes (user-owned store), tier A for reads/catalog.
+  linkedin_save_draft: 'B',
+  linkedin_list_drafts: 'A',
+  linkedin_get_draft: 'A',
+  linkedin_update_draft: 'B',
+  linkedin_delete_draft: 'B',
+  linkedin_capabilities: 'A',
   linkedin_preview_post: 'B',
   linkedin_publish_post: 'C',
   linkedin_schedule_post: 'C',

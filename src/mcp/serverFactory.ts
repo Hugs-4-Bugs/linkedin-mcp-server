@@ -79,6 +79,26 @@ import {
   previewPostTool,
   publishPostTool,
 } from '../tools/publishTools.js';
+import {
+  SAVE_DRAFT_TOOL_SPEC,
+  LIST_DRAFTS_TOOL_SPEC,
+  GET_DRAFT_TOOL_SPEC,
+  UPDATE_DRAFT_TOOL_SPEC,
+  DELETE_DRAFT_TOOL_SPEC,
+  CAPABILITIES_TOOL_SPEC,
+  SaveDraftInputSchema,
+  ListDraftsInputSchema,
+  GetDraftInputSchema,
+  UpdateDraftInputSchema,
+  DeleteDraftInputSchema,
+  saveDraftToolAsync,
+  listDraftsTool,
+  getDraftTool,
+  updateDraftTool,
+  deleteDraftTool,
+  capabilitiesTool,
+} from '../tools/draftTools.js';
+import { SqlDraftStore } from '../drafts/draftStore.js';
 
 const log = createLogger('mcp:server');
 
@@ -106,6 +126,8 @@ export interface AppRuntime {
   mockProvider: LinkedInMockProvider | undefined;
   /** Publication operation ledger (M4, ADR-016; SQL or in-memory). */
   postOps: PostOperationStore | SqlPostOperationStore;
+  /** Persistent drafts (issue #39); undefined in local memory mode. */
+  drafts?: import('../drafts/draftStore.js').SqlDraftStore | undefined;
   /** Per-tenant daily publish budget (application safety limit, ADR-015). */
   publishBudgets: BucketRegistry;
   /** M5: 'postgres' | 'sqlite' | 'in-memory'. */
@@ -250,6 +272,8 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     exec,
     config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
   );
+  // Batch 1 (issue #39): persistent drafts on the same executor.
+  const drafts = new SqlDraftStore(exec);
   const authStore = new UserAuthStore(exec, config.SESSION_TTL_SECONDS * 1000);
   const publishBudgetSql = new SqlPublishBudget(
     exec,
@@ -265,6 +289,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
         publishOpHorizonMs: config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
         auditRetentionMs: config.AUDIT_RETENTION_DAYS * 86_400_000,
         budgetWindowMs: 86_400_000,
+        draftRetentionMs: 90 * 86_400_000,
       } satisfies Partial<RetentionPolicy>)
     : undefined;
   const { billing, billingStore } = buildBilling(config, exec);
@@ -296,6 +321,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     provider,
     mockProvider: undefined,
     postOps,
+    drafts,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: exec.kind,
     authStore,
@@ -337,6 +363,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     provider,
     mockProvider: config.OAUTH_PROVIDER === 'mock' ? (provider as LinkedInMockProvider) : undefined,
     postOps,
+    drafts,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: exec.kind,
     authStore,
@@ -364,6 +391,8 @@ function toolContext(runtime: AppRuntime): ToolContext {
     vault: runtime.vault,
     provider: runtime.provider,
     postOps: runtime.postOps,
+    // Batch 1 (issue #39): persistent drafts on the request context.
+    drafts: runtime.drafts,
     publishBudget: runtime.publishBudgets.for(`publish:${tenant.tenantId}`),
     publishBudgetSql: runtime.publishBudgetSql,
     scheduledPosts: runtime.scheduledPosts,
@@ -541,6 +570,98 @@ function registerProfileTools(server: McpServer, runtime: AppRuntime): void {
  */
 function registerPublishTools(server: McpServer, runtime: AppRuntime): void {
   // per-call ctx: currentTenant() must resolve inside the request's ALS scope
+
+  // ---- Batch 1 (issue #39): persistent drafts + capability catalog ---- //
+  server.registerTool(
+    SAVE_DRAFT_TOOL_SPEC.name,
+    {
+      title: SAVE_DRAFT_TOOL_SPEC.title,
+      description: SAVE_DRAFT_TOOL_SPEC.description,
+      inputSchema: SAVE_DRAFT_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(SAVE_DRAFT_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(SAVE_DRAFT_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, SAVE_DRAFT_TOOL_SPEC.name, () =>
+          saveDraftToolAsync(ctx, SaveDraftInputSchema.parse(args ?? {})))());
+    },
+  );
+  server.registerTool(
+    LIST_DRAFTS_TOOL_SPEC.name,
+    {
+      title: LIST_DRAFTS_TOOL_SPEC.title,
+      description: LIST_DRAFTS_TOOL_SPEC.description,
+      inputSchema: LIST_DRAFTS_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(LIST_DRAFTS_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(LIST_DRAFTS_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, LIST_DRAFTS_TOOL_SPEC.name, () =>
+          listDraftsTool(ctx, ListDraftsInputSchema.parse(args ?? {})))());
+    },
+  );
+  server.registerTool(
+    GET_DRAFT_TOOL_SPEC.name,
+    {
+      title: GET_DRAFT_TOOL_SPEC.title,
+      description: GET_DRAFT_TOOL_SPEC.description,
+      inputSchema: GET_DRAFT_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(GET_DRAFT_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(GET_DRAFT_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, GET_DRAFT_TOOL_SPEC.name, () =>
+          getDraftTool(ctx, GetDraftInputSchema.parse(args ?? {})))());
+    },
+  );
+  server.registerTool(
+    UPDATE_DRAFT_TOOL_SPEC.name,
+    {
+      title: UPDATE_DRAFT_TOOL_SPEC.title,
+      description: UPDATE_DRAFT_TOOL_SPEC.description,
+      inputSchema: UPDATE_DRAFT_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(UPDATE_DRAFT_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(UPDATE_DRAFT_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, UPDATE_DRAFT_TOOL_SPEC.name, () =>
+          updateDraftTool(ctx, UpdateDraftInputSchema.parse(args ?? {})))());
+    },
+  );
+  server.registerTool(
+    DELETE_DRAFT_TOOL_SPEC.name,
+    {
+      title: DELETE_DRAFT_TOOL_SPEC.title,
+      description: DELETE_DRAFT_TOOL_SPEC.description,
+      inputSchema: DELETE_DRAFT_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(DELETE_DRAFT_TOOL_SPEC),
+    },
+    (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(DELETE_DRAFT_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, DELETE_DRAFT_TOOL_SPEC.name, () =>
+          deleteDraftTool(ctx, DeleteDraftInputSchema.parse(args ?? {})))());
+    },
+  );
+  server.registerTool(
+    CAPABILITIES_TOOL_SPEC.name,
+    {
+      title: CAPABILITIES_TOOL_SPEC.title,
+      description: CAPABILITIES_TOOL_SPEC.description,
+      inputSchema: CAPABILITIES_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(CAPABILITIES_TOOL_SPEC),
+    },
+    () => {
+      const ctx = toolContext(runtime);
+      return auditedRun(CAPABILITIES_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, CAPABILITIES_TOOL_SPEC.name, () =>
+          capabilitiesTool(ctx))());
+    },
+  );
   server.registerTool(
     DRAFT_TOOL_SPEC.name,
     {
