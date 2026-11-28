@@ -507,7 +507,7 @@ async function handleAuthAndUiRoutes(
       const secure = runtime.config.ENVIRONMENT === 'local' ? '' : '; Secure';
       res.writeHead(200, {
         'content-type': 'application/json',
-        'set-cookie': `lkm_session=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(Math.floor(runtime.config.SESSION_TTL_SECONDS))}${secure}`,
+        'set-cookie': `${runtime.config.SESSION_COOKIE_NAME}=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(Math.floor(runtime.config.SESSION_TTL_SECONDS))}${secure}`,
       });
       res.end(JSON.stringify({
         authenticated: true,
@@ -548,7 +548,7 @@ async function handleAuthAndUiRoutes(
     if (auth.tenantId) await authStore.audit(auth.tenantId, 'user', 'logout', 'session revoked');
     res.writeHead(200, {
       'content-type': 'application/json',
-      'set-cookie': 'lkm_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+      'set-cookie': `${runtime.config.SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
     });
     res.end(JSON.stringify({ authenticated: false }));
     return true;

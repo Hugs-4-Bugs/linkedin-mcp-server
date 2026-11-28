@@ -70,6 +70,16 @@ export async function getMyProfileTool(ctx: ToolContext): Promise<ToolResult> {
   if (tokens.expiresAt <= now) {
     return errorResult('LinkedIn connection expired; reconnect to continue.', 'expired');
   }
+  // F3 (#34): the per-tenant LinkedIn-call ceiling is enforced HERE —
+  // one token per outbound provider call, refused (not attempted) when
+  // exhausted. Previously the budget was constructed but never
+  // consumed, so profile calls were unbounded at the app layer.
+  if (!ctx.callBudget.take()) {
+    return errorResult(
+      'Daily LinkedIn API call budget for this account is exhausted; try again tomorrow.',
+      'rate-limited',
+    );
+  }
   const decision = authorize({
     toolName: 'linkedin_get_my_profile',
     policy: PROFILE_POLICY,
