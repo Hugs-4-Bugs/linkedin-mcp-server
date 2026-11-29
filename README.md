@@ -437,6 +437,12 @@ Follow-up adversarial audit + remediation merged to `develop`:
 
 Test command and environment: `npm ci && npm run build && npx vitest run` on Node 24.
 
+## Contributing
+
+Contributions are welcome, including small documentation fixes, focused tests, reproducible bug fixes and developer-experience improvements. Start with [CONTRIBUTING.md](CONTRIBUTING.md): find or propose a bounded issue, comment before starting to avoid duplicate work, and open an early draft PR if you would like feedback before completing every check. Public contributions should use pull requests; task-specific maintainer/agent instructions are not contributor policy.
+
+For security vulnerabilities, use the private reporting process in [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md), not a public issue.
+
 ## Documentation and governance
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, test gates and DCO sign-off.
