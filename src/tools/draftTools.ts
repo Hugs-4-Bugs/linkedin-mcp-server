@@ -344,18 +344,47 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
       capability: 'job-search',
       status: 'not-implemented',
       detail:
-        'LinkedIn Talent Solutions APIs require partner approval this project does not hold; deliberately not implemented.',
+        'Searching LinkedIn for jobs requires Talent Solutions partner approval this project does not hold; deliberately not implemented. User-owned job TRACKING is available separately (see job-tracking).',
+    },
+    {
+      capability: 'job-tracking',
+      status: ctx.jobs === undefined ? 'disabled' : 'available',
+      detail:
+        ctx.jobs === undefined
+          ? 'Persistent job tracking requires a database (DATABASE_URL); this deployment is local memory mode.'
+          : 'User-owned job records: dedup by source URL, status stages, notes, follow-up deadlines, prep documents, export and delete.',
+    },
+    {
+      capability: 'external-research',
+      status: ctx.research === undefined ? 'disabled' : 'available',
+      detail:
+        ctx.research === undefined
+          ? 'Research adapters require a database (DATABASE_URL); this deployment is local memory mode.'
+          : ctx.research.registry.get('public-web')?.enabled === true
+            ? 'Permitted public web fetch on configured origins (SSRF-guarded, no redirects, bounded) + user-supplied records with provenance.'
+            : 'Research adapters are present but disabled by configuration (RESEARCH_ENABLED/RESEARCH_ALLOWED_ORIGINS); user-supplied records still work. Adapters never search LinkedIn.',
     },
     {
       capability: 'messaging-outreach',
-      status: 'not-implemented',
+      status: ctx.messagingDrafts === undefined ? 'disabled' : 'available',
       detail:
-        'No supported self-serve LinkedIn messaging API exists; NON_GOALS.md excludes scraping-based alternatives.',
+        ctx.messagingDrafts === undefined
+          ? 'Local message drafts require a database (DATABASE_URL); this deployment is local memory mode.'
+          : 'No LinkedIn messaging API is available to this integration (see linkedin_messaging_status for the reason), so SENDING is not implemented and never simulated. Local message DRAFTS (compose/review/manual handoff) are supported.',
     },
     {
-      capability: 'analytics',
+      capability: 'linkedin-member-analytics',
       status: 'not-implemented',
-      detail: 'Organization analytics endpoints require organization/admin API access not held by this project.',
+      detail:
+        'Live member/post analytics require the approved Community Management API product (r_member_postAnalytics / r_member_profileAnalytics) this integration does not hold; deliberately not implemented and not assumed.',
+    },
+    {
+      capability: 'user-supplied-analytics',
+      status: ctx.metrics === undefined ? 'disabled' : 'available',
+      detail:
+        ctx.metrics === undefined
+          ? 'Metric storage requires a database (DATABASE_URL); this deployment is local memory mode.'
+          : 'User-supplied/imported metric records with mandatory provenance; aggregates are labeled calculated and are never presented as actual LinkedIn-reported numbers.',
     },
   ];
   return ok({ capabilities: report, generatedAt: new Date(ctx.now()).toISOString() });

@@ -140,6 +140,10 @@ const ConfigSchema = z.object({
   // fetch (e.g. 'docs.example.org,www.example.org'). Empty = adapter
   // stays disabled with a truthful reason.
   RESEARCH_ALLOWED_ORIGINS: z.string().default(''),
+  // Run 2 closure (#43 privacy): retention horizons for the local
+  // user-content records — same semantics/configurability as drafts.
+  MESSAGING_DRAFT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  METRIC_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

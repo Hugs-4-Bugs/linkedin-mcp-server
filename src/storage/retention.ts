@@ -46,6 +46,13 @@ export interface RetentionPolicy {
    * edit (updated_at). Sweeping ONLY by age — drafts are never deleted
    * by any publish/ledger flow. */
   draftRetentionMs: number;
+  /** Messaging-draft retention (issue #43, Run 2 closure): local user
+   * content — same privacy semantics as drafts; days since creation. */
+  messagingDraftRetentionMs: number;
+  /** Analytics-metric retention (issue #43, Run 2 closure): days since
+   * import for user-supplied rows. User deletion stays primary; this
+   * bounds storage for abandoned metrics. */
+  metricRetentionMs: number;
 }
 
 export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
@@ -60,6 +67,8 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
    * (scheduled/running) are NEVER touched by retention. */
   scheduledPostRetentionMs: 90 * 86_400_000,
   draftRetentionMs: 90 * 86_400_000,
+  messagingDraftRetentionMs: 90 * 86_400_000,
+  metricRetentionMs: 90 * 86_400_000,
 };
 
 export interface SweepReport {
@@ -135,6 +144,26 @@ export class RetentionSweeper {
       sql: `DELETE FROM drafts WHERE updated_at < $1`,
       params: [new Date(now - this.policy.draftRetentionMs).toISOString()],
     });
+
+    // messaging_drafts (issue #43, Run 2 closure): local user content —
+    // same privacy semantics as drafts. There is no updated_at: drafts
+    // are immutable one-shot records, so retention runs on created_at.
+    if (this.policy.messagingDraftRetentionMs > 0) {
+      deleted.messaging_drafts = await this.exec.execute({
+        sql: `DELETE FROM messaging_drafts WHERE created_at < $1`,
+        params: [new Date(now - this.policy.messagingDraftRetentionMs).toISOString()],
+      });
+    }
+
+    // analytics_metrics (issue #43, Run 2 closure): user-supplied rows
+    // past the horizon. User-managed deletion stays primary (the tool);
+    // this bounds storage for abandoned metrics.
+    if (this.policy.metricRetentionMs > 0) {
+      deleted.analytics_metrics = await this.exec.execute({
+        sql: `DELETE FROM analytics_metrics WHERE created_at < $1`,
+        params: [new Date(now - this.policy.metricRetentionMs).toISOString()],
+      });
+    }
 
     deleted.scheduled_posts = await this.exec.execute({
       sql: `DELETE FROM scheduled_posts WHERE status IN ('published', 'failed', 'cancelled') AND updated_at < $1`,

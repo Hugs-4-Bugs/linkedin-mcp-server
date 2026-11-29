@@ -34,9 +34,15 @@ export interface ResearchAdapterConfig {
   readonly enabled: boolean;
 }
 
-export function researchConfigFromEnv(env: NodeJS.ProcessEnv): ResearchAdapterConfig {
-  const enabled = (env.RESEARCH_ENABLED ?? '') === 'true';
-  const raw = (env.RESEARCH_ALLOWED_ORIGINS ?? '').trim();
+export function researchConfigFromEnv(env: NodeJS.ProcessEnv | Record<string, unknown>): ResearchAdapterConfig {
+  // Accept BOTH raw process-env strings ('true'/'false'/absent) and the
+  // parsed AppConfig booleans (buildPersistentRuntime hands us the
+  // validated config object). A boolean passes through; a string must
+  // be exactly 'true'; anything else is OFF (fail-closed).
+  const rawFlag: unknown = env.RESEARCH_ENABLED;
+  const enabled = rawFlag === true || rawFlag === 'true';
+  const rawVal: unknown = env.RESEARCH_ALLOWED_ORIGINS;
+  const raw = (typeof rawVal === 'string' ? rawVal : '').trim();
   const allowedOrigins = raw
     .split(',')
     .map((s) => s.trim().toLowerCase())

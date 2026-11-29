@@ -3,6 +3,38 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-11-29 (Run 2 closure)] — remediation of #42/#43 wiring + parity gaps
+
+### Fixed (all discovered by the Run 2 closure audit, all regression-tested)
+- **toolContext wiring bug**: the per-request ToolContext did not pass
+  jobs/research/messaging/messagingDrafts/metrics through, so all 22
+  Batch 4/5 tools reported `not-available` in every REAL persistent
+  deployment even with a database configured — while store-level tests
+  stayed green. Now wired; proven end-to-end by a new
+  run2-wiring-e2e.test.ts that drives buildPersistentRuntime →
+  createMcpServer → real MCP tool dispatch (7/7).
+- **research config shape bug**: researchConfigFromEnv compared the
+  parsed AppConfig boolean against the string 'true', so
+  RESEARCH_ENABLED=true never enabled the adapter. Parser now accepts
+  both booleans and env strings, fail-closed otherwise.
+- **Capability catalog truth (#39/#44)**: added truthful entries for
+  job-tracking, external-research, messaging-outreach (drafts only),
+  linkedin-member-analytics (not-implemented) and user-supplied
+  analytics; job-search stays not-implemented with the precise reason.
+- **Retention/privacy (#43)**: messaging_drafts and analytics_metrics
+  now have retention sweeps (env knobs MESSAGING_DRAFT_RETENTION_DAYS,
+  METRIC_RETENTION_DAYS default 90d) — the privacy doc's claimed
+  horizons are now actually enforced in the deployed runtime.
+- **Dialect parity (#44)**: job-store row mapping normalizes lifecycle
+  timestamps to strict ISO so keyset cursors and records round-trip
+  identically on SQLite and PostgreSQL (PG timestamptz representation
+  previously broke cursor rebinding); follow_up_at preserved as stored.
+  New pg-run2-integration.test.ts proves m6/m7/m8 + dedup + isolation +
+  pagination + retention on REAL PostgreSQL (8/8).
+- **Test durability**: Batch-5 restart/teardown reworked — the executor
+  lifecycle is scoped inside the test (no shared mutable 'closed' flag,
+  no ordering coupling); full suite 578/578 across 51 files.
+
 ## [Unreleased — 2026-11-29] (Run 2: Batch 4 #42 + Batch 5 #43)
 
 ### Batch 4 (#42) — external research + job workflow

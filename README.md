@@ -367,6 +367,8 @@ Environment variables are parsed centrally and validated at startup. The exact s
 | `DRAFT_RETENTION_DAYS` | Draft retention horizon (sweeper-enforced) |
 | `RESEARCH_ENABLED` | Batch 4: master gate for research adapters (default `false`, fail-closed) |
 | `RESEARCH_ALLOWED_ORIGINS` | Comma-separated https host suffixes the public-web adapter may fetch; empty keeps the adapter disabled with a truthful reason |
+| `MESSAGING_DRAFT_RETENTION_DAYS` | Retention horizon for local messaging drafts (default 90) |
+| `METRIC_RETENTION_DAYS` | Retention horizon for user-supplied analytics metrics (default 90) |
 
 Production config rejects mock providers/auth, requires persistent storage and a vault key. Billing activation additionally requires persistent storage and the webhook secret. See the source schema for validation rules and current defaults. Never commit a populated `.env`.
 

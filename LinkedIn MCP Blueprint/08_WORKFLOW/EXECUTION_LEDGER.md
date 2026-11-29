@@ -126,3 +126,17 @@ Owner actions only: close #22-#29 + #32-#35 after reviewing evidence; delete pro
   calculated aggregates labeled as such; live-API gate honest. 13 tests.
 - Battery at completion: 561/561 (49 files), typecheck 0, lint 0,
   build 0, audit 0 vulnerabilities, secret scan clean.
+
+### Run 2 CLOSURE (2026-11-29) — audit + remediation of the delivered Run 2
+
+Post-delivery audit against #39–#44 found and FIXED four implementation
+gaps that store-level tests had masked:
+1. toolContext() wiring — 22 tools dead in real runtime (fixed + E2E test).
+2. researchConfigFromEnv boolean/config-shape mismatch (fixed + tested).
+3. Capability catalog not updated for Run 2 truth (fixed + tested).
+4. Retention absent for messaging_drafts/analytics_metrics (implemented,
+   env-configurable, swept in the real runtime; tested on SQLite AND PG).
+5. PG dialect parity for jobs (cursor/timestamp normalization; new real-PG
+   suite). Restart-test teardown reworked to be self-contained.
+Battery at closure: 578/578 (51 files) incl. real-PG suites; typecheck/
+lint/build 0; audit 0; secret scan clean; smokes PASS.

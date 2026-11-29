@@ -12,6 +12,7 @@ import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlAnalyticsStore } from '../../src/analytics/analyticsStore.js';
 import { SqlMessagingDraftStore } from '../../src/messaging/messagingDraftStore.js';
+import { RetentionSweeper, type RetentionPolicy } from '../../src/storage/retention.js';
 import { buildMessagingRegistry } from '../../src/messaging/messagingProvider.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'lkm-b5-'));
@@ -103,13 +104,8 @@ describe('analytics metrics (issue #43 §D)', () => {
     await applyMigrations(exec);
     store = new SqlAnalyticsStore(exec);
   });
-  let closed = false;
   afterAll(async () => {
-    if (!closed) {
-      closed = true;
-      await exec.close();
-    }
-    rmSync(DIR, { recursive: true, force: true });
+    await exec.close();
   });
 
   it('records user-supplied metrics WITH mandatory provenance', async () => {
@@ -183,18 +179,76 @@ describe('analytics metrics (issue #43 §D)', () => {
     )).rejects.toMatchObject({ code: 'invalid-input' });
   });
 
-  it('restart durability: metrics survive a reopen of the same file', async () => {
-    await store.record(
+  it('retention sweep: messaging drafts + metrics past the horizon are deleted; fresh rows survive (Run 2 closure #43)', async () => {
+    // Reopen a dedicated DB so the sweeper acts on known rows only.
+    const rtExec = new SqliteExecutor(join(DIR, 'retention.db'));
+    await applyMigrations(rtExec);
+    const msgStore = new SqlMessagingDraftStore(rtExec);
+    const metricStore = new SqlAnalyticsStore(rtExec);
+    const OLD = '2025-01-01T00:00:00.000Z';
+    const RECENT = new Date(Date.now() - 60_000).toISOString();
+    await msgStore.create({ tenantId: 'rt', userId: 'u1', recipientHint: 'old', body: 'x' }, OLD);
+    await msgStore.create({ tenantId: 'rt', userId: 'u2', recipientHint: 'new', body: 'y' }, RECENT);
+    await metricStore.record(
+      { tenantId: 'rt', userId: 'u1', metricKey: 'views', value: 1, recordedFor: 'x', dataOrigin: 'user-supplied',
+        provenance: { source: 'user', importedAt: OLD } },
+      OLD,
+    );
+    await metricStore.record(
+      { tenantId: 'rt', userId: 'u2', metricKey: 'views', value: 2, recordedFor: 'x', dataOrigin: 'user-supplied',
+        provenance: { source: 'user', importedAt: RECENT } },
+      RECENT,
+    );
+    const sweeper = new RetentionSweeper(rtExec, {
+      sessionTtlMs: 86_400_000,
+      oauthStateTtlMs: 600_000,
+      publishOpHorizonMs: 600_000,
+      auditRetentionMs: 90 * 86_400_000,
+      apiTokenRevokedGraceMs: 86_400_000,
+      budgetWindowMs: 86_400_000,
+      scheduledPostRetentionMs: 90 * 86_400_000,
+      draftRetentionMs: 90 * 86_400_000,
+      messagingDraftRetentionMs: 30 * 86_400_000,
+      metricRetentionMs: 30 * 86_400_000,
+    } satisfies RetentionPolicy);
+    const report = await sweeper.sweep();
+    expect(report.deleted.messaging_drafts).toBe(1);
+    expect(report.deleted.analytics_metrics).toBe(1);
+    // fresh rows survive:
+    expect((await msgStore.list('rt', 'u2')).length).toBe(1);
+    expect((await metricStore.list('rt', 'u2')).metrics.length).toBe(1);
+    await rtExec.close();
+  });
+
+});
+
+// Analytics restart durability (Run 2 closure rework): its own file +
+// executor + teardown — no shared mutable executor, no 'closed' flag,
+// no ordering coupling with the suite above.
+describe('analytics restart durability (isolated file)', () => {
+  it('metrics survive a close/reopen of the same database file', async () => {
+    // Scoped fully inside the test: open, write, CLOSE (the restart),
+    // reopen, read, close. afterAll has nothing to double-close —
+    // that was the brittle pattern this closure removed.
+    const e1 = new SqliteExecutor(join(DIR, 'metrics-restart.db'));
+    await applyMigrations(e1);
+    const s1 = new SqlAnalyticsStore(e1);
+    await s1.record(
       { tenantId: 'tR', userId: 'uR', metricKey: 'views', value: 7, recordedFor: 'x', dataOrigin: 'user-supplied',
         provenance: { source: 'user', importedAt: '2026-11-29T00:00:00.000Z' } },
       '2026-11-29T00:00:00.000Z',
     );
-    await exec.close();
-    closed = true; // this executor will not be closed again by afterAll
-    const e2 = new SqliteExecutor(join(DIR, 'metrics.db'));
+    await e1.close();
+    const e2 = new SqliteExecutor(join(DIR, 'metrics-restart.db'));
     const s2 = new SqlAnalyticsStore(e2);
     expect((await s2.list('tR', 'uR')).metrics).toHaveLength(1);
     await e2.close();
-    rmSync(DIR, { recursive: true, force: true });
   });
+});
+
+// Final cleanup: remove the temp tree once every suite above finished.
+// (vitest runs describes sequentially in one file.)
+afterAll(async () => {
+  await Promise.resolve();
+  rmSync(DIR, { recursive: true, force: true });
 });

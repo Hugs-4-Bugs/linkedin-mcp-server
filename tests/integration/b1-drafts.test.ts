@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
+import { buildRegistry } from '../../src/research/adapters.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlDraftStore, DraftError } from '../../src/drafts/draftStore.js';
 import {
@@ -247,7 +248,17 @@ describe('capability catalog (fail-closed)', () => {
     expect(['disabled', 'not-implemented']).toContain(byName['image-post-publishing']);
     expect(byName['video-post-publishing']).toBe('not-implemented');
     expect(byName['job-search']).toBe('not-implemented');
-    expect(byName['messaging-outreach']).toBe('not-implemented');
+    // messaging-outreach: DRAFTS are the implemented capability; this
+    // b1 fixture carries no messagingDrafts store, so the truthful state
+    // is disabled-with-reason (never silently available):
+    expect(byName['messaging-outreach']).toBe('disabled');
+    // the store is absent in this ctx (b1 fixture has no messagingDrafts):
+    // user-supplied-analytics + job-tracking + external-research report
+    // disabled with a reason, never silently 'available':
+    expect(byName['job-tracking']).toBe('disabled');
+    expect(byName['external-research']).toBe('disabled');
+    expect(byName['user-supplied-analytics']).toBe('disabled');
+    expect(byName['linkedin-member-analytics']).toBe('not-implemented');
     expect(byName['persistent-drafts']).toBe('available'); // store present in this ctx
   });
 
@@ -270,6 +281,29 @@ describe('capability catalog (fail-closed)', () => {
     const res2 = await capabilitiesTool(cNoWrite);
     const caps2 = (res2.structuredContent as { capabilities: { capability: string; status: string }[] }).capabilities;
     expect(Object.fromEntries(caps2.map((x) => [x.capability, x.status]))['text-post-publishing']).toBe('requires-scope');
+  });
+
+  it('Run 2 wiring: with stores on ctx, the catalog reports job-tracking/external-research/user-supplied-analytics/messaging-drafts available', async () => {
+    // The b1 fixture normally runs bare; this case mirrors what
+    // buildPersistentRuntime + toolContext() produce in a real deployment
+    // (the wiring fixed in Run 2 closure: toolContext now passes the
+    // Batch 4/5 stores through).
+    const c = ctx({
+      research: { registry: buildRegistry({ enabled: true, allowedOrigins: ['docs.example.org'] }), config: { enabled: true, allowedOrigins: ['docs.example.org'] } },
+      messagingDrafts: {} as ToolContext['messagingDrafts'],
+      metrics: {} as ToolContext['metrics'],
+      jobs: {} as ToolContext['jobs'],
+    });
+    const res = await capabilitiesTool(c);
+    const caps = (res.structuredContent as { capabilities: { capability: string; status: string; detail: string }[] }).capabilities;
+    const byName = Object.fromEntries(caps.map((x) => [x.capability, x.status]));
+    expect(byName['job-tracking']).toBe('available');
+    expect(byName['external-research']).toBe('available');
+    expect(byName['user-supplied-analytics']).toBe('available');
+    expect(byName['messaging-outreach']).toBe('available');
+    // still truthful about the hard externals:
+    expect(byName['linkedin-member-analytics']).toBe('not-implemented');
+    expect(byName['job-search']).toBe('not-implemented');
   });
 
   it('no entry is ever available without implementation evidence: media stays unavailable with reason', async () => {

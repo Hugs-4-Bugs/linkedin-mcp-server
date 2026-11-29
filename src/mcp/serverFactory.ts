@@ -348,13 +348,18 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
         auditRetentionMs: config.AUDIT_RETENTION_DAYS * 86_400_000,
         budgetWindowMs: 86_400_000,
         draftRetentionMs: config.DRAFT_RETENTION_DAYS * 86_400_000,
+        // Run 2 closure (#43): the same retention discipline extended to
+        // messaging drafts and user-supplied metrics (privacy docs already
+        // promise a horizon; now enforced in the deployed runtime).
+        messagingDraftRetentionMs: config.MESSAGING_DRAFT_RETENTION_DAYS * 86_400_000,
+        metricRetentionMs: config.METRIC_RETENTION_DAYS * 86_400_000,
       } satisfies Partial<RetentionPolicy>)
     : undefined;
   const { billing, billingStore } = buildBilling(config, exec);
   const scheduledPosts = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
   // Batch 4 (issue #42): persistent job store + research adapters.
   const jobs = new SqlJobStore(exec);
-  const researchConfig = researchConfigFromEnv(config as unknown as NodeJS.ProcessEnv);
+  const researchConfig = researchConfigFromEnv(config);
   const research: import('../research/adapters.js').ResearchRuntime = {
     registry: buildRegistry(researchConfig),
     config: researchConfig,
@@ -474,6 +479,13 @@ function toolContext(runtime: AppRuntime): ToolContext {
     publishBudget: runtime.publishBudgets.for(`publish:${tenant.tenantId}`),
     publishBudgetSql: runtime.publishBudgetSql,
     scheduledPosts: runtime.scheduledPosts,
+    // Batch 4 (issue #42): jobs + research on the request context.
+    jobs: runtime.jobs,
+    research: runtime.research,
+    // Batch 5 (issue #43): messaging seam, drafts and metrics.
+    messaging: runtime.messaging,
+    messagingDrafts: runtime.messagingDrafts,
+    metrics: runtime.metrics,
     now: () => Date.now(),
     // Audit sink (M7 #12/#16): tool name + outcome only — never payloads.
     // SQL-backed in remote mode; absent in local stdio (no authStore).

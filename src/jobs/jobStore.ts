@@ -388,13 +388,27 @@ function rowToJob(r: JobRow): JobRecord {
   } catch {
     log.warn('job provenance unparseable; treated as absent', { id: r.id });
   }
+  // Timestamp normalization (dialect parity): PostgreSQL timestamptz
+  // round-trips as a JS Date-toString()-style representation, while
+  // SQLite stores exactly what we wrote. Normalizing to strict ISO here
+  // keeps returned records stable AND makes the keyset cursor's
+  // (updated_at, id) tuple round-trip identically on both dialects —
+  // the cursor comparison is then a plain ISO string comparison.
+  const iso = (v: string): string => {
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? v : new Date(t).toISOString();
+  };
   return {
     id: r.id, tenantId: r.tenant_id, userId: r.user_id,
     title: r.title, company: r.company, sourceUrl: r.source_url,
     sourceProvider: r.source_provider,
     status: r.status as JobStatus,
+    // follow_up_at stays AS STORED: callers supply plain dates
+    // ('2026-12-15') or full ISO stamps; rewriting them would corrupt
+    // the user's chosen semantics. Only the DB-managed lifecycle
+    // timestamps are normalized.
     notes, followUpAt: r.follow_up_at, provenance,
-    createdAt: r.created_at, updatedAt: r.updated_at,
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
   };
 }
 
