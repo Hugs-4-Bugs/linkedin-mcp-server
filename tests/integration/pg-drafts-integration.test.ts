@@ -12,41 +12,33 @@
  *  - keyset pagination stability
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import EmbeddedPostgres from 'embedded-postgres';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlDraftStore } from '../../src/drafts/draftStore.js';
+import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 
-const PG_PORT = 5443 + (process.env.VITEST_POOL_ID ? Number(process.env.VITEST_POOL_ID) : 0);
-const DATA_DIR = mkdtempSync(join(tmpdir(), 'lkm-pg-drafts-'));
-
-let pg: InstanceType<typeof EmbeddedPostgres>;
-let exec: PostgresExecutor;
+// Dynamic free port + failure-safe lifecycle (see helpers/pgFixture.ts):
+// the old fixed port (5443+pool) collided with stale listeners and made
+// beforeAll fail with the library's message-less rejection before `exec`
+// was assigned, while teardown then masked it with a TypeError.
+let pgf: PgFixture;
+let exec: PostgresExecutor | undefined;
 let store: SqlDraftStore;
 
 beforeAll(async () => {
-  pg = new EmbeddedPostgres({
-    databaseDir: join(DATA_DIR, 'db'),
-    user: 'lkm',
-    password: 'pg-test-fixture-pw',
-    port: PG_PORT,
-    persistent: true,
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase('lkm_drafts_test');
-  exec = new PostgresExecutor({ url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/lkm_drafts_test`, max: 4 });
+  pgf = await startPg({ prefix: 'lkm-pg-drafts-' });
+  await pgf.pg.createDatabase('lkm_drafts_test');
+  exec = new PostgresExecutor({ url: pgf.url('lkm_drafts_test'), max: 4 });
   await applyMigrations(exec);
   store = new SqlDraftStore(exec);
 });
 
 afterAll(async () => {
-  await exec.close();
-  await pg.stop();
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  // Only close what setup actually initialised; teardown problems must
+  // never mask the original failure (logged, not thrown).
+  await exec?.close().catch(() => undefined);
+  await pgf.stop();
+  pgf.cleanup();
 });
 
 const T = { tenantId: 'pg-t1', userId: 'pg-u1' };

@@ -15,10 +15,7 @@
  *    retention sweep deletes only expired rows on PG
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import EmbeddedPostgres from 'embedded-postgres';
+import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlJobStore, JobError } from '../../src/jobs/jobStore.js';
@@ -26,27 +23,18 @@ import { SqlMessagingDraftStore } from '../../src/messaging/messagingDraftStore.
 import { SqlAnalyticsStore } from '../../src/analytics/analyticsStore.js';
 import { RetentionSweeper, type RetentionPolicy } from '../../src/storage/retention.js';
 
-const PG_PORT = 5463 + (process.env.VITEST_POOL_ID ? Number(process.env.VITEST_POOL_ID) : 0);
-const DATA_DIR = mkdtempSync(join(tmpdir(), 'lkm-pg-run2-'));
-
-let pg: InstanceType<typeof EmbeddedPostgres>;
-let exec: PostgresExecutor;
+// Dynamic free port + failure-safe lifecycle (see helpers/pgFixture.ts):
+// same latent collision/lifecycle defect fixed here as in pg-drafts.
+let pgf: PgFixture;
+let exec: PostgresExecutor | undefined;
 let jobs: SqlJobStore;
 let msgDrafts: SqlMessagingDraftStore;
 let metrics: SqlAnalyticsStore;
 
 beforeAll(async () => {
-  pg = new EmbeddedPostgres({
-    databaseDir: join(DATA_DIR, 'db'),
-    user: 'lkm',
-    password: 'pg-test-fixture-pw',
-    port: PG_PORT,
-    persistent: true,
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase('lkm_run2_test');
-  exec = new PostgresExecutor({ url: `postgres://lkm:pg-test-fixture-pw@localhost:${String(PG_PORT)}/lkm_run2_test` });
+  pgf = await startPg({ prefix: 'lkm-pg-run2-' });
+  await pgf.pg.createDatabase('lkm_run2_test');
+  exec = new PostgresExecutor({ url: pgf.url('lkm_run2_test') });
   const ran = await applyMigrations(exec);
   expect(ran.some((m) => m.includes('job tracking'))).toBe(true);
   expect(ran.some((m) => m.includes('analytics metrics'))).toBe(true);
@@ -57,9 +45,9 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await exec.close();
-  await pg.stop();
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  await exec?.close().catch(() => undefined);
+  await pgf.stop();
+  pgf.cleanup();
 });
 
 describe('jobs on real PostgreSQL (m6, issue #42)', () => {

@@ -13,44 +13,31 @@
  *  - transaction correctness: an applyEvent rollback leaves NO rows
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import EmbeddedPostgres from 'embedded-postgres';
+import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlBillingStore } from '../../src/billing/billingStore.js';
 import type { PaymentProviderEvent } from '../../src/billing/providerEvents.js';
 import { BillingEnforcement, EntitlementRequiredError } from '../../src/billing/enforcement.js';
 
-const PG_PORT = 5441 + (process.env.VITEST_POOL_ID ? Number(process.env.VITEST_POOL_ID) : 0);
-const DATA_DIR = mkdtempSync(join(tmpdir(), 'lkm-pg-billing-'));
+// Dynamic free port + failure-safe lifecycle (see helpers/pgFixture.ts):
+// same latent collision/lifecycle defect fixed here as in pg-drafts.
 const DB_NAME = 'lkm_billing_test';
 
-let pg: InstanceType<typeof EmbeddedPostgres>;
-let exec: PostgresExecutor;
+let pgf: PgFixture;
+let exec: PostgresExecutor | undefined;
 
 beforeAll(async () => {
-  pg = new EmbeddedPostgres({
-    databaseDir: join(DATA_DIR, 'db'),
-    user: 'lkm',
-    password: 'pg-test-fixture-pw',
-    port: PG_PORT,
-    persistent: true, // survive stop/start for the restart test
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase(DB_NAME);
-  exec = new PostgresExecutor({
-    url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
-    max: 4,
-  });
+  pgf = await startPg({ prefix: 'lkm-pg-billing-' }); // persistent: survives stop/start for the restart test
+  await pgf.pg.createDatabase(DB_NAME);
+  exec = new PostgresExecutor({ url: pgf.url(DB_NAME), max: 4 });
   await applyMigrations(exec);
 }, 120_000);
 
 afterAll(async () => {
-  await exec.close().catch(() => undefined);
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  await exec?.close().catch(() => undefined);
+  await pgf.stop();
+  pgf.cleanup();
 });
 
 const NOW = 1_700_000_000_000;
@@ -195,12 +182,9 @@ describe('restart survival on real PG', () => {
     await store.take('tenant-restart', 'tool-calls', 10, 30 * 86_400_000, NOW);
 
     await exec.close();
-    await pg.stop();
-    await pg.start();
-    exec = new PostgresExecutor({
-      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
-      max: 4,
-    });
+    // Same data dir + port, fresh process (fixture-owned restart).
+    await pgf.restart();
+    exec = new PostgresExecutor({ url: pgf.url(DB_NAME), max: 4 });
     await applyMigrations(exec);
 
     const store2 = new SqlBillingStore(exec);

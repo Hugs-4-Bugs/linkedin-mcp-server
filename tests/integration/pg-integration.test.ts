@@ -15,10 +15,7 @@
  * survival on the SAME database (stop server, start a new one).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import EmbeddedPostgres from 'embedded-postgres';
+import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlTokenVault } from '../../src/auth/linkedin/sqlTokenVault.js';
@@ -33,35 +30,25 @@ import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 
 const OTHER: TenantContext = { tenantId: 'tenant-other', userId: 'tenant-other' };
 const KEY = generateVaultKey();
-const PG_PORT = 5433 + (process.env.VITEST_POOL_ID ? Number(process.env.VITEST_POOL_ID) : 0);
-const DATA_DIR = mkdtempSync(join(tmpdir(), 'lkm-pg-'));
+// Dynamic free port + failure-safe lifecycle (see helpers/pgFixture.ts):
+// same latent collision/lifecycle defect fixed here as in pg-drafts.
 const DB_NAME = 'lkm_test';
 
-let pg: InstanceType<typeof EmbeddedPostgres>;
-let exec: PostgresExecutor;
+let pgf: PgFixture;
+let exec: PostgresExecutor | undefined;
 
 beforeAll(async () => {
-  pg = new EmbeddedPostgres({
-    databaseDir: join(DATA_DIR, 'db'),
-    user: 'lkm',
-    password: 'pg-test-fixture-pw',
-    port: PG_PORT,
-    persistent: true, // keep the data dir across stop/start (restart tests)
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase(DB_NAME);
-  exec = new PostgresExecutor({
-    url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
-    max: 4,
-  });
+  pgf = await startPg({ prefix: 'lkm-pg-' }); // persistent: keep the data dir across stop/start (restart tests)
+  await pgf.pg.createDatabase(DB_NAME);
+  exec = new PostgresExecutor({ url: pgf.url(DB_NAME), max: 4 });
   await applyMigrations(exec);
 }, 120_000);
 
 afterAll(async () => {
   // the restart test stops the servers; ensure exec pool is closed too
-  await exec.close().catch(() => undefined);
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  await exec?.close().catch(() => undefined);
+  await pgf.stop();
+  pgf.cleanup();
 });
 
 describe('migrations on real PostgreSQL', () => {
@@ -95,7 +82,7 @@ describe('PostgresExecutor semantics', () => {
     // transaction, which PostgreSQL IGNORES — the timeout never applied.
     // Now set session-level at pool connect; a slow statement must abort.
     const slow = new PostgresExecutor({
-      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: pgf.url(DB_NAME),
       statementTimeoutMs: 500,
     });
     try {
@@ -108,7 +95,7 @@ describe('PostgresExecutor semantics', () => {
   });
   it('statement_timeout applies inside with() transactions (SET LOCAL path)', async () => {
     const slow = new PostgresExecutor({
-      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: pgf.url(DB_NAME),
       statementTimeoutMs: 500,
     });
     try {
@@ -371,17 +358,12 @@ describe('restart survival on PostgreSQL (stop server, start new one)', () => {
     // can reject with non-Error values — tolerate and press on: what
     // matters is that a fresh server on the same cluster sees the data.
     await exec.close();
-    await pg.stop().catch(() => undefined);
-    const pg2 = new EmbeddedPostgres({
-      databaseDir: join(DATA_DIR, 'db'),
-      user: 'lkm',
-      password: 'pg-test-fixture-pw',
-      port: PG_PORT,
-      persistent: true,
-    });
-    await pg2.start();
+    await pgf.stop();
+    // Restart on the SAME data dir + port the fixture owns (crash/restart
+    // simulation) via the fixture's restart() — keeps teardown coherent.
+    const pg2 = await pgf.restart();
     const exec2 = new PostgresExecutor({
-      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: pgf.url(DB_NAME),
     });
     // migrations already applied → no-op on the restarted server
     expect(await applyMigrations(exec2)).toEqual([]);
