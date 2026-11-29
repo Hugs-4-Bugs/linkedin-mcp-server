@@ -95,12 +95,49 @@ function classifyIPv6(raw: string): IpClass {
   const h = expandIPv6(a);
   if (h === undefined) return 'reserved'; // unparsable = unsafe
   const f = Number.parseInt(h[0] ?? '0', 16);
-  if ((f & 0xfe00) === 0xfc00) return 'unique-local'; // fc00::/7
-  if ((f & 0xffc0) === 0xfe80) return 'link-local';
-  if ((f & 0xff00) === 0xff00) return 'multicast';
+  if ((f & 0xfe00) === 0xfc00) return 'unique-local'; // fc00::/7 (IANA special-purpose)
+  if ((f & 0xffc0) === 0xfe80) return 'link-local'; // fe80::/10
+  if ((f & 0xff00) === 0xff00) return 'multicast'; // ff00::/8
+  // --- IANA IPv6 special-purpose registry remainder ---
+  // 6to4 (2002::/16 "6to4"): an embedded IPv4 destination — decode and
+  // classify by the embedded address (2002:c0a8:1:: embeds 192.168.0.1).
+  // Conservative: treat ALL of 2002::/16 by embedded class.
+  if (f === 0x2002) {
+    const embeddedV4 = hexToIPv4(h[1] ?? '0', h[2] ?? '0');
+    if (embeddedV4 !== undefined) {
+      const v4 = classifyIPv4(embeddedV4);
+      return v4 === 'public' ? 'reserved' : v4; // even public-embedded 6to4 is refused (no justification to allow)
+    }
+    return 'reserved';
+  }
+  // Teredo (2001:0::/32): tunneling overlay — refused wholesale.
+  if (a.startsWith('2001:0:') || a === '2001:0::' || a.startsWith('2001:0000:')) return 'reserved';
+  // NAT64 (64:ff9b::/96 well-known + 64:ff00::/96 local-use): embeds an
+  // IPv4 destination — classify by the embedded v4.
+  if (f === 0x0064) {
+    const second = Number.parseInt(h[1] ?? '0', 16);
+    if (second === 0xff9b || second === 0xff00) {
+      const embeddedV4 = hexToIPv4(h[6] ?? '0', h[7] ?? '0');
+      if (embeddedV4 !== undefined) return classifyIPv4(embeddedV4);
+      return 'reserved';
+    }
+  }
   if (a.startsWith('2001:db8')) return 'documentation'; // 2001:db8::/32
-  if (a.startsWith('100::')) return 'reserved'; // discard-only
+  if (a.startsWith('100::')) return 'reserved'; // 100::/64 discard-only
+  if (f === 0x2001) {
+    // 2001:1::1 etc. remain public EXCEPT handled ranges above (db8 doc,
+    // teredo). 2001:2::/48 benchmarking (RFC 5180) → reserved.
+    if (a.startsWith('2001:2:') || a.startsWith('2001:0002:')) return 'reserved';
+  }
   return 'public';
+}
+
+/** Hex groups -> dotted IPv4 (for 6to4 / NAT64 embedded addresses). */
+function hexToIPv4(g1: string, g2: string): string | undefined {
+  const x1 = Number.parseInt(g1, 16);
+  const x2 = Number.parseInt(g2, 16);
+  if (Number.isNaN(x1) || Number.isNaN(x2)) return undefined;
+  return `${String((x1 >> 8) & 0xff)}.${String(x1 & 0xff)}.${String((x2 >> 8) & 0xff)}.${String(x2 & 0xff)}`;
 }
 
 /** Expand an IPv6 address to 8 hex groups ('' -> undefined-safe). */
@@ -119,6 +156,13 @@ function expandIPv6(a: string): string[] | undefined {
   return groups.map((g) => g.padStart(4, '0'));
 }
 
+// The only deliberately permitted non-'public' class: an IPv4-mapped
+// IPv6 whose EMBEDDED v4 is itself public (::ffff:8.8.8.8). Justification:
+// Node renders some answers in mapped form and the embedded address has
+// already passed the full IPv4 classification; treating the mapped form
+// of a public address as public is the IANA-correct reading. Every other
+// mapped form (loopback/private/link-local/…) is classified by its v4
+// class and refused. All other non-public classes fail closed.
 const SAFE_CLASSES: ReadonlySet<IpClass> = new Set(['public', 'ipv4-mapped']);
 
 export interface ResolutionVerdict {

@@ -24,7 +24,7 @@ import {
   type ResearchQuery,
   type ResearchResult,
 } from './adapterContract.js';
-import { guardedFetchText } from './researchFetcher.js';
+import { guardedFetchText, type PinnedConnection } from './researchFetcher.js';
 
 /** Owner-configured origin allowlist (env: RESEARCH_ALLOWED_ORIGINS). */
 export interface ResearchAdapterConfig {
@@ -90,7 +90,7 @@ export class PublicWebAdapter implements ResearchAdapter {
 
   constructor(
     private readonly cfg: ResearchAdapterConfig,
-    private readonly fetchImpl: typeof fetch = globalThis.fetch,
+    private readonly transport?: ((conn: PinnedConnection) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; bodyText: string }>) | undefined,
     private readonly now: () => string = () => new Date().toISOString(),
     /** Injected DNS resolver (deterministic SSRF tests); production uses
      * node:dns — validation+pinning happens inside guardedFetchText. */
@@ -126,7 +126,7 @@ export class PublicWebAdapter implements ResearchAdapter {
     }
     const fetched = await guardedFetchText(target, {
       allowedHostSuffixes: this.cfg.allowedOrigins,
-      fetchImpl: this.fetchImpl,
+      transport: this.transport,
       resolver: this.resolver,
     });
     researchLog('research:fetched', { bytes: fetched.text.length, origin: 'public-web' });
@@ -267,9 +267,11 @@ export interface ResearchRuntime {
   readonly config: ResearchAdapterConfig;
 }
 
-export function buildRegistry(cfg: ResearchAdapterConfig, fetchImpl?: typeof fetch): ResearchAdapterRegistry {
+export function buildRegistry(cfg: ResearchAdapterConfig): ResearchAdapterRegistry {
   const reg = new ResearchAdapterRegistry();
-  reg.register(new PublicWebAdapter(cfg, fetchImpl));
+  // Production transport: pinnedFetchText inside guardedFetchText —
+  // validated-IP socket, original-hostname SNI/cert verification.
+  reg.register(new PublicWebAdapter(cfg));
   reg.register(new UserSuppliedDataAdapter());
   return reg;
 }

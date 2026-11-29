@@ -12,10 +12,14 @@
  *    the hostname is resolved before any connection; loopback/private/
  *    link-local/unique-local/multicast/reserved/unspecified and
  *    IPv4-mapped destinations are refused; a mixed answer set fails
- *    closed; the outbound connection is PINNED to the validated
- *    literal address (original Host header preserved) so the transport
- *    performs no second, unvalidated resolution — DNS rebinding and
- *    time-of-check/time-of-use gaps are closed;
+ *    closed. The outbound request then goes through the PINNED
+ *    TRANSPORT (pinnedTransport.ts): the socket dials the validated
+ *    literal IP ONLY (no second DNS resolution is even possible), while
+ *    `servername` — used for BOTH TLS SNI and certificate hostname
+ *    verification — is the ORIGINAL allowlisted hostname. TLS
+ *    verification stays fully enabled (rejectUnauthorized defaults
+ *    true; no CA/TLS overrides). DNS rebinding and
+ *    time-of-check/time-of-use gaps are closed at the socket.
  *  - literal-IP and link-local/loopback/private hosts are refused even
  *    if someone manages to allowlist a wide suffix;
  *  - redirect: 'error' — a cross-origin 3xx is refused rather than
@@ -31,6 +35,19 @@
  */
 import { ResearchError } from './adapterContract.js';
 import { resolveValidatedTarget } from './dnsGuard.js';
+import { pinnedFetchText, PinnedTransportError, type PinnedFetchResponse } from './pinnedTransport.js';
+
+export interface PinnedConnection {
+  readonly ip: string;
+  readonly ipFamily: 4 | 6;
+  readonly servername: string;
+  readonly path: string;
+  readonly scheme: 'https:' | 'http:';
+  /** Destination port (443 in production; URL policy enforces this). */
+  readonly port: number;
+}
+
+export type PinnedTransportResult = PinnedFetchResponse;
 
 export interface FetchPolicyVerdict {
   readonly allowed: boolean;
@@ -44,8 +61,20 @@ export interface GuardedFetchOptions {
   readonly maxBytes?: number;
   /** Hard timeout (ms). Default 10s. */
   readonly timeoutMs?: number;
-  /** Injected fetch (tests). */
-  readonly fetchImpl?: typeof fetch;
+  /**
+   * Transport seam (tests): receives the EXACT pinned-connection
+   * parameters — the validated destination IP, the original hostname
+   * (SNI/cert-verification name), and the original path. Production
+   * uses pinnedFetchText (node:https to the literal IP, servername =
+   * original host). Replaced the old URL-level fetchImpl seam: this
+   * one cannot accidentally exercise a re-resolving URL fetch.
+   */
+  readonly transport?: ((
+    conn: PinnedConnection,
+    timeoutMs: number,
+    maxBytes: number,
+    trustedCAs?: readonly (string | Buffer)[],
+  ) => Promise<{ status: number; headers: Record<string, string | string[] | undefined>; bodyText: string }>) | undefined;
   /**
    * Injected DNS resolver (tests). Production uses node:dns lookup —
    * the resolve-then-pin flow below runs BEFORE the connection and the
@@ -53,6 +82,20 @@ export interface GuardedFetchOptions {
    * second resolution can occur.
    */
   readonly resolver?: ((host: string) => Promise<{ address: string; family: 4 | 6 }[]>) | undefined;
+  /**
+   * TEST-ONLY dial-port override for local TLS harnesses (local https
+   * servers listen on ephemeral ports; production URLs must use the
+   * default https port per verdictForUrl, so this is never set in
+   * production). Destination-IP validation and all other policy is
+   * COMPLETELY unaffected by this value.
+   */
+  readonly dialPort?: number | undefined;
+  /**
+   * Additional trusted CAs (PEM) for enterprise-CA deployments and local
+   * TLS harnesses. ADDITIVE trust only: rejectUnauthorized stays true and
+   * servername hostname verification is unchanged. Production passes none.
+   */
+  readonly trustedCAs?: readonly (string | Buffer)[] | undefined;
 }
 
 const DEFAULT_MAX_BYTES = 512 * 1024;
@@ -111,15 +154,6 @@ export function verdictForUrl(raw: string, allowedHostSuffixes: readonly string[
   return { allowed: true };
 }
 
-/** Async abort wrapper: bounds the fetch with a hard timeout. */
-async function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
-  return await new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => { reject(new ResearchError(`${label} timed out after ${String(ms)}ms`, 'source-unreachable')); }, ms);
-    t.unref();
-    p.then((v) => { clearTimeout(t); resolve(v); }, (e: unknown) => { clearTimeout(t); reject(e instanceof ResearchError ? e : new ResearchError(`${label} failed`, 'source-unreachable')); });
-  });
-}
-
 const TEXTUAL_CONTENT_TYPES = ['text/html', 'application/json', 'text/plain', 'application/xhtml+xml', 'text/calendar'] as const;
 
 /**
@@ -138,11 +172,10 @@ export async function guardedFetchText(rawUrl: string, opts: GuardedFetchOptions
   if (!verdict.allowed) {
     throw new ResearchError(`research fetch refused: ${verdict.reason ?? 'policy'}`, 'url-rejected');
   }
-  const doFetch = opts.fetchImpl ?? globalThis.fetch;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
 
-  // --- resolve + validate every destination, then pin the connection ---
+  // --- resolve + validate EVERY destination BEFORE any connection ---
   const parsed = new URL(rawUrl);
   const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
   const resolution = await resolveValidatedTarget(host, { resolver: opts.resolver });
@@ -151,52 +184,55 @@ export async function guardedFetchText(rawUrl: string, opts: GuardedFetchOptions
     throw new ResearchError(`research fetch refused: ${resolution.reason ?? 'destination validation failed'}`, 'url-rejected');
   }
   const pinned = resolution.target;
-  // Rewrite the URL to the validated literal address — this is what the
-  // transport will CONNECT to. Host header keeps the original name so
-  // TLS SNI/cert validation and vhost routing still see the allowlisted
-  // hostname (cert CN/SAN must match the ORIGINAL host, which also
-  // means a DNS answer that lies about identity fails TLS).
-  const pinnedUrl = new URL(rawUrl);
-  pinnedUrl.hostname = pinned.family === 6 ? `[${pinned.address}]` : pinned.address;
 
-  let res: Response;
+  // --- PINNED TRANSPORT: socket dials the validated literal IP only;
+  // servername (SNI + certificate hostname verification) is the ORIGINAL
+  // allowlisted host; Host header is the original host. No second DNS
+  // resolution exists in this flow. Redirects are refused. ---
+  const conn: PinnedConnection = {
+    ip: pinned.address,
+    ipFamily: pinned.family,
+    servername: host,
+    path: `${parsed.pathname}${parsed.search}`,
+    scheme: 'https:',
+    port: opts.dialPort ?? (parsed.port === '' ? 443 : Number.parseInt(parsed.port, 10)),
+  };
+  let res: { status: number; headers: Record<string, string | string[] | undefined>; bodyText: string };
+  const transport = opts.transport ?? pinnedFetchText;
+  const caList = opts.trustedCAs === undefined ? [] : [...opts.trustedCAs];
   try {
-    res = await withTimeout(
-      doFetch(pinnedUrl.toString(), {
-        // CRITICAL: never follow redirects — a 3xx to another origin is
-        // an error, not a hop (allowlist + destination validation cannot
-        // be bypassed by redirect; the Location header is never fetched).
-        redirect: 'error',
-        method: 'GET',
-        headers: {
-          accept: 'text/html, application/json, text/plain',
-          host: host,
-        },
-      }),
-      timeoutMs,
-      'research fetch',
-    );
+    res = await transport(conn, timeoutMs, maxBytes, caList.length > 0 ? caList : undefined);
   } catch (err) {
     if (err instanceof ResearchError) throw err;
-    // TypeError from fetch covers redirect-refused + DNS/conn failures.
+    if (err instanceof PinnedTransportError) {
+      // Map transport failure kinds onto the research error taxonomy.
+      switch (err.causeKind) {
+        case 'redirect-refused':
+          throw new ResearchError('research fetch refused: redirects are not followed (Location never requested)', 'source-unreachable');
+        case 'too-large':
+          throw new ResearchError('research response exceeds the configured size bound', 'response-too-large');
+        case 'tls':
+          throw new ResearchError('research fetch failed: TLS verification rejected the upstream certificate', 'source-unreachable');
+        case 'timeout':
+          throw new ResearchError('research fetch timed out', 'source-unreachable');
+        default:
+          throw new ResearchError('research fetch failed (connection refused or unreachable)', 'source-unreachable');
+      }
+    }
     throw new ResearchError('research fetch failed (connection, DNS, or redirect refused)', 'source-unreachable');
   }
   if (res.status < 200 || res.status >= 300) {
     // Status only — no headers, no URL.
     throw new ResearchError(`research fetch failed with HTTP ${String(res.status)}`, 'source-unreachable');
   }
-  const contentType = ((res.headers.get('content-type') ?? '').toLowerCase().split(';')[0] ?? '').trim();
+  const ctHeader = res.headers['content-type'];
+  const ctValue = Array.isArray(ctHeader) ? (ctHeader[0] ?? '') : (ctHeader ?? '');
+  const contentType = (ctValue.toLowerCase().split(';')[0] ?? '').trim();
   if (!TEXTUAL_CONTENT_TYPES.includes(contentType as (typeof TEXTUAL_CONTENT_TYPES)[number])) {
     throw new ResearchError(`unsupported research content type: ${contentType === '' ? '(none)' : 'refused'}`, 'unsupported-media-type');
   }
-  const declared = Number(res.headers.get('content-length') ?? '0');
-  if (declared > maxBytes) {
+  if (res.bodyText.length > maxBytes) {
     throw new ResearchError('research response exceeds the configured size bound', 'response-too-large');
   }
-  const buf = await withTimeout(res.arrayBuffer(), timeoutMs, 'research body read');
-  if (buf.byteLength > maxBytes) {
-    throw new ResearchError('research response exceeds the configured size bound', 'response-too-large');
-  }
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(buf);
-  return { text, finalUrl: res.url && res.url.length > 0 ? res.url : rawUrl, contentType };
+  return { text: res.bodyText, finalUrl: rawUrl, contentType };
 }

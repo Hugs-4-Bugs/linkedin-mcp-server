@@ -11,6 +11,7 @@ import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlJobStore } from '../../src/jobs/jobStore.js';
 import { buildRegistry, researchConfigFromEnv, UserSuppliedDataAdapter } from '../../src/research/adapters.js';
+import type { PinnedConnection } from '../../src/research/researchFetcher.js';
 import { verdictForUrl } from '../../src/research/researchFetcher.js';
 import { PublicWebAdapter } from '../../src/research/adapters.js';
 
@@ -26,6 +27,16 @@ const ORIGINS = ['docs.example.org', 'boards.example.com'];
 // and the mocked transport receives the pinned literal IP).
 const publicResolver = (): Promise<{ address: string; family: 4 | 6 }[]> =>
   Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+
+// Transport-seam mock: records every pinned connection it is asked to
+// make (validated IP + original-hostname servername) and returns a canned
+// response — the fetch-mock equivalent for the pinned-transport contract.
+interface TransportResult { status: number; headers: Record<string, string | string[] | undefined>; bodyText: string }
+const transportFor = (log: PinnedConnection[], result: () => TransportResult) =>
+  (conn: PinnedConnection): Promise<TransportResult> => {
+    log.push(conn);
+    return Promise.resolve(result());
+  };
 
 describe('research URL policy (SSRF guarding, issue #42 §E)', () => {
 
@@ -54,40 +65,32 @@ describe('research URL policy (SSRF guarding, issue #42 §E)', () => {
   });
 
   it('redirect refusal: a 3xx response fails the fetch (redirect target NEVER requested)', async () => {
-    const fetchCalls: string[] = [];
-    const fetchImpl: typeof fetch = (url: string | URL | Request): Promise<Response> => {
-      const target = url instanceof URL ? url.href : typeof url === 'string' ? url : url.url;
-      fetchCalls.push(target);
-      return Promise.resolve(new Response(null, { status: 302, headers: { location: 'https://evil.com/steal' } }));
-    };
+    const conns: PinnedConnection[] = [];
     const adapter = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
-      fetchImpl,
+      transportFor(conns, () => ({ status: 302, headers: { location: 'https://evil.com/steal' }, bodyText: '' })),
       () => '2026-11-29T00:00:00.000Z',
       publicResolver,
     );
     await expect(adapter.research({ query: 'q', url: 'https://docs.example.org/page' }))
       .rejects.toThrow(/unreachable|HTTP 302/);
-    expect(fetchCalls.length).toBeLessThanOrEqual(1);
-    expect(fetchCalls.join(' ')).not.toContain('evil.com');
+    expect(conns.length).toBeLessThanOrEqual(1);
+    expect(conns[0]?.servername).toBe('docs.example.org');
+    expect(conns[0]?.ip).toBe('93.184.216.34');
   });
 
   it('oversize and non-textual responses are refused (resource exhaustion)', async () => {
-    const big = new Response('x'.repeat(600 * 1024), { headers: { 'content-type': 'text/html' } });
-    const bigFetch: typeof fetch = () => Promise.resolve(big);
     const adapter = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
-      bigFetch,
+      transportFor([], () => ({ status: 200, headers: { 'content-type': 'text/html' }, bodyText: 'x'.repeat(600 * 1024) })),
       () => '2026-11-29T00:00:00.000Z',
       publicResolver,
     );
     await expect(adapter.research({ query: 'q', url: 'https://docs.example.org/big' }))
       .rejects.toThrow(/size bound|unreachable/);
-    const binary = new Response(new Uint8Array([0, 1, 2]), { headers: { 'content-type': 'application/octet-stream' } });
-    const binFetch: typeof fetch = () => Promise.resolve(binary);
     const adapter2 = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
-      binFetch,
+      transportFor([], () => ({ status: 200, headers: { 'content-type': 'application/octet-stream' }, bodyText: 'bin' })),
       () => '2026-11-29T00:00:00.000Z',
       publicResolver,
     );
@@ -144,10 +147,9 @@ describe('adapter truthfulness (empty/disabled states, issue #42 §B)', () => {
 
   it('provenance block: happy-path fetch carries full provenance', async () => {
     const html = '<html><head><title>Backend Engineer at Example</title></head><body>We build things. Apply via our portal.</body></html>';
-    const htmlFetch: typeof fetch = () => Promise.resolve(new Response(html, { headers: { 'content-type': 'text/html' } }));
     const adapter = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
-      htmlFetch,
+      transportFor([], () => ({ status: 200, headers: { 'content-type': 'text/html' }, bodyText: html })),
       () => '2026-11-29T01:02:03.000Z',
       publicResolver,
     );
