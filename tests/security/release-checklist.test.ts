@@ -112,8 +112,14 @@ describe('issue #15: governance docs', () => {
     expect(t).toContain('https://www.contributor-covenant.org/version/2/1/code_of_conduct.html');
     expect(t).toContain('Our Pledge');
     expect(t).toContain('Enforcement');
-    // the reporting contact must reference the security policy (not a stub)
-    expect(t).toContain('SECURITY');
+    // the reporting contact must reference a PRIVATE channel (not a stub,
+    // never a public issue). The 2026-11-29 contributor-docs update moved
+    // the contact to GitHub's private reporting facilities — the private-
+    // security-advisory page and maintainer DMs — which satisfies the
+    // same governance requirement; assert the private channel itself.
+    expect(t).toContain('privately');
+    expect(t).toContain('security/advisories');
+    expect(t).not.toContain('open a public issue');
   });
 
   it('SECURITY policy: private channel, SLA, scope — never "open an issue"', () => {
