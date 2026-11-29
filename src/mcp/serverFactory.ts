@@ -83,7 +83,6 @@ import {
   connectTool,
   disconnectTool,
   statusTool,
-  type ToolResult,
 } from '../tools/connectionTools.js';
 import {
   PROFILE_TOOL_SPEC,
@@ -414,7 +413,13 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   // post's tenant in executeOne); audit rows + tool metrics flow through
   // the real authStore when present.
   const schedulerWrappers: ExecutorWrappers = {
-    gate: (tool, fn) => withBillingGate(schedulerRuntime, tool, () => fn()) as unknown as Promise<ToolResult>,
+    // withBillingGate(runtime, tool, fn) RETURNS A GATED CLOSURE over fn —
+    // invoke it. The pre-fix wiring cast the un-invoked closure to a
+    // Promise, so the production scheduler executor THREW 'reading 0'
+    // on every scheduled publish and none of gate/publish/audit-metric
+    // actually ran on that path (stub-executor unit tests could not see
+    // it; the i28 executor-level test drives THIS wiring and catches it).
+    gate: (tool, fn) => withBillingGate(schedulerRuntime, tool, () => fn())(),
     audited: (tool, fn) => {
       // auditedRun needs a ToolContext; build one per execution under
       // the pinned tenant (same shape toolContext uses).
