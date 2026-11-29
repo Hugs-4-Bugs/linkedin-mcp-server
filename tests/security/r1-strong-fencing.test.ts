@@ -264,12 +264,12 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
     const { default: EmbeddedPostgres } = await import('embedded-postgres');
     pg = new EmbeddedPostgres({
       databaseDir: join(PG_DIR, 'db'),
-      user: 'lkm', password: 'lkm-test', port: PG_PORT, persistent: true,
+      user: 'lkm', password: 'pg-test-fixture-pw', port: PG_PORT, persistent: true,
     });
     await pg.initialise();
     await pg.start();
     await pg.createDatabase('lkm_p0');
-    pgExec = new PostgresExecutor({ url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/lkm_p0`, max: 4 });
+    pgExec = new PostgresExecutor({ url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/lkm_p0`, max: 4 });
     await applyMigrations(pgExec);
     st = new SqlScheduledPostStore(pgExec, { maxAttempts: 3 });
   }, 120_000);

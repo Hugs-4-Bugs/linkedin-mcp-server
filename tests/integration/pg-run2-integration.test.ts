@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import EmbeddedPostgres from 'embedded-postgres';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
-import { SqlJobStore } from '../../src/jobs/jobStore.js';
+import { SqlJobStore, JobError } from '../../src/jobs/jobStore.js';
 import { SqlMessagingDraftStore } from '../../src/messaging/messagingDraftStore.js';
 import { SqlAnalyticsStore } from '../../src/analytics/analyticsStore.js';
 import { RetentionSweeper, type RetentionPolicy } from '../../src/storage/retention.js';
@@ -39,14 +39,14 @@ beforeAll(async () => {
   pg = new EmbeddedPostgres({
     databaseDir: join(DATA_DIR, 'db'),
     user: 'lkm',
-    password: 'lkm-test',
+    password: 'pg-test-fixture-pw',
     port: PG_PORT,
     persistent: true,
   });
   await pg.initialise();
   await pg.start();
   await pg.createDatabase('lkm_run2_test');
-  exec = new PostgresExecutor({ url: `postgres://lkm:lkm-test@localhost:${String(PG_PORT)}/lkm_run2_test` });
+  exec = new PostgresExecutor({ url: `postgres://lkm:pg-test-fixture-pw@localhost:${String(PG_PORT)}/lkm_run2_test` });
   const ran = await applyMigrations(exec);
   expect(ran.some((m) => m.includes('job tracking'))).toBe(true);
   expect(ran.some((m) => m.includes('analytics metrics'))).toBe(true);
@@ -89,24 +89,59 @@ describe('jobs on real PostgreSQL (m6, issue #42)', () => {
     expect(noted.notes.map((n) => n.note)).toEqual(['pg note']);
   });
 
-  it('dedup: the PG UNIQUE index turns a duplicate into a typed conflict (concurrent-safe)', async () => {
-    await jobs.create({ tenantId: 'pgt', userId: 'u2', title: 'A', sourceUrl: 'https://boards.example.com/pg/dup' }, '2026-11-29T00:00:00.000Z');
-    // REAL concurrent duplicate: both inserts race; the UNIQUE index
-    // guarantees exactly one winner, the other fails with typed 'duplicate'.
-    const racing = await Promise.allSettled([
-      jobs.create({ tenantId: 'pgt', userId: 'u2', title: 'B', sourceUrl: 'https://boards.example.com/pg/dup' }, '2026-11-29T00:00:00.000Z'),
-      jobs.create({ tenantId: 'pgt', userId: 'u2', title: 'C', sourceUrl: 'https://boards.example.com/pg/dup' }, '2026-11-29T00:00:00.000Z'),
-    ]);
-    const outcomes = racing.map((r) => r.status);
-    expect(outcomes.filter((st) => st === 'fulfilled')).toHaveLength(0); // first row already inserted above
-    for (const r of racing) {
-      if (r.status === 'rejected') {
-        expect(r.reason).toMatchObject({ code: 'duplicate' });
-      }
+  it('dedup: FIRST-INSERT race — N simultaneous contenders on a FRESH key, exactly one winner, others typed duplicate (real PG concurrency)', async () => {
+    // Review remediation: the previous version pre-inserted the row and
+    // then raced, which only exercised the already-existing path. This
+    // one uses a fresh unique URL and launches N contenders that all
+    // begin their INSERT as close to simultaneously as the event loop
+    // allows (shared start barrier), against the REAL PostgreSQL server.
+    const FRESH = `https://boards.example.com/pg/first-insert-race/${String(Date.now())}-${String(Math.trunc(Math.random() * 1e6))}`;
+    const N = 8;
+    const TENANT = 'pgt';
+    const USER = 'u2';
+    let started = 0;
+    let go = (): void => { /* set below */ };
+    const gate = new Promise<void>((resolve) => { go = resolve; });
+    const contenders = Array.from({ length: N }, (_, i) =>
+      (async () => {
+        started += 1;
+        if (started === N) go(); // last one releases the barrier
+        await gate; // ALL contenders are in-flight before any INSERT runs
+        return jobs.create({ tenantId: TENANT, userId: USER, title: `contender-${String(i)}`, sourceUrl: FRESH }, '2026-11-29T00:00:00.000Z');
+      })(),
+    );
+    const settled = await Promise.allSettled(contenders);
+
+    // exactly ONE winner:
+    const winners = settled.filter((r) => r.status === 'fulfilled');
+    expect(winners).toHaveLength(1);
+    // every other contender gets the TYPED duplicate outcome:
+    const losers = settled.filter((r) => r.status === 'rejected');
+    expect(losers).toHaveLength(N - 1);
+    for (const l of losers) {
+      expect(l.reason).toBeInstanceOf(JobError);
+      expect(l.reason).toMatchObject({ code: 'duplicate' });
     }
+    // exactly one persisted record for the fresh key:
+    const rows = await exec.query({
+      sql: `SELECT COUNT(*)::int AS n FROM jobs WHERE tenant_id = $1 AND user_id = $2 AND source_url = $3`,
+      params: [TENANT, USER, FRESH],
+    });
+    expect((rows[0] as { n: number }).n).toBe(1);
+    // and the stored record is the winner's:
+    if (winners[0]?.status === 'fulfilled') {
+      const w = (winners[0] as PromiseFulfilledResult<{ id: string }>).value;
+      const again = await jobs.get(TENANT, USER, w.id);
+      expect(again?.sourceUrl).toBe(FRESH);
+    }
+
     // Same URL, DIFFERENT owner: allowed (per-user dedup):
-    const other = await jobs.create({ tenantId: 'pgt2', userId: 'uX', title: 'C', sourceUrl: 'https://boards.example.com/pg/dup' }, '2026-11-29T00:00:00.000Z');
+    const other = await jobs.create({ tenantId: 'pgt2', userId: 'uX', title: 'other-owner', sourceUrl: FRESH }, '2026-11-29T00:00:00.000Z');
     expect(other.id).toBeTruthy();
+    // and a SECOND sequential insert for the same owner is still a typed duplicate:
+    await expect(
+      jobs.create({ tenantId: TENANT, userId: USER, title: 'late', sourceUrl: FRESH }, '2026-11-29T00:00:00.000Z'),
+    ).rejects.toMatchObject({ code: 'duplicate' });
   });
 
   it('ownership isolation: cross-owner access is not-found on PG', async () => {

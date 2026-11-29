@@ -21,6 +21,12 @@ const DIR = mkdtempSync(join(tmpdir(), 'lkm-b4-'));
 // ===========================================================================
 const ORIGINS = ['docs.example.org', 'boards.example.com'];
 
+// Deterministic DNS for fetch-mock tests: the allowlisted host always
+// resolves to a PUBLIC address (connection-boundary validation passes
+// and the mocked transport receives the pinned literal IP).
+const publicResolver = (): Promise<{ address: string; family: 4 | 6 }[]> =>
+  Promise.resolve([{ address: '93.184.216.34', family: 4 }]);
+
 describe('research URL policy (SSRF guarding, issue #42 §E)', () => {
 
   it('allows only https allowlisted hosts, no port/credentials/fragment', () => {
@@ -57,6 +63,8 @@ describe('research URL policy (SSRF guarding, issue #42 §E)', () => {
     const adapter = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
       fetchImpl,
+      () => '2026-11-29T00:00:00.000Z',
+      publicResolver,
     );
     await expect(adapter.research({ query: 'q', url: 'https://docs.example.org/page' }))
       .rejects.toThrow(/unreachable|HTTP 302/);
@@ -70,6 +78,8 @@ describe('research URL policy (SSRF guarding, issue #42 §E)', () => {
     const adapter = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
       bigFetch,
+      () => '2026-11-29T00:00:00.000Z',
+      publicResolver,
     );
     await expect(adapter.research({ query: 'q', url: 'https://docs.example.org/big' }))
       .rejects.toThrow(/size bound|unreachable/);
@@ -78,6 +88,8 @@ describe('research URL policy (SSRF guarding, issue #42 §E)', () => {
     const adapter2 = new PublicWebAdapter(
       { enabled: true, allowedOrigins: ORIGINS },
       binFetch,
+      () => '2026-11-29T00:00:00.000Z',
+      publicResolver,
     );
     await expect(adapter2.research({ query: 'q', url: 'https://docs.example.org/bin' }))
       .rejects.toThrow(/unsupported research content type|unreachable/);
@@ -137,6 +149,7 @@ describe('adapter truthfulness (empty/disabled states, issue #42 §B)', () => {
       { enabled: true, allowedOrigins: ORIGINS },
       htmlFetch,
       () => '2026-11-29T01:02:03.000Z',
+      publicResolver,
     );
     const result = await adapter.research({ query: 'q', url: 'https://boards.example.com/xyz' });
     expect(result.records).toHaveLength(1);

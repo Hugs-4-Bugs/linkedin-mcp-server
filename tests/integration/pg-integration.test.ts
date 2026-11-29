@@ -44,7 +44,7 @@ beforeAll(async () => {
   pg = new EmbeddedPostgres({
     databaseDir: join(DATA_DIR, 'db'),
     user: 'lkm',
-    password: 'lkm-test',
+    password: 'pg-test-fixture-pw',
     port: PG_PORT,
     persistent: true, // keep the data dir across stop/start (restart tests)
   });
@@ -52,7 +52,7 @@ beforeAll(async () => {
   await pg.start();
   await pg.createDatabase(DB_NAME);
   exec = new PostgresExecutor({
-    url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+    url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
     max: 4,
   });
   await applyMigrations(exec);
@@ -95,7 +95,7 @@ describe('PostgresExecutor semantics', () => {
     // transaction, which PostgreSQL IGNORES — the timeout never applied.
     // Now set session-level at pool connect; a slow statement must abort.
     const slow = new PostgresExecutor({
-      url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
       statementTimeoutMs: 500,
     });
     try {
@@ -108,7 +108,7 @@ describe('PostgresExecutor semantics', () => {
   });
   it('statement_timeout applies inside with() transactions (SET LOCAL path)', async () => {
     const slow = new PostgresExecutor({
-      url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
       statementTimeoutMs: 500,
     });
     try {
@@ -375,13 +375,13 @@ describe('restart survival on PostgreSQL (stop server, start new one)', () => {
     const pg2 = new EmbeddedPostgres({
       databaseDir: join(DATA_DIR, 'db'),
       user: 'lkm',
-      password: 'lkm-test',
+      password: 'pg-test-fixture-pw',
       port: PG_PORT,
       persistent: true,
     });
     await pg2.start();
     const exec2 = new PostgresExecutor({
-      url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
     });
     // migrations already applied → no-op on the restarted server
     expect(await applyMigrations(exec2)).toEqual([]);

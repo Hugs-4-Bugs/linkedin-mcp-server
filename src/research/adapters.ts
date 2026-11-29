@@ -92,6 +92,9 @@ export class PublicWebAdapter implements ResearchAdapter {
     private readonly cfg: ResearchAdapterConfig,
     private readonly fetchImpl: typeof fetch = globalThis.fetch,
     private readonly now: () => string = () => new Date().toISOString(),
+    /** Injected DNS resolver (deterministic SSRF tests); production uses
+     * node:dns — validation+pinning happens inside guardedFetchText. */
+    private readonly resolver?: ((host: string) => Promise<{ address: string; family: 4 | 6 }[]>) | undefined,
   ) {}
 
   get enabled(): boolean {
@@ -124,6 +127,7 @@ export class PublicWebAdapter implements ResearchAdapter {
     const fetched = await guardedFetchText(target, {
       allowedHostSuffixes: this.cfg.allowedOrigins,
       fetchImpl: this.fetchImpl,
+      resolver: this.resolver,
     });
     researchLog('research:fetched', { bytes: fetched.text.length, origin: 'public-web' });
     const record = {

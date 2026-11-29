@@ -34,7 +34,7 @@ beforeAll(async () => {
   pg = new EmbeddedPostgres({
     databaseDir: join(DATA_DIR, 'db'),
     user: 'lkm',
-    password: 'lkm-test',
+    password: 'pg-test-fixture-pw',
     port: PG_PORT,
     persistent: true, // survive stop/start for the restart test
   });
@@ -42,7 +42,7 @@ beforeAll(async () => {
   await pg.start();
   await pg.createDatabase(DB_NAME);
   exec = new PostgresExecutor({
-    url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+    url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
     max: 4,
   });
   await applyMigrations(exec);
@@ -198,7 +198,7 @@ describe('restart survival on real PG', () => {
     await pg.stop();
     await pg.start();
     exec = new PostgresExecutor({
-      url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
       max: 4,
     });
     await applyMigrations(exec);

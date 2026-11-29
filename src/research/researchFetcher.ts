@@ -8,10 +8,19 @@
  *    hosts, so private/internal infrastructure is unreachable by
  *    construction, and DNS-rebind-style host swapping cannot cross the
  *    allowlist);
+ *  - DNS answers are validated at the CONNECTION BOUNDARY (dnsGuard):
+ *    the hostname is resolved before any connection; loopback/private/
+ *    link-local/unique-local/multicast/reserved/unspecified and
+ *    IPv4-mapped destinations are refused; a mixed answer set fails
+ *    closed; the outbound connection is PINNED to the validated
+ *    literal address (original Host header preserved) so the transport
+ *    performs no second, unvalidated resolution — DNS rebinding and
+ *    time-of-check/time-of-use gaps are closed;
  *  - literal-IP and link-local/loopback/private hosts are refused even
  *    if someone manages to allowlist a wide suffix;
  *  - redirect: 'error' — a cross-origin 3xx is refused rather than
- *    followed, so a redirect cannot bypass the allowlist;
+ *    followed, so a redirect cannot bypass the allowlist or reach an
+ *    unvalidated destination;
  *  - bounded response bodies and hard timeouts — resource exhaustion is
  *    impossible;
  *  - content-type must be text-ish (HTML/JSON/plain) — no binary drops.
@@ -21,6 +30,7 @@
  * host, or query (no echo of what was attempted).
  */
 import { ResearchError } from './adapterContract.js';
+import { resolveValidatedTarget } from './dnsGuard.js';
 
 export interface FetchPolicyVerdict {
   readonly allowed: boolean;
@@ -36,6 +46,13 @@ export interface GuardedFetchOptions {
   readonly timeoutMs?: number;
   /** Injected fetch (tests). */
   readonly fetchImpl?: typeof fetch;
+  /**
+   * Injected DNS resolver (tests). Production uses node:dns lookup —
+   * the resolve-then-pin flow below runs BEFORE the connection and the
+   * connection is pinned to the validated address, so no unvalidated
+   * second resolution can occur.
+   */
+  readonly resolver?: ((host: string) => Promise<{ address: string; family: 4 | 6 }[]>) | undefined;
 }
 
 const DEFAULT_MAX_BYTES = 512 * 1024;
@@ -109,6 +126,12 @@ const TEXTUAL_CONTENT_TYPES = ['text/html', 'application/json', 'text/plain', 'a
  * Guarded fetch of a permitted public research URL. Returns the decoded
  * text (bounded). Throws typed ResearchError on every refusal — the
  * error message never contains the URL, host, or credentials.
+ *
+ * Connection-boundary flow (review remediation): DNS is resolved and
+ * every answer validated BEFORE connecting; the connection is then made
+ * to the validated literal address (original Host preserved), so the
+ * transport cannot perform a second unvalidated resolution (no
+ * rebinding/TOCTOU gap).
  */
 export async function guardedFetchText(rawUrl: string, opts: GuardedFetchOptions): Promise<{ text: string; finalUrl: string; contentType: string }> {
   const verdict = verdictForUrl(rawUrl, opts.allowedHostSuffixes);
@@ -119,15 +142,36 @@ export async function guardedFetchText(rawUrl: string, opts: GuardedFetchOptions
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
 
+  // --- resolve + validate every destination, then pin the connection ---
+  const parsed = new URL(rawUrl);
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  const resolution = await resolveValidatedTarget(host, { resolver: opts.resolver });
+  if (!resolution.ok || resolution.target === undefined) {
+    // Reason string is class-level only (never the host/IP).
+    throw new ResearchError(`research fetch refused: ${resolution.reason ?? 'destination validation failed'}`, 'url-rejected');
+  }
+  const pinned = resolution.target;
+  // Rewrite the URL to the validated literal address — this is what the
+  // transport will CONNECT to. Host header keeps the original name so
+  // TLS SNI/cert validation and vhost routing still see the allowlisted
+  // hostname (cert CN/SAN must match the ORIGINAL host, which also
+  // means a DNS answer that lies about identity fails TLS).
+  const pinnedUrl = new URL(rawUrl);
+  pinnedUrl.hostname = pinned.family === 6 ? `[${pinned.address}]` : pinned.address;
+
   let res: Response;
   try {
     res = await withTimeout(
-      doFetch(rawUrl, {
+      doFetch(pinnedUrl.toString(), {
         // CRITICAL: never follow redirects — a 3xx to another origin is
-        // an error, not a hop (allowlist cannot be bypassed by redirect).
+        // an error, not a hop (allowlist + destination validation cannot
+        // be bypassed by redirect; the Location header is never fetched).
         redirect: 'error',
         method: 'GET',
-        headers: { accept: 'text/html, application/json, text/plain' },
+        headers: {
+          accept: 'text/html, application/json, text/plain',
+          host: host,
+        },
       }),
       timeoutMs,
       'research fetch',

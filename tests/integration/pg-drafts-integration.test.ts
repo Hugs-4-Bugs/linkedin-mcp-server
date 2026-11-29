@@ -31,14 +31,14 @@ beforeAll(async () => {
   pg = new EmbeddedPostgres({
     databaseDir: join(DATA_DIR, 'db'),
     user: 'lkm',
-    password: 'lkm-test',
+    password: 'pg-test-fixture-pw',
     port: PG_PORT,
     persistent: true,
   });
   await pg.initialise();
   await pg.start();
   await pg.createDatabase('lkm_drafts_test');
-  exec = new PostgresExecutor({ url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/lkm_drafts_test`, max: 4 });
+  exec = new PostgresExecutor({ url: `postgres://lkm:pg-test-fixture-pw@127.0.0.1:${String(PG_PORT)}/lkm_drafts_test`, max: 4 });
   await applyMigrations(exec);
   store = new SqlDraftStore(exec);
 });
