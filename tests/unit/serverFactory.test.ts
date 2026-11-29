@@ -65,6 +65,25 @@ describe('tool catalog (in-memory transport)', () => {
     });
   });
 
+  it('status structuredContent pins the not-connected capability state (#46)', async () => {
+    // The capability catalog must report an unavailable LinkedIn integration
+    // as structured data, not only as prose in the text fallback. A change to
+    // the field names or the sentinel value should fail here.
+    await withClient(async (client) => {
+      const res = await client.callTool({ name: 'status', arguments: {} });
+      expect(res.isError).toBeFalsy();
+      expect(res.structuredContent).toEqual({
+        server: 'linkedin-mcp-server',
+        version: '0.8.0',
+        environment: 'local',
+        oauthProvider: 'mock',
+        linkedin: 'not-connected',
+      });
+      const text = res.content[0] as { type: string; text: string };
+      expect(JSON.parse(text.text)).toEqual(res.structuredContent);
+    });
+  });
+
   it('linkedin_status reports disconnected before any flow', async () => {
     await withClient(async (client) => {
       const res = await client.callTool({ name: 'linkedin_status', arguments: {} });
