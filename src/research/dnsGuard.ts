@@ -66,7 +66,8 @@ function classifyIPv4(a: string): IpClass {
   if (a1 === 172 && a2 >= 16 && a2 <= 31) return 'private';
   if (a1 === 192 && a2 === 168) return 'private';
   if (a1 === 100 && a2 >= 64 && a2 <= 127) return 'private'; // CGNAT
-  if (a1 === 192 && a2 === 0) return 'reserved';
+  if (a1 === 192 && a2 === 0 && o[2] === 2) return 'documentation'; // 192.0.2.0/24 TEST-NET-1 (before the 192.0.0 reservation below)
+  if (a1 === 192 && a2 === 0) return 'reserved'; // 192.0.0.0/24 special-purpose
   if (a1 === 198 && (a2 === 18 || a2 === 19)) return 'reserved'; // benchmarking
   if (a1 >= 224 && a1 <= 239) return 'multicast';
   if (a1 >= 240) return 'reserved';
@@ -77,83 +78,123 @@ function classifyIPv4(a: string): IpClass {
   return 'public';
 }
 
-function classifyIPv6(raw: string): IpClass {
-  const a = raw.toLowerCase();
-  if (a === '::' || a === '::1') return a === '::1' ? 'loopback' : 'unspecified';
-  if (a === '::ffff:0:0') return 'unspecified';
-  // IPv4-mapped: ::ffff:a.b.c.d — the SAFEST reading is that the
-  // mapped v4 governs classification (mapped public = public,
-  // mapped private = private). Undici/connect refuses many of these
-  // anyway; we classify precisely so tests are exact.
-  const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
-  const mappedV4 = m?.[1];
-  if (mappedV4 !== undefined) {
-    const v4 = classifyIPv4(mappedV4);
-    // Keep 'ipv4-mapped' distinct for reporting; safety uses the v4 class.
-    return v4 === 'public' ? 'ipv4-mapped' : v4;
+/**
+ * Expand an IPv6 textual form (compressed, full, and the legacy
+ * embedded-IPv4 dotted tail '::ffff:1.2.3.4') into the canonical 32-hex-
+ * nibble 128-bit string. Classification MUST operate on this expanded
+ * form: textual prefix matching on the compressed form is bypassable
+ * ('2001:0db8::' vs '2001:db8::', full-hex IPv4-mapped
+ * '0:0:0:0:0:ffff:c0a8:101', IPv4-compatible '::127.0.0.1', …).
+ * Unparsable → undefined (callers treat that as unsafe).
+ */
+function ipv6Bits(raw: string): string | undefined {
+  let s = raw.toLowerCase();
+  // Embedded IPv4 dotted tail → two hex groups (e.g. ::ffff:1.2.3.4).
+  const m = /^(.*:)((?:\d{1,3}\.){3}\d{1,3})$/.exec(s);
+  if (m !== null) {
+    const octets = (m[2] ?? '').split('.').map((x) => Number.parseInt(x, 10));
+    if (octets.length !== 4 || octets.some((o) => Number.isNaN(o) || o < 0 || o > 255)) return undefined;
+    const g1 = (((octets[0] ?? 0) << 8) | (octets[1] ?? 0)).toString(16).padStart(4, '0');
+    const g2 = (((octets[2] ?? 0) << 8) | (octets[3] ?? 0)).toString(16).padStart(4, '0');
+    s = `${m[1] ?? ''}${g1}:${g2}`;
   }
-  const h = expandIPv6(a);
-  if (h === undefined) return 'reserved'; // unparsable = unsafe
-  const f = Number.parseInt(h[0] ?? '0', 16);
-  if ((f & 0xfe00) === 0xfc00) return 'unique-local'; // fc00::/7 (IANA special-purpose)
-  if ((f & 0xffc0) === 0xfe80) return 'link-local'; // fe80::/10
-  if ((f & 0xff00) === 0xff00) return 'multicast'; // ff00::/8
-  // --- IANA IPv6 special-purpose registry remainder ---
-  // 6to4 (2002::/16 "6to4"): an embedded IPv4 destination — decode and
-  // classify by the embedded address (2002:c0a8:1:: embeds 192.168.0.1).
-  // Conservative: treat ALL of 2002::/16 by embedded class.
-  if (f === 0x2002) {
-    const embeddedV4 = hexToIPv4(h[1] ?? '0', h[2] ?? '0');
-    if (embeddedV4 !== undefined) {
-      const v4 = classifyIPv4(embeddedV4);
-      return v4 === 'public' ? 'reserved' : v4; // even public-embedded 6to4 is refused (no justification to allow)
-    }
-    return 'reserved';
-  }
-  // Teredo (2001:0::/32): tunneling overlay — refused wholesale.
-  if (a.startsWith('2001:0:') || a === '2001:0::' || a.startsWith('2001:0000:')) return 'reserved';
-  // NAT64 (64:ff9b::/96 well-known + 64:ff00::/96 local-use): embeds an
-  // IPv4 destination — classify by the embedded v4.
-  if (f === 0x0064) {
-    const second = Number.parseInt(h[1] ?? '0', 16);
-    if (second === 0xff9b || second === 0xff00) {
-      const embeddedV4 = hexToIPv4(h[6] ?? '0', h[7] ?? '0');
-      if (embeddedV4 !== undefined) return classifyIPv4(embeddedV4);
-      return 'reserved';
-    }
-  }
-  if (a.startsWith('2001:db8')) return 'documentation'; // 2001:db8::/32
-  if (a.startsWith('100::')) return 'reserved'; // 100::/64 discard-only
-  if (f === 0x2001) {
-    // 2001:1::1 etc. remain public EXCEPT handled ranges above (db8 doc,
-    // teredo). 2001:2::/48 benchmarking (RFC 5180) → reserved.
-    if (a.startsWith('2001:2:') || a.startsWith('2001:0002:')) return 'reserved';
-  }
-  return 'public';
-}
-
-/** Hex groups -> dotted IPv4 (for 6to4 / NAT64 embedded addresses). */
-function hexToIPv4(g1: string, g2: string): string | undefined {
-  const x1 = Number.parseInt(g1, 16);
-  const x2 = Number.parseInt(g2, 16);
-  if (Number.isNaN(x1) || Number.isNaN(x2)) return undefined;
-  return `${String((x1 >> 8) & 0xff)}.${String(x1 & 0xff)}.${String((x2 >> 8) & 0xff)}.${String(x2 & 0xff)}`;
-}
-
-/** Expand an IPv6 address to 8 hex groups ('' -> undefined-safe). */
-function expandIPv6(a: string): string[] | undefined {
-  const halves = a.split('::');
+  const halves = s.split('::');
   if (halves.length > 2) return undefined;
   const left = halves[0] === '' ? [] : (halves[0] ?? '').split(':');
   const right = halves.length === 2 ? (halves[1] === '' ? [] : (halves[1] ?? '').split(':')) : [];
-  const groups = [...left, ...right];
+  const total = left.length + right.length;
+  let groups: string[];
   if (halves.length === 2) {
-    const missing = 8 - groups.length;
-    if (missing < 0) return undefined;
-    groups.splice(left.length, 0, ...Array.from({ length: missing }, () => '0'));
+    if (total > 7) return undefined; // '::' must stand for >= 1 group
+    groups = [...left, ...Array.from({ length: 8 - total }, () => '0'), ...right];
+  } else {
+    if (total !== 8) return undefined;
+    groups = [...left, ...right];
   }
-  if (groups.length !== 8) return undefined;
-  return groups.map((g) => g.padStart(4, '0'));
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return undefined;
+  }
+  return groups.map((g) => g.padStart(4, '0')).join('');
+}
+
+/** Group value of the expanded form (0..7); returns NaN if out of range. */
+const groupOf = (b: string, i: number): number => Number.parseInt(b.slice(i * 4, i * 4 + 4), 16);
+const isAllZeros = (b: string): boolean => /^0+$/.test(b);
+
+function classifyIPv6(raw: string): IpClass {
+  const b = ipv6Bits(raw);
+  if (b === undefined) return 'reserved'; // unparsable = unsafe
+
+  // ::1 loopback / :: unspecified — exact.
+  if (b === '0'.repeat(31) + '1') return 'loopback';
+  if (isAllZeros(b)) return 'unspecified';
+
+  // IPv4-mapped ::ffff:0:0/96 (ANY textual spelling, incl. full-hex
+  // 0:0:0:0:0:ffff:c0a8:101): groups 0-4 zero, group 5 = ffff. The
+  // embedded v4 (groups 6-7) governs classification (mapped public = the
+  // one documented passable exception; mapped private/loopback/… = the
+  // v4's unsafe class).
+  if (groupOf(b, 5) === 0xffff && groupOf(b, 0) === 0 && groupOf(b, 1) === 0 && groupOf(b, 2) === 0 && groupOf(b, 3) === 0 && groupOf(b, 4) === 0) {
+    const v4 = classifyIPv4(v4OfGroups(b, 6));
+    return v4 === 'public' ? 'ipv4-mapped' : v4;
+  }
+  // IPv4-compatible ::a.b.c.d (deprecated RFC 4291 form; ::/96 with a
+  // nonzero low 32 bits): the embedded v4 governs — '::127.0.0.1' is
+  // loopback, never 'public'.
+  if (groupOf(b, 0) === 0 && groupOf(b, 1) === 0 && groupOf(b, 2) === 0 && groupOf(b, 3) === 0 && groupOf(b, 4) === 0 && groupOf(b, 5) === 0 && !isAllZeros(b)) {
+    return classifyIPv4(v4OfGroups(b, 6));
+  }
+
+  // 6to4 2002::/16 — embedded IPv4 in groups 1-2. Conservative: even a
+  // public-embedded 6to4 address is refused (no relay justification).
+  if (groupOf(b, 0) === 0x2002) {
+    const v4 = classifyIPv4(v4OfGroups(b, 1));
+    return v4 === 'public' ? 'reserved' : v4;
+  }
+  // Teredo 2001:0::/32 — refused wholesale.
+  if (groupOf(b, 0) === 0x2001 && groupOf(b, 1) === 0x0000) return 'reserved';
+  // Benchmarking 2001:2::/48 (RFC 5180).
+  if (groupOf(b, 0) === 0x2001 && groupOf(b, 1) === 0x0002) return 'reserved';
+  // Documentation 2001:db8::/32.
+  if (groupOf(b, 0) === 0x2001 && groupOf(b, 1) === 0x0db8) return 'documentation';
+  // IPv4-translated (SIIT) ::ffff:0:0/96: '::ffff:0:102:304' expands to
+  // groups [0,0,0,0,ffff,0000,0102,0304] — group 4 = ffff, group 5 = 0.
+  // These are stateless-translation constructs, not normal global
+  // unicast → refused wholesale (conservative).
+  if (groupOf(b, 0) === 0 && groupOf(b, 1) === 0 && groupOf(b, 2) === 0 && groupOf(b, 3) === 0 && groupOf(b, 4) === 0xffff && groupOf(b, 5) === 0) {
+    return 'reserved';
+  }
+  // NAT64 well-known 64:ff9b::/96 — the embedded IPv4 (groups 6-7)
+  // governs; a public embedded v4 is reported as the documented
+  // 'ipv4-mapped' class (same semantics as ::ffff: mapped public).
+  if (groupOf(b, 0) === 0x0064 && groupOf(b, 1) === 0xff9b
+      && groupOf(b, 2) === 0 && groupOf(b, 3) === 0 && groupOf(b, 4) === 0 && groupOf(b, 5) === 0) {
+    const v4 = classifyIPv4(v4OfGroups(b, 6));
+    return v4 === 'public' ? 'ipv4-mapped' : v4;
+  }
+  // NAT64 local-use 64:ff00::/96 (RFC 8215): operator-specific
+  // translation of LOCAL networks — refused wholesale.
+  if (groupOf(b, 0) === 0x0064 && groupOf(b, 1) === 0xff00
+      && groupOf(b, 2) === 0 && groupOf(b, 3) === 0 && groupOf(b, 4) === 0 && groupOf(b, 5) === 0) {
+    return 'reserved';
+  }
+  // Discard-only 100::/64.
+  if (groupOf(b, 0) === 0x0100 && groupOf(b, 1) === 0 && groupOf(b, 2) === 0 && groupOf(b, 3) === 0 && groupOf(b, 4) === 0 && groupOf(b, 5) === 0 && groupOf(b, 6) === 0) return 'reserved';
+
+  // ULA fc00::/7, link-local fe80::/10, multicast ff00::/8.
+  const g0 = groupOf(b, 0);
+  if ((g0 & 0xfe00) === 0xfc00) return 'unique-local';
+  if ((g0 & 0xffc0) === 0xfe80) return 'link-local';
+  if ((g0 & 0xff00) === 0xff00) return 'multicast';
+
+  return 'public';
+}
+
+/** Groups i..i+1 → dotted IPv4. */
+function v4OfGroups(b: string, i: number): string {
+  const x1 = groupOf(b, i);
+  const x2 = groupOf(b, i + 1);
+  return `${String((x1 >> 8) & 0xff)}.${String(x1 & 0xff)}.${String((x2 >> 8) & 0xff)}.${String(x2 & 0xff)}`;
 }
 
 // The only deliberately permitted non-'public' class: an IPv4-mapped

@@ -78,6 +78,40 @@ describe('IP classification (v4 + v6, mapped, zones, IANA special-purpose)', () 
     // NAT64 embedding a private v4 is private:
     expect(classifyIp('64:ff9b::0a00:0001')).toBe('private');
   });
+  it('ALTERNATE TEXTUAL SPELLINGS of special-purpose ranges are classified identically (no textual-prefix bypass)', () => {
+    // Regression (fresh-eyes review): the original classifier matched
+    // textual prefixes on the COMPRESSED form, so e.g. '2001:0db8::'
+    // (4-digit group spelling of 2001:db8::) fell through to 'public'.
+    // Classification now operates on the expanded 128-bit form.
+    expect(classifyIp('2001:0db8::1')).toBe('documentation');        // 4-digit doc spelling
+    expect(classifyIp('2001:db8:0:0:0:0:0:1')).toBe('documentation'); // full-length doc
+    expect(classifyIp('2001:00:1234:5678:9abc:def0:1234:5678')).toBe('reserved'); // Teredo long form
+    expect(classifyIp('2001:002:0:0:0:0:0:1')).toBe('reserved');      // benchmarking long form
+    expect(classifyIp('100:0:0:0:0:0:0:1')).toBe('reserved');        // discard-only full form
+    // IPv4-mapped written in FULL HEX (0:0:0:0:0:ffff:c0a8:101 ==
+    // ::ffff:192.168.1.1) must classify by the embedded v4 — private:
+    expect(classifyIp('0:0:0:0:0:ffff:c0a8:101')).toBe('private');
+    // IPv4-COMPATIBLE form (::a.b.c.d and full-hex) — '::127.0.0.1' is
+    // loopback, never public:
+    expect(classifyIp('::127.0.0.1')).toBe('loopback');
+    expect(classifyIp('0:0:0:0:0:0:7f00:1')).toBe('loopback');
+    expect(classifyIp('::10.0.0.5')).toBe('private');
+    // SIIT/DIVI IPv4-TRANSLATED prefix ::ffff:0:0/96 — refused wholesale:
+    expect(classifyIp('::ffff:0:102:304')).toBe('reserved');
+    // NAT64 public-embedded is the documented ipv4-mapped class:
+    expect(classifyIp('64:ff9b::808:808')).toBe('ipv4-mapped');
+    expect(classifyIp('64:ff9b::1.2.3.4')).toBe('ipv4-mapped');
+    // NAT64 local-use 64:ff00::/96 (RFC 8215) — refused wholesale:
+    expect(classifyIp('64:ff00::102:304')).toBe('reserved');
+    // And the refused classes really are refused by the resolver:
+    for (const bad of ['2001:0db8::1', '0:0:0:0:0:ffff:c0a8:101', '::127.0.0.1', '0:0:0:0:0:0:7f00:1', '::ffff:0:102:304', '64:ff00::102:304']) {
+      expect(classifyIp(bad)).not.toBe('public');
+    }
+  });
+  it('IPv4 documentation range 192.0.2.0/24 classifies as documentation (not blanket reserved)', () => {
+    expect(classifyIp('192.0.2.1')).toBe('documentation');
+    expect(classifyIp('198.51.100.7')).toBe('documentation');
+  });
   it('IPv4-mapped IPv6 classifies by the mapped v4 address', () => {
     expect(classifyIp('::ffff:127.0.0.1')).toBe('loopback'); // mapped loopback = unsafe
     expect(classifyIp('::ffff:169.254.169.254')).toBe('link-local');

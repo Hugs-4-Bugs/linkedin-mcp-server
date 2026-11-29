@@ -257,6 +257,50 @@ describe('REAL local TLS integration — the actual transport, real sockets', ()
   });
 });
 
+describe('REAL local TLS integration — IPv6 destination (real socket + SNI)', () => {
+  it('pins an IPv6 destination over a real TLS socket with the ORIGINAL hostname as SNI (unbracketed literal dial)', { timeout: 30_000 }, async () => {
+    // Regression (fresh-eyes review): the transport previously built a
+    // BRACKETED '[ipv6]' hostname for http.request, which Node resolves
+    // via getaddrinfo and fails with ENOTFOUND — an IPv6 destination
+    // would silently never connect. The fix dials the UNBRACKETED
+    // literal. This test proves it on a REAL IPv6 TLS socket with SNI
+    // evidence on the server side.
+    const v6Evidence: { sni: string | undefined }[] = [];
+    const v6Server = createHttpsServer({
+      key: readFileSync(join(dir, 'leaf.key')),
+      cert: readFileSync(join(dir, 'leaf.crt')),
+    }, (req, res) => {
+      v6Evidence.push({ sni: req.socket.servername });
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end('<html>v6-reachable-ok</html>');
+    });
+    await new Promise<void>((r) => { v6Server.listen(0, '::1', () => { r(); }); });
+    const v6Port = (v6Server.address() as { port: number }).port;
+    const res = await pinnedFetchText({
+      ip: '::1',
+      ipFamily: 6,
+      servername: HOST, // ORIGINAL hostname for SNI + cert verification
+      path: '/page',
+      scheme: 'https:',
+      port: v6Port,
+    }, 8000, 512 * 1024, [CA_PEM()]);
+    expect(res.status).toBe(200);
+    expect(res.bodyText).toContain('v6-reachable-ok');
+    // Server-side SNI evidence over the IPv6 socket:
+    expect(v6Evidence.at(-1)?.sni).toBe(HOST);
+    await new Promise<void>((r) => { v6Server.close(() => { r(); }); });
+  });
+
+  it('an IPv6 DNS answer with a private embedded class is refused by the fetcher boundary (no socket)', async () => {
+    const evBefore = tlsEvidence.length;
+    await expect(guardedFetchText(`https://${HOST}/page`, {
+      allowedHostSuffixes: ORIGINS,
+      resolver: () => Promise.resolve([{ address: 'fd12::1', family: 6 }]),
+    })).rejects.toThrow(/refused|non-public/);
+    expect(tlsEvidence.length).toBe(evBefore);
+  });
+});
+
 describe('REAL local TLS integration — the FETCHER boundary (guardedFetchText)', () => {
   it('unsafe IPv4/IPv6 DNS answers are refused with ZERO TLS connections', async () => {
     const evBefore = tlsEvidence.length;

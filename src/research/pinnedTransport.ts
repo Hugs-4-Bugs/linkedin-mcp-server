@@ -95,7 +95,10 @@ export function pinnedFetchText(
     };
 
     // The socket destination is a LITERAL IP: no DNS re-resolution.
-    const urlHostPart = conn.ipFamily === 6 ? `[${conn.ip}]` : conn.ip;
+    // For IPv6, Node's http.request expects the UNBRACKETED literal in
+    // `hostname` (verified empirically: bracketed '[::1]' fails with
+    // getaddrinfo ENOTFOUND, unbracketed '::1' connects).
+    const hostPart = conn.ip;
     // servername = ORIGINAL hostname → TLS SNI + certificate hostname
     // verification both bind to the allowlisted host. No TLS overrides:
     // rejectUnauthorized defaults to true; there is deliberately no
@@ -103,7 +106,7 @@ export function pinnedFetchText(
     const reqOptions: HttpsRequestOptions | HttpRequestOptions =
       conn.scheme === 'https:'
         ? {
-            hostname: urlHostPart,
+            hostname: hostPart,
             port: conn.port,
             path: conn.path,
             method: 'GET',
@@ -114,7 +117,7 @@ export function pinnedFetchText(
             ...(trustedCAs !== undefined && trustedCAs.length > 0 ? { agent: new HttpsAgent({ ca: [...trustedCAs] }) } : {}),
           }
         : {
-            hostname: urlHostPart,
+            hostname: hostPart,
             port: conn.port,
             path: conn.path,
             method: 'GET',
