@@ -3,6 +3,68 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-11-29] (Run 2: Batch 4 #42 + Batch 5 #43)
+
+### Batch 4 (#42) — external research + job workflow
+- Research adapter framework (src/research/): typed contract (capability
+  truth, provenance on every record), SSRF-guarded fetcher (https-only,
+  allowlisted host suffixes, raw-IP/private/link-local refused, no port
+  443 exceptions, redirect:'error', bounded bodies, textual content
+  types only), public-web adapter (user-supplied URLs on configured
+  origins), user-data adapter (local records, never fetched), registry
+  with truthful capability reports. Config: RESEARCH_ENABLED +
+  RESEARCH_ALLOWED_ORIGINS, fail-closed OFF by default. No LinkedIn
+  scraping/pretending anywhere — LinkedIn is not a research source in
+  the framework.
+- Tools: research_status / research_fetch / research_save.
+- Job tracking (m6: jobs + job_documents tables; src/jobs/): dedup via
+  unique (tenant,user,normalized-source-URL) hash — duplicates are typed
+  conflicts, concurrent-safe; status stages saved->researching->
+  preparing->applied->closed; append-only notes; follow-up deadlines;
+  user documents (resume/cover-letter/checklist/reference...); keyset
+  pagination with owner-bound fail-closed cursors; export; hard delete;
+  restart durability. Tenant+user isolation at the storage boundary.
+- Application PREP tools: checklist + document prep + explicit handoff
+  statement; NO submission tool exists (no approved official
+  integration).
+- Tests: 24 (SSRF policy incl. metadata-IP refusal + redirect refusal,
+  adapter truth incl. empty/disabled states + provenance, job store:
+  dedup/isolation/stages/notes-races/docs/pagination/export/delete/
+  restart/validation).
+
+### Batch 5 (#43) — messaging/outreach/analytics feasibility gates
+- Official-API feasibility investigation with evidence URLs recorded in
+  docs/batch5-api-feasibility.md (Microsoft Learn LinkedIn docs): member
+  inbox & member-to-member messaging = NOT available to this
+  integration (no requestable product/permission); outreach prospecting
+  = prohibited use case; member/post analytics = real but
+  approval-gated (r_member_postAnalytics / r_member_profileAnalytics).
+- Messaging: clean provider seam (MessagingChannelProvider + registry)
+  whose only registered channel reports the TRUE unavailable state with
+  the precise reason; send() can never claim success. Local message
+  drafts (m8 table) for compose/review/handoff ONLY. Tools:
+  linkedin_messaging_status + linkedin_message_draft_save. NO send/
+  inbox/reply tools — nothing pretends to send.
+- Analytics (m7: analytics_metrics table; src/analytics/): user-supplied
+  metric records with MANDATORY provenance (source, imported-at),
+  dataOrigin 'user-supplied' vs 'calculated' distinction enforced,
+  aggregates labeled calculated, never presented as actual LinkedIn
+  numbers. Live-API gate truthfully reports not-available (no approved
+  product). LinkedIn's 48h social-data storage limit respected: no live
+  metrics durably cached. Tools: linkedin_analytics_status,
+  linkedin_metric_record/list/delete/aggregate.
+- Tests: 13 (capability truth, no-fake-send, drafts isolation+restart,
+  provenance enforcement, calculated labels, restart durability).
+
+### Parity & operations
+- Autonomy tiers classify all 22 new tools (A reads / B local writes;
+  no C/D entries because no external-send capability exists).
+- METERED_TOOLS extended; catalog/e2e tests updated.
+- Suite: 561 tests / 49 files green (was 548/48). typecheck/lint/build
+  clean. Smokes: stdio/HTTP/schedule-restart PASS (after rebuild).
+- Docs: README capabilities/tools/env/migrations updated; .env.example
+  extended; docs/batch5-api-feasibility.md added (evidence URLs).
+
 ## [Unreleased — 2026-11-28h] (Run 1 acceptance: issue #44 — strong fencing)
 
 ### Priority 0 — scheduler (#41): STRONG lease fencing

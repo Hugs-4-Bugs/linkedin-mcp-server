@@ -97,6 +97,36 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   linkedin_schedule_post: 'C',
   linkedin_list_scheduled_posts: 'A',
   linkedin_cancel_scheduled_post: 'C',
+  // Batch 4 (issue #42): research + job tracking are LOCAL user tools.
+  // No LinkedIn interaction of any kind; research_fetch is a bounded,
+  // allowlisted read of permitted public pages (tier B write to the
+  // owner's research state is not needed — it is read-only, tier A),
+  // jobs are local writes (tier B, like drafts), reads tier A.
+  research_status: 'A',
+  research_fetch: 'A',
+  research_save: 'B',
+  job_create: 'B',
+  job_list: 'A',
+  job_get: 'A',
+  job_set_status: 'B',
+  job_add_note: 'B',
+  job_follow_up: 'B',
+  job_document_add: 'B',
+  job_document_list: 'A',
+  job_document_delete: 'B',
+  job_delete: 'B',
+  job_export: 'A',
+  job_application_checklist: 'A',
+  // Batch 5 (issue #43): truthful status reads (tier A), local drafts and
+  // metric records are user-owned writes (tier B). There is no tier-C/D
+  // entry BECAUSE there is no sending capability at all — by design.
+  linkedin_messaging_status: 'A',
+  linkedin_message_draft_save: 'B',
+  linkedin_analytics_status: 'A',
+  linkedin_metric_record: 'B',
+  linkedin_metric_list: 'A',
+  linkedin_metric_delete: 'B',
+  linkedin_metric_aggregate: 'A',
 };
 
 export interface TierDecision {

@@ -368,6 +368,144 @@ export const MIGRATIONS: readonly Migration[] = [
       `ALTER TABLE scheduled_posts ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0`,
     ],
   },
+  {
+    // m6 (issue #42 / Batch 4): user-owned job tracking. One row per
+    // saved job record, tenant+user-owned like drafts; status stages,
+    // append-only notes (JSON), follow-up deadline, research provenance
+    // (JSON), dedup hash over (tenant,user,normalized source URL) with
+    // a UNIQUE index so duplicate saves become typed conflicts; user
+    // documents (resume, cover-letter, checklist...) in a child table.
+    id: 6,
+    name: 'job tracking',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        company TEXT,
+        source_url TEXT NOT NULL,
+        source_provider TEXT NOT NULL DEFAULT 'user-supplied',
+        status TEXT NOT NULL DEFAULT 'saved',
+        stage_notes TEXT NOT NULL DEFAULT '[]',
+        follow_up_at TIMESTAMPTZ,
+        research_provenance TEXT NOT NULL DEFAULT '{}',
+        dedup_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_dedup ON jobs(tenant_id, user_id, dedup_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_jobs_tenant_user ON jobs(tenant_id, user_id, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS job_documents (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'note',
+        label TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_job_documents_job ON job_documents(tenant_id, user_id, job_id)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        company TEXT,
+        source_url TEXT NOT NULL,
+        source_provider TEXT NOT NULL DEFAULT 'user-supplied',
+        status TEXT NOT NULL DEFAULT 'saved',
+        stage_notes TEXT NOT NULL DEFAULT '[]',
+        follow_up_at TEXT,
+        research_provenance TEXT NOT NULL DEFAULT '{}',
+        dedup_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_dedup ON jobs(tenant_id, user_id, dedup_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_jobs_tenant_user ON jobs(tenant_id, user_id, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS job_documents (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'note',
+        label TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_job_documents_job ON job_documents(tenant_id, user_id, job_id)`,
+    ],
+  },
+  {
+    // m7 (issue #43 / Batch 5): analytics metric records with provenance.
+    // User-supplied/imported metrics are user-owned rows; each row carries
+    // its data origin ('user-supplied' | 'calculated') and provenance JSON
+    // (source, imported-at, source-URL). Live API metrics are NOT stored
+    // here (LinkedIn's data-storage rules cap member social-activity data
+    // at 48h; durable rows are user-supplied by design).
+    id: 7,
+    name: 'analytics metrics',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS analytics_metrics (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        metric_key TEXT NOT NULL,
+        value NUMERIC NOT NULL,
+        recorded_for TEXT NOT NULL,
+        data_origin TEXT NOT NULL DEFAULT 'user-supplied',
+        provenance TEXT NOT NULL DEFAULT '{}',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_analytics_owner ON analytics_metrics(tenant_id, user_id, created_at)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS analytics_metrics (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        metric_key TEXT NOT NULL,
+        value REAL NOT NULL,
+        recorded_for TEXT NOT NULL,
+        data_origin TEXT NOT NULL DEFAULT 'user-supplied',
+        provenance TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_analytics_owner ON analytics_metrics(tenant_id, user_id, created_at)`,
+    ],
+  },
+  {
+    // m8 (issue #43 / Batch 5): local message DRAFTS (compose/review/
+    // handoff only — never sent anywhere: no messaging API exists).
+    id: 8,
+    name: 'messaging drafts',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS messaging_drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        recipient_hint TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_owner ON messaging_drafts(tenant_id, user_id, created_at)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS messaging_drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        recipient_hint TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_owner ON messaging_drafts(tenant_id, user_id, created_at)`,
+    ],
+  },
 ];
 
 /** Apply all pending migrations idempotently. */

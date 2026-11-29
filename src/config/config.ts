@@ -132,6 +132,14 @@ const ConfigSchema = z.object({
   // Fail-safe default 90d; the sweeper enforces it in the deployed
   // runtime (verified by the retention integration tests).
   DRAFT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  // --- Batch 4 (issue #42): external research adapters ---
+  // Master gate + origin allowlist. Fail-closed: research fetching is OFF
+  // until the owner enables it AND lists permitted public origins.
+  RESEARCH_ENABLED: envBoolean(false),
+  // Comma-separated https host suffixes the public-web adapter may
+  // fetch (e.g. 'docs.example.org,www.example.org'). Empty = adapter
+  // stays disabled with a truthful reason.
+  RESEARCH_ALLOWED_ORIGINS: z.string().default(''),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;

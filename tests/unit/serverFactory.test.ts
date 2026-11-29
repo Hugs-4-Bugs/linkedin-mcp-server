@@ -52,6 +52,30 @@ describe('tool catalog (in-memory transport)', () => {
         'linkedin_schedule_post',
         'linkedin_list_scheduled_posts',
         'linkedin_cancel_scheduled_post',
+        // Batch 4 (issue #42): research + job tracking.
+        'research_status',
+        'research_fetch',
+        'research_save',
+        'job_create',
+        'job_list',
+        'job_get',
+        'job_set_status',
+        'job_add_note',
+        'job_follow_up',
+        'job_document_add',
+        'job_document_list',
+        'job_document_delete',
+        'job_delete',
+        'job_export',
+        'job_application_checklist',
+      // Batch 5 (issue #43): messaging truth + analytics tools.
+      'linkedin_messaging_status',
+      'linkedin_message_draft_save',
+      'linkedin_analytics_status',
+      'linkedin_metric_record',
+      'linkedin_metric_list',
+      'linkedin_metric_delete',
+      'linkedin_metric_aggregate',
       ]);
       for (const t of tools.tools) {
         expect(t.description?.length ?? 0).toBeGreaterThan(10);

@@ -47,6 +47,13 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Remote auth | SQL-backed session/API-token auth, tenant context, CSRF protections |
 | Security | Redacting structured logs, policy authorization, bounded request bodies, rate limits, security headers, retention sweeper, audit events |
 | Ops | Liveness/readiness endpoints, Prometheus-style metrics, runbook |
+| Durable scheduling | SQL-backed scheduled posts with monotonic lease-generation fencing (SQLite/PostgreSQL) |
+| Drafts | Persistent, versioned, user-owned drafts with keyset pagination and retention |
+| Media publishing | Official LinkedIn images API pipeline, config-gated fail-closed (requires LinkedIn app media access) |
+| External research (Batch 4) | Modular adapters: permitted public web fetch (SSRF-guarded, allowlisted origins, no redirects) + user-supplied records with provenance; config-gated, OFF by default |
+| Job tracking (Batch 4) | Persistent user-owned job records: dedup by source URL, status stages, append-only notes, follow-up deadlines, prep documents, export, hard delete |
+| Messaging (Batch 5) | TRUTHFUL capability gates: no LinkedIn messaging API exists for this integration — status reports that; local message drafts (compose/review/handoff) only; NO sending tools |
+| Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
 | Hosted billing | Optional Razorpay TEST-mode integration; disabled by default |
 | Client targets | MCP-compatible clients; client-specific compatibility must be validated against current client support |
 
@@ -175,6 +182,21 @@ The current catalog includes:
 | `linkedin_draft_post` | Creates/validates a draft for publishing | Non-publishing |
 | `linkedin_preview_post` | Previews content and relevant publishing checks | Non-publishing |
 | `linkedin_publish_post` | Publishes a post through the authorized LinkedIn API | Explicit confirmation and safety checks |
+| `linkedin_upload_media` / `linkedin_publish_post_with_media` | Official images-API media upload + publish (config-gated) | Media upload is account-library write; media publish requires confirmation |
+| `linkedin_save_draft` / `linkedin_list_drafts` / `linkedin_get_draft` / `linkedin_update_draft` / `linkedin_delete_draft` | Persistent user-owned drafts with optimistic versioning | Local user content |
+| `linkedin_schedule_post` / `linkedin_list_scheduled_posts` / `linkedin_cancel_scheduled_post` | Durable scheduled publication queue with lease-generation fencing | Schedule/cancel require confirmation |
+| `research_status` | Truthful research adapter capability report | Read |
+| `research_fetch` | Fetch ONE user-supplied https URL on configured origins (SSRF-guarded, no redirects, bounded) | Read of permitted public pages |
+| `research_save` | Register a user-supplied research record with provenance | Local write |
+| `job_create` / `job_list` / `job_get` / `job_set_status` / `job_add_note` / `job_follow_up` | User-owned job tracking (deduplicated by source URL) | Local user data |
+| `job_document_add` / `job_document_list` / `job_document_delete` | Prep documents (resume, cover-letter, checklist…) attached to a job | Local user data |
+| `job_delete` / `job_export` | Hard delete / full JSON export of the owner's jobs | Local user data |
+| `job_application_checklist` | Application PREPARATION checklist (no automated submission exists) | Read |
+| `linkedin_messaging_status` | Truthful messaging capability state (no API available) | Read |
+| `linkedin_message_draft_save` | Local outreach/message draft (never sent by this system) | Local write |
+| `linkedin_analytics_status` | Truthful analytics capability state | Read |
+| `linkedin_metric_record` / `linkedin_metric_list` / `linkedin_metric_delete` | User-supplied metrics with provenance | Local user data |
+| `linkedin_metric_aggregate` | Sum of recorded metrics, labeled calculated | Read |
 | `status` | MCP server status | Read |
 
 Tool availability and scope requirements are enforced in code. The server cannot grant additional LinkedIn permissions. Organization/page publishing or other capabilities must not be assumed unless the relevant API access is available and implemented.
@@ -206,7 +228,7 @@ The runtime supports:
 - **SQLite:** local persistent development/testing mode.
 - **PostgreSQL:** persistent deployment mode.
 
-Persistence is behind shared executor/store abstractions and migrations. Persistent mode covers the authentication and connection-related stores, OAuth state, token vault, publishing-operation ledger/budgets and billing/usage stores when enabled.
+Persistence is behind shared executor/store abstractions and migrations. Persistent mode covers the authentication and connection-related stores, OAuth state, token vault, publishing-operation ledger/budgets and billing/usage stores when enabled. Run 2 adds: drafts (m4), scheduled posts with lease generations (m3/m5), jobs + job documents (m6), analytics metrics (m7) and messaging drafts (m8) — all tenant+user-owned, all applied idempotently at startup on both dialects. Job/research/messaging/metrics tools report `not-available` truthfully in in-memory mode rather than silently no-op.
 
 | Mode | Persistence | Tenant/auth behavior | Typical use |
 |---|---|---|---|
@@ -341,6 +363,10 @@ Environment variables are parsed centrally and validated at startup. The exact s
 | `RAZORPAY_WEBHOOK_SECRET` | Billing webhook verification secret |
 | `BILLING_PLAN_LIMITS` | JSON mapping of plan IDs to usage allowances |
 | `BILLING_CACHE_TTL_SECONDS` | Entitlement cache TTL |
+| `LINKEDIN_MEDIA_ENABLED` | Batch 2: enables the official images-API media pipeline (default `false`, fail-closed) |
+| `DRAFT_RETENTION_DAYS` | Draft retention horizon (sweeper-enforced) |
+| `RESEARCH_ENABLED` | Batch 4: master gate for research adapters (default `false`, fail-closed) |
+| `RESEARCH_ALLOWED_ORIGINS` | Comma-separated https host suffixes the public-web adapter may fetch; empty keeps the adapter disabled with a truthful reason |
 
 Production config rejects mock providers/auth, requires persistent storage and a vault key. Billing activation additionally requires persistent storage and the webhook secret. See the source schema for validation rules and current defaults. Never commit a populated `.env`.
 

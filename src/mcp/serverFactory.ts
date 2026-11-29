@@ -28,6 +28,29 @@ import { SqlOAuthStateStore } from '../auth/linkedin/sqlStateStore.js';
 import { UserAuthStore } from '../auth/users/userAuthStore.js';
 import { currentTenant } from '../identity/requestTenant.js';
 import { SqlScheduledPostStore } from '../scheduling/scheduledPostStore.js';
+import { SqlJobStore } from '../jobs/jobStore.js';
+import { SqlAnalyticsStore } from '../analytics/analyticsStore.js';
+import { SqlMessagingDraftStore } from '../messaging/messagingDraftStore.js';
+import { buildMessagingRegistry } from '../messaging/messagingProvider.js';
+import { messagingStatusTool, messagingDraftSaveTool, analyticsStatusTool,
+  metricRecordTool, metricListTool, metricDeleteTool, metricAggregateTool,
+  MESSAGING_STATUS_TOOL_SPEC, MESSAGING_DRAFT_SAVE_TOOL_SPEC, ANALYTICS_STATUS_TOOL_SPEC,
+  METRIC_RECORD_TOOL_SPEC, METRIC_LIST_TOOL_SPEC, METRIC_DELETE_TOOL_SPEC, METRIC_AGGREGATE_TOOL_SPEC,
+  MessagingStatusInputSchema, MessagingDraftSaveInputSchema, AnalyticsStatusInputSchema,
+  MetricRecordInputSchema, MetricListInputSchema, MetricDeleteInputSchema, MetricAggregateInputSchema } from '../tools/batch5Tools.js';
+import { researchConfigFromEnv, buildRegistry } from '../research/adapters.js';
+import { researchStatusTool, researchFetchTool, researchSaveTool,
+  RESEARCH_STATUS_TOOL_SPEC, RESEARCH_FETCH_TOOL_SPEC, RESEARCH_SAVE_TOOL_SPEC,
+  ResearchFetchInputSchema, ResearchSaveInputSchema } from '../tools/researchTools.js';
+import { jobCreateTool, jobListTool, jobGetTool, jobSetStatusTool, jobAddNoteTool,
+  jobFollowUpTool, jobDocumentAddTool, jobDocumentListTool, jobDocumentDeleteTool,
+  jobDeleteTool, jobExportTool, jobChecklistTool,
+  JOB_CREATE_TOOL_SPEC, JOB_LIST_TOOL_SPEC, JOB_GET_TOOL_SPEC, JOB_SET_STATUS_TOOL_SPEC,
+  JOB_ADD_NOTE_TOOL_SPEC, JOB_FOLLOW_UP_TOOL_SPEC, JOB_DOC_ADD_TOOL_SPEC, JOB_DOC_LIST_TOOL_SPEC,
+  JOB_DOC_DELETE_TOOL_SPEC, JOB_DELETE_TOOL_SPEC, JOB_EXPORT_TOOL_SPEC, JOB_CHECKLIST_TOOL_SPEC,
+  JobCreateInputSchema, JobListInputSchema, JobGetInputSchema, JobSetStatusInputSchema,
+  JobAddNoteInputSchema, JobFollowUpInputSchema, JobDocAddInputSchema, JobDocListInputSchema,
+  JobDocDeleteInputSchema, JobDeleteInputSchema, JobExportInputSchema, JobChecklistInputSchema } from '../tools/jobTools.js';
 import { PostScheduler, toolExecutor, type ExecutorWrappers } from '../scheduling/postScheduler.js';
 import { classify } from '../policy/autonomyTiers.js';
 import type { ToolPolicy } from '../policy/toolPolicy.js';
@@ -162,6 +185,15 @@ export interface AppRuntime {
    */
   scheduledPosts: SqlScheduledPostStore | undefined;
   scheduler: PostScheduler | undefined;
+  /** Batch 4 (issue #42): job store when persistence is active. */
+  jobs?: import('../jobs/jobStore.js').SqlJobStore | undefined;
+  /** Batch 4 (issue #42): research adapters (registry + config truth). */
+  research?: import('../research/adapters.js').ResearchRuntime | undefined;
+  /** Batch 5 (issue #43): truthful messaging seam + local drafts. */
+  messaging?: import('../messaging/messagingProvider.js').MessagingChannelRegistry | undefined;
+  messagingDrafts?: import('../messaging/messagingDraftStore.js').SqlMessagingDraftStore | undefined;
+  /** Batch 5 (issue #43): analytics metric store. */
+  metrics?: import('../analytics/analyticsStore.js').SqlAnalyticsStore | undefined;
   /** Close persistent resources (DB pool). No-op in in-memory mode. */
   close(): Promise<void>;
 }
@@ -209,6 +241,14 @@ export function buildRuntime(config: AppConfig): AppRuntime {
     readinessExecutor: undefined,
     scheduledPosts: undefined,
     scheduler: undefined,
+    jobs: undefined,
+    research: undefined,
+    // Batch 5: the messaging seam registry is runtime-independent (it
+    // only ever reports the truthful not-available state); draft and
+    // metric STORES need persistence and stay undefined in-memory.
+    messaging: buildMessagingRegistry(),
+    messagingDrafts: undefined,
+    metrics: undefined,
     async close(): Promise<void> {
       /* in-memory runtime: nothing to close */
     },
@@ -312,6 +352,17 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     : undefined;
   const { billing, billingStore } = buildBilling(config, exec);
   const scheduledPosts = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
+  // Batch 4 (issue #42): persistent job store + research adapters.
+  const jobs = new SqlJobStore(exec);
+  const researchConfig = researchConfigFromEnv(config as unknown as NodeJS.ProcessEnv);
+  const research: import('../research/adapters.js').ResearchRuntime = {
+    registry: buildRegistry(researchConfig),
+    config: researchConfig,
+  };
+  // Batch 5 (issue #43): truthful messaging seam + local drafts + metrics.
+  const messaging = buildMessagingRegistry();
+  const messagingDrafts = new SqlMessagingDraftStore(exec);
+  const metrics = new SqlAnalyticsStore(exec);
   // F2 (#34): recover crash-orphaned publish ledger rows BEFORE the
   // scheduler starts executing new work. Best-effort and non-fatal: a
   // failure here degrades to the pre-fix behavior (logged), never
@@ -393,6 +444,11 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     readinessExecutor: exec,
     scheduledPosts,
     scheduler,
+    jobs,
+    research,
+    messaging,
+    messagingDrafts,
+    metrics,
     async close(): Promise<void> {
       scheduler.stop();
       sweeper?.stop();
@@ -810,6 +866,150 @@ function registerScheduleTools(server: McpServer, runtime: AppRuntime): void {
   );
 }
 
+/** Batch 4 (issue #42): research tools — capability truth + guarded
+ * fetch + user-supplied records. All read/write local; no LinkedIn
+ * interaction of any kind. */
+function registerResearchTools(server: McpServer, runtime: AppRuntime): void {
+  const specs: {
+    spec: { name: string; title: string; description: string; inputSchema: import('zod').ZodType };
+    run: (args: unknown) => Promise<import('../tools/connectionTools.js').ToolResult>;
+  }[] = [
+    {
+      spec: RESEARCH_STATUS_TOOL_SPEC,
+      run: () => Promise.resolve(researchStatusTool(toolContext(runtime))),
+    },
+    {
+      spec: RESEARCH_FETCH_TOOL_SPEC,
+      run: (args: unknown) => researchFetchTool(toolContext(runtime), ResearchFetchInputSchema.parse(args ?? {})),
+    },
+    {
+      spec: RESEARCH_SAVE_TOOL_SPEC,
+      run: (args: unknown) => researchSaveTool(toolContext(runtime), ResearchSaveInputSchema.parse(args ?? {})),
+    },
+  ];
+  for (const { spec, run } of specs) {
+    server.registerTool(
+      spec.name,
+      {
+        title: spec.title,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        annotations: { readOnlyHint: spec.name === 'research_status' || spec.name === 'research_fetch' },
+      },
+      async (args: unknown) => {
+        const ctx = toolContext(runtime);
+        return auditedRun(spec.name, ctx, () =>
+          withBillingGate(runtime, spec.name, () => run(args))());
+      },
+    );
+  }
+}
+
+/** Batch 4 (issue #42): job tracking + application prep tools. */
+function registerJobTools(server: McpServer, runtime: AppRuntime): void {
+  const writeTools: {
+    spec: { name: string; title: string; description: string; inputSchema: import('zod').ZodType };
+    parse: (args: unknown) => unknown;
+    run: (ctx: import('../tools/toolContext.js').ToolContext, input: never) => Promise<import('../tools/connectionTools.js').ToolResult>;
+  }[] = [
+    { spec: JOB_CREATE_TOOL_SPEC, parse: (a) => JobCreateInputSchema.parse(a), run: (ctx, i) => jobCreateTool(ctx, i) },
+    { spec: JOB_LIST_TOOL_SPEC, parse: (a) => JobListInputSchema.parse(a), run: (ctx, i) => jobListTool(ctx, i) },
+    { spec: JOB_GET_TOOL_SPEC, parse: (a) => JobGetInputSchema.parse(a), run: (ctx, i) => jobGetTool(ctx, i) },
+    { spec: JOB_SET_STATUS_TOOL_SPEC, parse: (a) => JobSetStatusInputSchema.parse(a), run: (ctx, i) => jobSetStatusTool(ctx, i) },
+    { spec: JOB_ADD_NOTE_TOOL_SPEC, parse: (a) => JobAddNoteInputSchema.parse(a), run: (ctx, i) => jobAddNoteTool(ctx, i) },
+    { spec: JOB_FOLLOW_UP_TOOL_SPEC, parse: (a) => JobFollowUpInputSchema.parse(a), run: (ctx, i) => jobFollowUpTool(ctx, i) },
+    { spec: JOB_DOC_ADD_TOOL_SPEC, parse: (a) => JobDocAddInputSchema.parse(a), run: (ctx, i) => jobDocumentAddTool(ctx, i) },
+    { spec: JOB_DOC_LIST_TOOL_SPEC, parse: (a) => JobDocListInputSchema.parse(a), run: (ctx, i) => jobDocumentListTool(ctx, i) },
+    { spec: JOB_DOC_DELETE_TOOL_SPEC, parse: (a) => JobDocDeleteInputSchema.parse(a), run: (ctx, i) => jobDocumentDeleteTool(ctx, i) },
+    { spec: JOB_DELETE_TOOL_SPEC, parse: (a) => JobDeleteInputSchema.parse(a), run: (ctx, i) => jobDeleteTool(ctx, i) },
+    { spec: JOB_EXPORT_TOOL_SPEC, parse: () => JobExportInputSchema.parse({}), run: (ctx) => jobExportTool(ctx) },
+    { spec: JOB_CHECKLIST_TOOL_SPEC, parse: (a) => JobChecklistInputSchema.parse(a), run: (ctx, i) => jobChecklistTool(ctx, i) },
+  ];
+  for (const { spec, parse, run } of writeTools) {
+    server.registerTool(
+      spec.name,
+      {
+        title: spec.title,
+        description: spec.description,
+        inputSchema: spec.inputSchema,
+        annotations: { readOnlyHint: false },
+      },
+      async (args: unknown) => {
+        const ctx = toolContext(runtime);
+        return auditedRun(spec.name, ctx, () =>
+          withBillingGate(runtime, spec.name, () => run(ctx, parse(args ?? {}) as never))());
+      },
+    );
+  }
+}
+
+/** Batch 5 (issue #43): messaging truth + drafts + analytics tools. The
+ * messaging tools are read/local-write only; there is NO send tool. */
+function registerBatch5Tools(server: McpServer, runtime: AppRuntime): void {
+  const entries: {
+    name: string;
+    title: string;
+    description: string;
+    inputSchema: import('zod').ZodType;
+    readOnly: boolean;
+    run: (args: unknown) => Promise<import('../tools/connectionTools.js').ToolResult>;
+  }[] = [
+    {
+      name: MESSAGING_STATUS_TOOL_SPEC.name, title: MESSAGING_STATUS_TOOL_SPEC.title,
+      description: MESSAGING_STATUS_TOOL_SPEC.description,
+      inputSchema: MessagingStatusInputSchema, readOnly: true,
+      run: () => Promise.resolve(messagingStatusTool(toolContext(runtime))),
+    },
+    {
+      name: MESSAGING_DRAFT_SAVE_TOOL_SPEC.name, title: MESSAGING_DRAFT_SAVE_TOOL_SPEC.title,
+      description: MESSAGING_DRAFT_SAVE_TOOL_SPEC.description,
+      inputSchema: MessagingDraftSaveInputSchema, readOnly: false,
+      run: (args: unknown) => messagingDraftSaveTool(toolContext(runtime), MessagingDraftSaveInputSchema.parse(args ?? {})),
+    },
+    {
+      name: ANALYTICS_STATUS_TOOL_SPEC.name, title: ANALYTICS_STATUS_TOOL_SPEC.title,
+      description: ANALYTICS_STATUS_TOOL_SPEC.description,
+      inputSchema: AnalyticsStatusInputSchema, readOnly: true,
+      run: () => Promise.resolve(analyticsStatusTool(toolContext(runtime))),
+    },
+    {
+      name: METRIC_RECORD_TOOL_SPEC.name, title: METRIC_RECORD_TOOL_SPEC.title,
+      description: METRIC_RECORD_TOOL_SPEC.description,
+      inputSchema: MetricRecordInputSchema, readOnly: false,
+      run: (args: unknown) => metricRecordTool(toolContext(runtime), MetricRecordInputSchema.parse(args ?? {})),
+    },
+    {
+      name: METRIC_LIST_TOOL_SPEC.name, title: METRIC_LIST_TOOL_SPEC.title,
+      description: METRIC_LIST_TOOL_SPEC.description,
+      inputSchema: MetricListInputSchema, readOnly: true,
+      run: (args: unknown) => metricListTool(toolContext(runtime), MetricListInputSchema.parse(args ?? {})),
+    },
+    {
+      name: METRIC_DELETE_TOOL_SPEC.name, title: METRIC_DELETE_TOOL_SPEC.title,
+      description: METRIC_DELETE_TOOL_SPEC.description,
+      inputSchema: MetricDeleteInputSchema, readOnly: false,
+      run: (args: unknown) => metricDeleteTool(toolContext(runtime), MetricDeleteInputSchema.parse(args ?? {})),
+    },
+    {
+      name: METRIC_AGGREGATE_TOOL_SPEC.name, title: METRIC_AGGREGATE_TOOL_SPEC.title,
+      description: METRIC_AGGREGATE_TOOL_SPEC.description,
+      inputSchema: MetricAggregateInputSchema, readOnly: true,
+      run: (args: unknown) => metricAggregateTool(toolContext(runtime), MetricAggregateInputSchema.parse(args ?? {})),
+    },
+  ];
+  for (const e of entries) {
+    server.registerTool(
+      e.name,
+      { title: e.title, description: e.description, inputSchema: e.inputSchema, annotations: { readOnlyHint: e.readOnly } },
+      async (args: unknown) => {
+        const ctx = toolContext(runtime);
+        return auditedRun(e.name, ctx, () =>
+          withBillingGate(runtime, e.name, () => e.run(args))());
+      },
+    );
+  }
+}
+
 export function createMcpServer(runtime: AppRuntime): McpServer {
   // §8: agent guidance surfaced at initialize-time (the SDK's
   // ServerOptions.instructions — the field clients read from the
@@ -836,6 +1036,9 @@ export function createMcpServer(runtime: AppRuntime): McpServer {
   registerProfileTools(raw, runtime);
   registerPublishTools(raw, runtime);
   registerScheduleTools(raw, runtime);
+  registerResearchTools(raw, runtime);
+  registerJobTools(raw, runtime);
+  registerBatch5Tools(raw, runtime);
   // Issue #23 (dead policy code): the autonomy tier catalog is now
   // ENFORCED at dispatch — every registered tool must be classified,
   // and tier-C/D tools must carry confirm:true in their arguments. The

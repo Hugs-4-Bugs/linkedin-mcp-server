@@ -109,3 +109,20 @@ Owner actions only: close #22-#29 + #32-#35 after reviewing evidence; delete pro
 - Battery: 524/524 (47 files), typecheck/lint/build 0, audit 0, secret
   scan clean; stdio/HTTP/schedule-restart MCP smokes PASS; health/readiness/
   graceful-shutdown verified.
+
+### Run 2 (2026-11-29, issues #42/#43) — Batch 4 + Batch 5 — pending push
+
+- B4 (#42): research adapter framework (contract+provenance, SSRF-guarded
+  fetcher, public-web + user-data adapters, truthful registry; env gates
+  RESEARCH_ENABLED/RESEARCH_ALLOWED_ORIGINS, fail-closed), job store m6
+  (dedup unique index, stages, notes, docs, cursors, export, delete,
+  restart-durable), 15 tools, 24 tests. No LinkedIn scraping; no
+  auto-submission.
+- B5 (#43): feasibility evidence in docs/batch5-api-feasibility.md
+  (member inbox/messaging NOT available to this integration; outreach
+  prohibited; analytics approval-gated). Messaging provider seam reports
+  truthfully unavailable and can never fake a send; local message drafts
+  m8. Analytics m7: user-supplied metrics with mandatory provenance,
+  calculated aggregates labeled as such; live-API gate honest. 13 tests.
+- Battery at completion: 561/561 (49 files), typecheck 0, lint 0,
+  build 0, audit 0 vulnerabilities, secret scan clean.

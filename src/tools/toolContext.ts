@@ -41,6 +41,16 @@ export interface ToolContext {
    * mode (wired in serverFactory.toolContext).
    */
   auditSink?: ((tool: string, outcome: 'ok' | 'error') => Promise<void>) | undefined;
+  /** Job store (issue #42) when persistence is active. */
+  jobs?: import('../jobs/jobStore.js').SqlJobStore | undefined;
+  /** Research framework (issue #42): adapter registry + config. */
+  research?: import('../research/adapters.js').ResearchRuntime | undefined;
+  /** Messaging registry (issue #43): truthful capability seam. */
+  messaging?: import('../messaging/messagingProvider.js').MessagingChannelRegistry | undefined;
+  /** Local messaging drafts (issue #43). */
+  messagingDrafts?: import('../messaging/messagingDraftStore.js').SqlMessagingDraftStore | undefined;
+  /** Analytics metric store (issue #43). */
+  metrics?: import('../analytics/analyticsStore.js').SqlAnalyticsStore | undefined;
 }
 
 /** Fetch the decrypted token for a tenant or throw a typed error. */
