@@ -122,7 +122,33 @@ export async function getMyProfileTool(ctx: ToolContext): Promise<ToolResult> {
     }
     throw err;
   }
-  // 5. Serve only present, permitted fields — never invented.
+  // 5. Resolve and persist the authenticated member identity.
+  //    OAuth exchange may leave memberSub as 'pending' until UserInfo
+  //    confirms the stable OIDC identity.
+  if (tokens.memberSub && tokens.memberSub !== 'pending' && tokens.memberSub !== info.sub) {
+    log.warn('userinfo identity mismatch', { storedIdentityMismatch: true });
+    return errorResult(
+      'LinkedIn identity verification failed; reconnect to continue.',
+      'identity-mismatch',
+    );
+  }
+
+  if (tokens.memberSub !== info.sub) {
+    try {
+      await ctx.vault.put(ctx.tenant, {
+        ...tokens,
+        memberSub: info.sub,
+      });
+    } catch {
+      log.error('resolved identity persistence failed');
+      return errorResult(
+        'LinkedIn profile was verified but identity could not be saved; retry shortly.',
+        'identity-persistence',
+      );
+    }
+  }
+
+  // 6. Serve only present, permitted fields — never invented.
   const view: ProfileView = { memberId: info.sub };
   if (info.name !== undefined) view.name = info.name;
   if (info.given_name !== undefined) view.givenName = info.given_name;

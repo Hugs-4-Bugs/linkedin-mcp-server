@@ -612,7 +612,8 @@ async function renderOverview() {
   const scopeBody = $('ov-scopes');
   if (scopes && !scopes.__isError) {
     const rows = (scopes.requestedScopes || []).map((s) => {
-      const granted = (scopes.tokenScopeClaim || '').split(' ').includes(s);
+      const claim = scopes.tokenScopeClaim;
+      const granted = (Array.isArray(claim) ? claim : typeof claim === 'string' ? claim.split(' ') : []).includes(s);
       return '<tr><td class="mono">' + esc(s) + '</td><td>' +
         (granted ? '<span class="pill ok">granted</span>' : '<span class="pill warn">not in claim</span>') + '</td></tr>';
     }).join('');

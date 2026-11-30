@@ -1074,7 +1074,7 @@ export function createMcpServer(runtime: AppRuntime): McpServer {
  * gate rejects malformed args; this gate rejects an unclassified tool
  * even if its schema forgot the literal).
  */
-/* eslint-disable @typescript-eslint/no-deprecated, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any -- the SDK's
+/* eslint-disable @typescript-eslint/no-deprecated -- the SDK's
    registerTool raw-shape form is deprecated in favor of z.object(); the
    existing catalog (predating this guard) uses the raw-shape API, and this
    interposition must match the SAME overloads to wrap it. The any/never
@@ -1105,7 +1105,6 @@ function withTierPolicyGuard(server: McpServer): McpServer {
   }) as typeof server.registerTool;
   return server;
 }
-/* eslint-enable @typescript-eslint/no-deprecated, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-return, @typescript-eslint/no-explicit-any */
 
 /**
  * M9 issue #14 — hosted entitlement gate at tool dispatch.

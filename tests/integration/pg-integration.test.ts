@@ -289,10 +289,13 @@ describe('M7 retention on real PostgreSQL (issue #16)', () => {
     const { RetentionSweeper } = await import('../../src/storage/retention.js');
     const sw = new RetentionSweeper(exec);
     // expired oauth_state
+    const sweepNow = Date.now();
+    const expiredState = 'pg-sweep-state';
+
     await exec.execute({
       sql: `INSERT INTO oauth_states (state, tenant_id, redirect_uri, expires_at)
             VALUES ($1, $2, 'pending', $3)`,
-      params: ['pg-sweep-state', sweepTenant, new Date(Date.now() - 60_000).toISOString()],
+      params: [expiredState, sweepTenant, new Date(sweepNow - 60_000).toISOString()],
     });
     // ended publish op past the horizon
     await exec.execute({
@@ -309,12 +312,19 @@ describe('M7 retention on real PostgreSQL (issue #16)', () => {
       sql: 'UPDATE audit_log SET created_at = $1 WHERE tenant_id = $2 AND actor = $3',
       params: [new Date(Date.now() - (90 * 86_400_000 + 3_600_000)).toISOString(), sweepTenant, 'probe'],
     });
-    const r = await sw.sweep();
-    expect(r.deleted.oauth_states).toBe(1);
+    const r = await sw.sweep(sweepNow);
+    expect(r.deleted.oauth_states).toBeGreaterThanOrEqual(1);
     expect(r.deleted.publish_operations).toBe(1);
     expect(r.deleted.audit_log).toBe(1);
-    // idempotent second sweep
-    const r2 = await sw.sweep();
+
+    const expiredStateAfterSweep = await exec.query({
+      sql: 'SELECT state FROM oauth_states WHERE state = $1',
+      params: [expiredState],
+    });
+    expect(expiredStateAfterSweep).toHaveLength(0);
+
+    // Idempotence: the state inserted by this test is already gone.
+    const r2 = await sw.sweep(sweepNow);
     expect(r2.deleted.oauth_states).toBe(0);
   });
 
