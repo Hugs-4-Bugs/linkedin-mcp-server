@@ -1,0 +1,17 @@
+.git
+.git/**
+node_modules
+node_modules/**
+.env
+.env.*
+!.env.example
+deploy/.env
+deploy/.env.*
+coverage
+coverage/**
+.nyc_output
+.nyc_output/**
+dist
+dist/**
+*.log
+.DS_Store

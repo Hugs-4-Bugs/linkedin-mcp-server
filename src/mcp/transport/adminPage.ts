@@ -675,15 +675,34 @@ async function renderComposer() {
   });
   $('c-publish').addEventListener('click', async () => {
     hide('c-err');
-    if (!$('c-confirm-check').checked) {
-      $('c-err').textContent = 'Arm the confirmation checkbox first — publishing requires an explicit confirm:true.';
+    const confirmBox = $('c-confirm');
+    const checkbox = $('c-confirm-check');
+
+    if (!confirmBox.classList.contains('show')) {
+      confirmBox.classList.add('show');
+      return;
+    }
+
+    if (!checkbox.checked) {
+      $('c-err').textContent = 'Check the confirmation box before publishing.';
       $('c-err').classList.add('show');
       return;
     }
+
     if (!confirm('Publish this post to LinkedIn now?')) return;
-    const r = await toolCall('linkedin_publish_post', { text: ta.value, confirm: true });
+
+    const r = await toolCall('linkedin_publish_post', {
+      text: ta.value,
+      confirm: true
+    });
+
     showResult(r, 'Publication');
-    setTimeout(() => { renderOverview(); }, 400);
+
+    if (!r.__isError) {
+      checkbox.checked = false;
+      confirmBox.classList.remove('show');
+      setTimeout(() => { renderOverview(); }, 400);
+    }
   });
 
   function showResult(r, title) {
