@@ -481,6 +481,9 @@ For security vulnerabilities, use the private reporting process in [03_SECURITY/
 - [CHANGELOG.md](CHANGELOG.md) — release history.
 - [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release controls, where present.
 - [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) — retention and data handling.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md) — ChatGPT connector integration: verified protocol-level behaviors and owner-side live checklist.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md) — Claude integration (remote HTTP + stdio): verified behaviors and owner-side live checklist.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md) — per-client compatibility matrix with evidence links.
 
 Contribution policy and code of conduct are maintained in their own documents; this README summarizes the project rather than duplicating every governance requirement.
 

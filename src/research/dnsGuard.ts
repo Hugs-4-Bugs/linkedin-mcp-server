@@ -47,9 +47,10 @@ export type IpClass =
  * refused outright — a zone id selects a local interface).
  */
 export function classifyIp(address: string): IpClass | undefined {
-  // Issue #44 (Run 1): a resolver answer can deliver a non-string
-  // address (null/undefined/number/object). Treat ANY non-string as
-  // unclassifiable — fail closed — instead of crashing on .split.
+  // Issue #44 (Run 1): the exported classifier is callable from other
+  // modules; a non-string is unclassifiable — fail closed — instead of
+  // crashing on .split. (Run 2: resolveValidatedTarget additionally
+  // validates record shape + family BEFORE calling this.)
   if (typeof address !== 'string') return undefined;
   // Strip a %zone suffix if any got here (caller normally refuses
   // earlier); classify the address part.
@@ -210,6 +211,29 @@ function v4OfGroups(b: string, i: number): string {
 // class and refused. All other non-public classes fail closed.
 const SAFE_CLASSES: ReadonlySet<IpClass> = new Set(['public', 'ipv4-mapped']);
 
+/**
+ * Issue #44 (Run 2): validate ONE resolver answer record at the boundary.
+ * A record is usable only if it is a plain object (NOT an array — arrays
+ * are 'object' to typeof and can carry smuggled address/family props),
+ * its address is an actual string naming an IPv4/IPv6 literal, its family
+ * is exactly 4 or 6, AND the declared family matches the address's real
+ * IP version. Anything else — null/undefined records, array-shaped
+ * records, non-string addresses, missing or invalid family, a family that
+ * lies about the address — is malformed and fails closed. The record
+ * enters as unknown and only a verified shape leaves the guard, so no
+ * cast ever forces a malformed value into the typed classifier.
+ */
+function isUsableAnswer(value: unknown): value is ResolvedTarget {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  const { address, family } = rec;
+  if (typeof address !== 'string') return false;
+  const kind = isIP(address);
+  if (kind !== 4 && kind !== 6) return false;
+  if (family !== 4 && family !== 6) return false;
+  return (family === 4) === (kind === 4);
+}
+
 export interface ResolutionVerdict {
   readonly ok: boolean;
   readonly reason?: string;
@@ -254,9 +278,10 @@ export async function resolveValidatedTarget(host: string, opts: ResolveOptions 
   } catch {
     return { ok: false, reason: 'DNS resolution failed' };
   }
-  // Issue #44 (Run 1): an unexpected resolver result (non-array, or an
-  // answer that is not an object) is 'no usable addresses' — fail closed,
-  // never a crash and never a guessed-valid target.
+  // Issue #44 (Run 1): an unexpected resolver result (non-array) is 'no
+  // usable addresses' — fail closed, never a crash and never a
+  // guessed-valid target. (Run 2: the same boundary now also validates
+  // every individual record's shape and family/address consistency.)
   if (!Array.isArray(answers)) {
     return { ok: false, reason: 'DNS resolution returned no addresses' };
   }
@@ -264,18 +289,16 @@ export async function resolveValidatedTarget(host: string, opts: ResolveOptions 
     return { ok: false, reason: 'DNS resolution returned no addresses' };
   }
   // ANY unsafe answer fails the whole set (mixed-answer fail-closed).
-  // A malformed answer entry (null/non-object) is unsafe by definition.
-  // (Runtime guard: the typed interface promises objects, but §4 of
-  // issue #44 requires unexpected resolver results to fail CLOSED —
-  // eslint sees the null check as unnecessary per the types, yet the
-  // guard is what keeps a garbage runtime answer from crashing below.)
+  // Issue #44 (Run 2): a malformed record (array-shaped, null, non-string
+  // address, family missing/invalid, or a family that disagrees with the
+  // actual IP version) is unsafe BY DEFINITION and rejects the entire
+  // answer set — no cast ever forces it into the typed classifier.
   let first: ResolvedTarget | undefined;
   for (const ans of answers) {
-    const ansRecord = ans as unknown as Record<string, unknown> | null | undefined;
-    if (ansRecord === null || ansRecord === undefined || typeof ansRecord !== 'object') {
+    if (!isUsableAnswer(ans)) {
       return { ok: false, reason: 'host resolves to a non-public destination' };
     }
-    const cls = classifyIp(typeof ansRecord.address === 'string' ? ansRecord.address : (undefined as unknown as string));
+    const cls = classifyIp(ans.address);
     if (cls === undefined || !SAFE_CLASSES.has(cls)) {
       return { ok: false, reason: 'host resolves to a non-public destination' };
     }
