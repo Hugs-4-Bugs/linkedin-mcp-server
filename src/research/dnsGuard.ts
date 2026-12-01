@@ -47,6 +47,10 @@ export type IpClass =
  * refused outright — a zone id selects a local interface).
  */
 export function classifyIp(address: string): IpClass | undefined {
+  // Issue #44 (Run 1): a resolver answer can deliver a non-string
+  // address (null/undefined/number/object). Treat ANY non-string as
+  // unclassifiable — fail closed — instead of crashing on .split.
+  if (typeof address !== 'string') return undefined;
   // Strip a %zone suffix if any got here (caller normally refuses
   // earlier); classify the address part.
   const bare = address.split('%')[0] ?? address;
@@ -250,13 +254,28 @@ export async function resolveValidatedTarget(host: string, opts: ResolveOptions 
   } catch {
     return { ok: false, reason: 'DNS resolution failed' };
   }
+  // Issue #44 (Run 1): an unexpected resolver result (non-array, or an
+  // answer that is not an object) is 'no usable addresses' — fail closed,
+  // never a crash and never a guessed-valid target.
+  if (!Array.isArray(answers)) {
+    return { ok: false, reason: 'DNS resolution returned no addresses' };
+  }
   if (answers.length === 0) {
     return { ok: false, reason: 'DNS resolution returned no addresses' };
   }
   // ANY unsafe answer fails the whole set (mixed-answer fail-closed).
+  // A malformed answer entry (null/non-object) is unsafe by definition.
+  // (Runtime guard: the typed interface promises objects, but §4 of
+  // issue #44 requires unexpected resolver results to fail CLOSED —
+  // eslint sees the null check as unnecessary per the types, yet the
+  // guard is what keeps a garbage runtime answer from crashing below.)
   let first: ResolvedTarget | undefined;
   for (const ans of answers) {
-    const cls = classifyIp(ans.address);
+    const ansRecord = ans as unknown as Record<string, unknown> | null | undefined;
+    if (ansRecord === null || ansRecord === undefined || typeof ansRecord !== 'object') {
+      return { ok: false, reason: 'host resolves to a non-public destination' };
+    }
+    const cls = classifyIp(typeof ansRecord.address === 'string' ? ansRecord.address : (undefined as unknown as string));
     if (cls === undefined || !SAFE_CLASSES.has(cls)) {
       return { ok: false, reason: 'host resolves to a non-public destination' };
     }
