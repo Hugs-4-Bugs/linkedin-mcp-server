@@ -599,6 +599,25 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_expiry ON mcp_oauth_tokens(expires_at)`,
     ],
   },
+  // Migration 10 (issue #43 — messaging draft lifecycle): drafts gain a
+  // monotonic version and an updated_at, so edits are versioned history
+  // rather than destructive overwrites; plus an index for keyset-style
+  // listing. SQLite ALTER TABLE ADD COLUMN is idempotency-guarded by the
+  // runner's 'duplicate column' skip.
+  {
+    id: 10,
+    name: 'messaging draft versioning',
+    postgres: [
+      `ALTER TABLE messaging_drafts ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE messaging_drafts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_version ON messaging_drafts(tenant_id, user_id, id, version)`,
+    ],
+    sqlite: [
+      `ALTER TABLE messaging_drafts ADD COLUMN version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE messaging_drafts ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'))`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_version ON messaging_drafts(tenant_id, user_id, id, version)`,
+    ],
+  },
 ];
 
 /** Apply all pending migrations idempotently. */
@@ -638,7 +657,7 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
           // reports 'duplicate column name'. The migration's effect
           // already exists — skip that statement, not the migration.
           const msg = err instanceof Error ? err.message : String(err);
-          if (m.id === 5 && msg.includes('duplicate column')) continue;
+          if ((m.id === 5 || m.id === 10) && msg.includes('duplicate column')) continue;
           throw err;
         }
       }

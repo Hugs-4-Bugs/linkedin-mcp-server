@@ -71,11 +71,16 @@ describe('tool catalog (in-memory transport)', () => {
       // Batch 5 (issue #43): messaging truth + analytics tools.
       'linkedin_messaging_status',
       'linkedin_message_draft_save',
+      'linkedin_message_draft_list',
+      'linkedin_message_draft_get',
+      'linkedin_message_draft_update',
+      'linkedin_message_draft_delete',
       'linkedin_analytics_status',
       'linkedin_metric_record',
       'linkedin_metric_list',
       'linkedin_metric_delete',
       'linkedin_metric_aggregate',
+      'linkedin_metric_summary',
       ]);
       for (const t of tools.tools) {
         expect(t.description?.length ?? 0).toBeGreaterThan(10);

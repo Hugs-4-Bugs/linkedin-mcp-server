@@ -161,8 +161,8 @@ describe('jobs on real PostgreSQL (m6, issue #42)', () => {
 describe('messaging drafts + analytics metrics on real PostgreSQL (m7/m8, issue #43)', () => {
   it('messaging drafts: owner-scoped create/list/delete', async () => {
     const d = await msgDrafts.create({ tenantId: 'pgm', userId: 'u1', recipientHint: 'h', body: 'b' }, '2026-11-29T00:00:00.000Z');
-    expect((await msgDrafts.list('pgm', 'u1')).length).toBe(1);
-    expect(await msgDrafts.list('pgm', 'other')).toEqual([]);
+    expect((await msgDrafts.list('pgm', 'u1')).drafts.length).toBe(1);
+    expect((await msgDrafts.list('pgm', 'other')).drafts).toEqual([]);
     expect(await msgDrafts.delete('pgm', 'u1', d.id)).toBe(true);
   });
 
@@ -211,6 +211,6 @@ describe('messaging drafts + analytics metrics on real PostgreSQL (m7/m8, issue 
     const report = await sweeper.sweep();
     expect(report.deleted.messaging_drafts).toBe(1);
     expect(report.deleted.analytics_metrics).toBe(1);
-    expect((await msgDrafts.list('pgr', 'u2')).length).toBe(1);
+    expect((await msgDrafts.list('pgr', 'u2')).drafts.length).toBe(1);
   });
 });

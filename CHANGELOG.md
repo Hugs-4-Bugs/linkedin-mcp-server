@@ -3,6 +3,42 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-12-01 (second final run)] — messaging draft lifecycle, job text search, metric period summaries
+
+### Added
+- **Messaging draft LIFECYCLE (issues #43/#59 — "draft editing,
+  versioning, status tracking")** — drafts were previously
+  create/list/delete only:
+  - Migration 10: `messaging_drafts` gains `version` (monotonic) and
+    `updated_at` (idempotency-guarded ALTER TABLE).
+  - Store: `get` (owner-scoped), `update` with **optimistic
+    concurrency** (stale `expectedVersion` → `conflict`, never a silent
+    clobber; the guarded UPDATE itself is race-safe), keyset-paginated
+    `list` (cursor `createdAt|id`, no skip/dup pages).
+  - Five MCP tools: `linkedin_message_draft_list/_get/_update/_delete`
+    joining `_save` — full compose → review → edit → handoff lifecycle,
+    fail-closed without persistence, owner-scoped at the tool layer.
+- **Job text search (issue #42 — "search and filtering of stored jobs")**:
+  `job_list` accepts `query` — case-insensitive substring over stored
+  title/company via `LOWER(...) LIKE ?` (parameterized; dialect-portable
+  across SQLite/Postgres). Response labels the scope as stored records
+  only; never presented as live LinkedIn search.
+- **Metric period summaries (issue #43 — "historical comparison,
+  summaries, structured reporting")**: `linkedin_metric_summary` sums a
+  metric over `[from, to)` AND the equally-sized previous window,
+  returning sums, counts and the delta — all labeled CALCULATED over
+  user-supplied records (never actual LinkedIn-reported numbers);
+  owner-scoped; invalid periods rejected.
+
+### Tests
+- +8 tests: tool-level lifecycle (save→list→get→update→delete, conflict,
+  owner-scoping, fail-closed), store pagination (no skip/dup),
+  job search (case-insensitivity, substring, owner-scope, SQL-injection
+  literal, combined filters), metric summary (window math, exclusive
+  `to` boundary, tenant isolation, validation).
+- Full gate: **673/673 tests across 58 files**, typecheck/lint/build,
+  audit 0 vulnerabilities, secret scan clean.
+
 ## [Unreleased — 2026-12-01 (final run)] — connector popup sign-in, cold-browser validation, deployment verifier
 
 ### Fixed

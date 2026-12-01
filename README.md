@@ -189,15 +189,16 @@ The current catalog includes:
 | `research_status` | Truthful research adapter capability report | Read |
 | `research_fetch` | Fetch ONE user-supplied https URL on configured origins (SSRF-guarded, no redirects, bounded) | Read of permitted public pages |
 | `research_save` | Register a user-supplied research record with provenance | Local write |
-| `job_create` / `job_list` / `job_get` / `job_set_status` / `job_add_note` / `job_follow_up` | User-owned job tracking (deduplicated by source URL) | Local user data |
+| `job_create` / `job_list` / `job_get` / `job_set_status` / `job_add_note` / `job_follow_up` | User-owned job tracking (deduplicated by source URL; `job_list` supports optional case-insensitive title/company text search over STORED records — not live LinkedIn search) | Local user data |
 | `job_document_add` / `job_document_list` / `job_document_delete` | Prep documents (resume, cover-letter, checklist…) attached to a job | Local user data |
 | `job_delete` / `job_export` | Hard delete / full JSON export of the owner's jobs | Local user data |
 | `job_application_checklist` | Application PREPARATION checklist (no automated submission exists) | Read |
 | `linkedin_messaging_status` | Truthful messaging capability state (no API available) | Read |
-| `linkedin_message_draft_save` | Local outreach/message draft (never sent by this system) | Local write |
+| `linkedin_message_draft_save` / `linkedin_message_draft_list` / `linkedin_message_draft_get` / `linkedin_message_draft_update` / `linkedin_message_draft_delete` | Full local outreach/message DRAFT lifecycle — versioned edits with optimistic concurrency, keyset pagination (never sent by this system) | Local write |
 | `linkedin_analytics_status` | Truthful analytics capability state | Read |
 | `linkedin_metric_record` / `linkedin_metric_list` / `linkedin_metric_delete` | User-supplied metrics with provenance | Local user data |
 | `linkedin_metric_aggregate` | Sum of recorded metrics, labeled calculated | Read |
+| `linkedin_metric_summary` | Period summary vs the equally-sized previous window with delta, labeled calculated | Read |
 | `status` | MCP server status | Read |
 
 Tool availability and scope requirements are enforced in code. The server cannot grant additional LinkedIn permissions. Organization/page publishing or other capabilities must not be assumed unless the relevant API access is available and implemented.

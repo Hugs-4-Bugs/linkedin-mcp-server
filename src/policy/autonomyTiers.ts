@@ -122,11 +122,16 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   // entry BECAUSE there is no sending capability at all — by design.
   linkedin_messaging_status: 'A',
   linkedin_message_draft_save: 'B',
+  linkedin_message_draft_list: 'A',
+  linkedin_message_draft_get: 'A',
+  linkedin_message_draft_update: 'B',
+  linkedin_message_draft_delete: 'B',
   linkedin_analytics_status: 'A',
   linkedin_metric_record: 'B',
   linkedin_metric_list: 'A',
   linkedin_metric_delete: 'B',
   linkedin_metric_aggregate: 'A',
+  linkedin_metric_summary: 'A',
 };
 
 export interface TierDecision {

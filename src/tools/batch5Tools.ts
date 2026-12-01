@@ -30,6 +30,31 @@ export const MessagingDraftSaveInputSchema = z.object({
 }).strict();
 export type MessagingDraftSaveInput = z.infer<typeof MessagingDraftSaveInputSchema>;
 
+export const MessagingDraftListInputSchema = z.object({
+  limit: z.number().int().min(1).max(100).optional(),
+  cursor: z.string().max(128).optional(),
+}).strict();
+export type MessagingDraftListInput = z.infer<typeof MessagingDraftListInputSchema>;
+
+export const MessagingDraftGetInputSchema = z.object({
+  draftId: z.string().min(1).max(64),
+}).strict();
+
+export const MessagingDraftUpdateInputSchema = z.object({
+  draftId: z.string().min(1).max(64),
+  recipientHint: z.string().min(1).max(200).optional(),
+  body: z.string().min(1).max(3000).optional(),
+  /** Optimistic concurrency: the version the caller last saw. A stale
+   * version yields 'conflict' instead of silently clobbering a newer
+   * edit. Omit to edit unconditionally (last-writer-wins). */
+  expectedVersion: z.number().int().min(1).optional(),
+}).strict();
+export type MessagingDraftUpdateInput = z.infer<typeof MessagingDraftUpdateInputSchema>;
+
+export const MessagingDraftDeleteInputSchema = z.object({
+  draftId: z.string().min(1).max(64),
+}).strict();
+
 export const AnalyticsStatusInputSchema = z.object({}).strict();
 
 export const MetricRecordInputSchema = z.object({
@@ -55,6 +80,15 @@ export const MetricAggregateInputSchema = z.object({
   metricKey: z.string().min(1).max(100),
 }).strict();
 
+export const MetricSummaryInputSchema = z.object({
+  metricKey: z.string().min(1).max(100),
+  /** Window start (inclusive), ISO-8601. */
+  from: z.string().min(10).max(40),
+  /** Window end (exclusive), ISO-8601; must be > from. */
+  to: z.string().min(10).max(40),
+}).strict();
+export type MetricSummaryInput = z.infer<typeof MetricSummaryInputSchema>;
+
 // ---- tool specs ---- //
 
 export const MESSAGING_STATUS_TOOL_SPEC = {
@@ -72,6 +106,42 @@ export const MESSAGING_DRAFT_SAVE_TOOL_SPEC = {
   description:
     'Saves a user-owned outreach/message DRAFT locally for review and manual handoff. The draft is NEVER sent by this system — there is no messaging API; the user reviews and sends via LinkedIn\'s own UI if they choose. Supports compose-review-handoff workflow only.',
   inputSchema: MessagingDraftSaveInputSchema,
+  policy: { requiredScopes: [], effects: 'write' as const, confirmation: 'none' as const, audit: true },
+};
+
+export const MESSAGING_DRAFT_LIST_TOOL_SPEC = {
+  name: 'linkedin_message_draft_list',
+  title: 'List message drafts (local)',
+  description:
+    'Lists the user\'s local message drafts (keyset pagination; newest first) for review and manual handoff. Each draft carries its version and updatedAt so staleness is visible.',
+  inputSchema: MessagingDraftListInputSchema,
+  policy: { requiredScopes: [], effects: 'read' as const, confirmation: 'none' as const, audit: true },
+};
+
+export const MESSAGING_DRAFT_GET_TOOL_SPEC = {
+  name: 'linkedin_message_draft_get',
+  title: 'Get one message draft (local)',
+  description:
+    'Returns one local message draft by id (owner-scoped: other users\' ids are not-found), including its version and timestamps.',
+  inputSchema: MessagingDraftGetInputSchema,
+  policy: { requiredScopes: [], effects: 'read' as const, confirmation: 'none' as const, audit: true },
+};
+
+export const MESSAGING_DRAFT_UPDATE_TOOL_SPEC = {
+  name: 'linkedin_message_draft_update',
+  title: 'Edit a message draft (versioned)',
+  description:
+    'Edits a local message draft: recipientHint/body replace, version +1, updatedAt set. Optional expectedVersion gives optimistic concurrency (stale version -> conflict, never a silent clobber). The draft is still NEVER sent by this system.',
+  inputSchema: MessagingDraftUpdateInputSchema,
+  policy: { requiredScopes: [], effects: 'write' as const, confirmation: 'none' as const, audit: true },
+};
+
+export const MESSAGING_DRAFT_DELETE_TOOL_SPEC = {
+  name: 'linkedin_message_draft_delete',
+  title: 'Delete a message draft (local)',
+  description:
+    'Deletes one local message draft (owner-scoped). This only removes the local preparation record — nothing was ever sent.',
+  inputSchema: MessagingDraftDeleteInputSchema,
   policy: { requiredScopes: [], effects: 'write' as const, confirmation: 'none' as const, audit: true },
 };
 
@@ -114,6 +184,15 @@ export const METRIC_AGGREGATE_TOOL_SPEC = {
   title: 'Aggregate a recorded metric (calculated)',
   description: 'Sums the user\'s recorded values for a metric. The result is a CALCULATED aggregate over user-supplied data — never an actual LinkedIn-reported number.',
   inputSchema: MetricAggregateInputSchema,
+  policy: { requiredScopes: [], effects: 'read' as const, confirmation: 'none' as const, audit: true },
+};
+
+export const METRIC_SUMMARY_TOOL_SPEC = {
+  name: 'linkedin_metric_summary',
+  title: 'Summarize a recorded metric over a period (calculated)',
+  description:
+    'Sums a recorded metric over [from, to) and over the equally-sized previous window, returning both sums, counts and the delta — structured period reporting over user-supplied data. All numbers are CALCULATED from user-supplied records, never actual LinkedIn-reported values.',
+  inputSchema: MetricSummaryInputSchema,
   policy: { requiredScopes: [], effects: 'read' as const, confirmation: 'none' as const, audit: true },
 };
 
@@ -160,6 +239,91 @@ export async function messagingDraftSaveTool(ctx: ToolContext, input: MessagingD
       return fail(err.message, String((err as { code?: unknown }).code));
     }
     return fail('messaging draft save failed', 'unexpected');
+  }
+}
+
+export async function messagingDraftListTool(ctx: ToolContext, input: MessagingDraftListInput): Promise<ToolResult> {
+  const drafts = ctx.messagingDrafts;
+  if (drafts === undefined) {
+    return fail('messaging drafts require a persistent database (DATABASE_URL)', 'not-available');
+  }
+  try {
+    const page = await drafts.list(ctx.tenant.tenantId, ctx.tenant.userId, {
+      ...(input.limit !== undefined ? { limit: input.limit } : {}),
+      ...(input.cursor !== undefined ? { cursor: input.cursor } : {}),
+    });
+    return ok({
+      drafts: page.drafts,
+      nextCursor: page.nextCursor,
+      note: 'Local preparation drafts only. Nothing here was or will be sent by this system.',
+    });
+  } catch (err) {
+    if (err instanceof Error && 'code' in err) {
+      return fail(err.message, String((err as { code?: unknown }).code));
+    }
+    return fail('messaging draft list failed', 'unexpected');
+  }
+}
+
+export async function messagingDraftGetTool(ctx: ToolContext, input: { draftId: string }): Promise<ToolResult> {
+  const drafts = ctx.messagingDrafts;
+  if (drafts === undefined) {
+    return fail('messaging drafts require a persistent database (DATABASE_URL)', 'not-available');
+  }
+  try {
+    const draft = await drafts.get(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId);
+    return ok({ draft, note: 'Local draft — never sent by this system.' });
+  } catch (err) {
+    if (err instanceof Error && 'code' in err) {
+      return fail(err.message, String((err as { code?: unknown }).code));
+    }
+    return fail('messaging draft get failed', 'unexpected');
+  }
+}
+
+export async function messagingDraftUpdateTool(ctx: ToolContext, input: MessagingDraftUpdateInput): Promise<ToolResult> {
+  const drafts = ctx.messagingDrafts;
+  if (drafts === undefined) {
+    return fail('messaging drafts require a persistent database (DATABASE_URL)', 'not-available');
+  }
+  try {
+    const draft = await drafts.update(
+      ctx.tenant.tenantId,
+      ctx.tenant.userId,
+      input.draftId,
+      {
+        ...(input.recipientHint !== undefined ? { recipientHint: input.recipientHint } : {}),
+        ...(input.body !== undefined ? { body: input.body } : {}),
+      },
+      input.expectedVersion,
+      new Date().toISOString(),
+    );
+    return ok({
+      draft,
+      note: 'Draft updated locally (versioned). This system will NOT send it: LinkedIn offers no messaging API to this integration.',
+    });
+  } catch (err) {
+    if (err instanceof Error && 'code' in err) {
+      return fail(err.message, String((err as { code?: unknown }).code));
+    }
+    return fail('messaging draft update failed', 'unexpected');
+  }
+}
+
+export async function messagingDraftDeleteTool(ctx: ToolContext, input: { draftId: string }): Promise<ToolResult> {
+  const drafts = ctx.messagingDrafts;
+  if (drafts === undefined) {
+    return fail('messaging drafts require a persistent database (DATABASE_URL)', 'not-available');
+  }
+  try {
+    const deleted = await drafts.delete(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId);
+    if (!deleted) return fail('Draft not found.', 'not-found');
+    return ok({ deleted: true, note: 'Local draft removed — nothing was ever sent.' });
+  } catch (err) {
+    if (err instanceof Error && 'code' in err) {
+      return fail(err.message, String((err as { code?: unknown }).code));
+    }
+    return fail('messaging draft delete failed', 'unexpected');
   }
 }
 
@@ -255,5 +419,24 @@ export async function metricAggregateTool(ctx: ToolContext, input: z.infer<typeo
   } catch (err) {
     if (err instanceof AnalyticsError) return fail(err.message, err.code);
     return fail('metric aggregate failed', 'unexpected');
+  }
+}
+
+export async function metricSummaryTool(ctx: ToolContext, input: MetricSummaryInput): Promise<ToolResult> {
+  const store = ctx.metrics;
+  if (store === undefined) {
+    return fail('analytics storage requires a persistent database (DATABASE_URL)', 'not-available');
+  }
+  try {
+    const s = await store.summary(ctx.tenant.tenantId, ctx.tenant.userId, input.metricKey, input.from, input.to);
+    return ok({
+      metricKey: input.metricKey,
+      ...s,
+      dataOrigin: 'calculated',
+      note: 'Period summary and previous-window comparison are CALCULATED from user-supplied records. They are not actual LinkedIn-reported numbers.',
+    });
+  } catch (err) {
+    if (err instanceof AnalyticsError) return fail(err.message, err.code);
+    return fail('metric summary failed', 'unexpected');
   }
 }

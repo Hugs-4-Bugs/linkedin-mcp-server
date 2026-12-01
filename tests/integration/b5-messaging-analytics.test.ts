@@ -69,12 +69,67 @@ describe('messaging drafts (local only, issue #43 §C)', () => {
       '2026-11-29T00:00:00.000Z',
     );
     const mine = await store.list('t1', 'u1');
-    expect(mine).toHaveLength(1);
-    expect(mine[0]?.recipientHint).toContain('Jane Doe');
+    expect(mine.drafts).toHaveLength(1);
+    expect(mine.drafts[0]?.recipientHint).toContain('Jane Doe');
     // cross-owner: empty list, not a leak:
-    expect(await store.list('tX', 'uY')).toHaveLength(0);
+    expect((await store.list('tX', 'uY')).drafts).toHaveLength(0);
     expect(await store.delete('tX', 'uY', d.id)).toBe(false);
     expect(await store.delete('t1', 'u1', d.id)).toBe(true);
+  });
+
+  it('draft lifecycle: get by id, versioned update, conflict on stale version', async () => {
+    const d = await store.create(
+      { tenantId: 'v1', userId: 'u1', recipientHint: 'Rec A', body: 'first' },
+      '2026-11-29T01:00:00.000Z',
+    );
+    expect(d.version).toBe(1);
+
+    // get: owner-scoped not-found for other users.
+    await expect(store.get('v1', 'uX', d.id)).rejects.toMatchObject({ code: 'not-found' });
+    const got = await store.get('v1', 'u1', d.id);
+    expect(got.body).toBe('first');
+    expect(got.version).toBe(1);
+
+    // edit: version bumps, updated_at moves, body/hint replace.
+    const edited = await store.update('v1', 'u1', d.id, { body: 'second' }, 1, '2026-11-29T02:00:00.000Z');
+    expect(edited.version).toBe(2);
+    expect(edited.body).toBe('second');
+    expect(edited.recipientHint).toBe('Rec A');
+    expect(edited.updatedAt).toBe('2026-11-29T02:00:00.000Z');
+    expect(edited.createdAt).toBe('2026-11-29T01:00:00.000Z');
+
+    // stale expectedVersion -> conflict (optimistic concurrency).
+    await expect(
+      store.update('v1', 'u1', d.id, { body: 'third' }, 1, '2026-11-29T03:00:00.000Z'),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    // persisted state is the winning edit, not the rejected one:
+    expect((await store.get('v1', 'u1', d.id)).body).toBe('second');
+  });
+
+  it('keyset pagination: cursor walks pages without skipping or duplicating', async () => {
+    for (let i = 0; i < 5; i += 1) {
+      await store.create(
+        { tenantId: 'p1', userId: 'u1', recipientHint: `r${String(i)}`, body: `b${String(i)}` },
+        new Date(Date.parse('2026-11-29T00:00:00.000Z') + i * 60_000).toISOString(),
+      );
+    }
+    const seen: string[] = [];
+    let cursor: string | null | undefined;
+    let pages = 0;
+    do {
+      const page = await store.list('p1', 'u1', { limit: 2, cursor });
+      seen.push(...page.drafts.map((d) => d.id));
+      cursor = page.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor !== undefined && pages < 10);
+    expect(pages).toBe(3); // 2 + 2 + 1
+    expect(seen).toHaveLength(5);
+    expect(new Set(seen).size).toBe(5); // no duplicates
+    // newest first:
+    expect(seen[0]).not.toBe(seen[4]);
+    const bodiesInOrder = (await store.list('p1', 'u1', { limit: 5 })).drafts.map((d) => d.body);
+    expect(bodiesInOrder[0]).toBe('b4');
+    expect(bodiesInOrder[4]).toBe('b0');
   });
 
   it('input bounds enforced (empty/too-long recipient/body)', async () => {
@@ -87,7 +142,7 @@ describe('messaging drafts (local only, issue #43 §C)', () => {
     await exec.close();
     const e2 = new SqliteExecutor(join(DIR, 'msg.db'));
     const s2 = new SqlMessagingDraftStore(e2);
-    expect(await s2.list('rd', 'ur')).toHaveLength(1);
+    expect((await s2.list('rd', 'ur')).drafts).toHaveLength(1);
     await e2.close();
   });
 });
@@ -161,6 +216,52 @@ describe('analytics metrics (issue #43 §D)', () => {
     expect((await store.list('tX', 'uY')).metrics).toHaveLength(0);
   });
 
+  it('period summary: current vs previous window with delta; validation and isolation', async () => {
+    // Window under test: [Nov 1, Nov 8). Previous window: [Oct 25, Nov 1).
+    // Current rows: 100 + 50 = 150 (2 rows). Previous rows: 30 + 70 = 100.
+    for (const v of [100, 50]) {
+      await store.record(
+        { tenantId: 'tS', userId: 'uS', metricKey: 'impressions', value: v, recordedFor: 'p', dataOrigin: 'user-supplied',
+          provenance: { source: 'user', importedAt: '2026-11-01T00:00:00.000Z' } },
+        '2026-11-05T12:00:00.000Z',
+      );
+    }
+    for (const v of [30, 70]) {
+      await store.record(
+        { tenantId: 'tS', userId: 'uS', metricKey: 'impressions', value: v, recordedFor: 'p', dataOrigin: 'user-supplied',
+          provenance: { source: 'user', importedAt: '2026-10-25T00:00:00.000Z' } },
+        '2026-10-28T12:00:00.000Z',
+      );
+    }
+    const s = await store.summary('tS', 'uS', 'impressions', '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z');
+    expect(s.current.sum).toBe(150);
+    expect(s.current.count).toBe(2);
+    expect(s.previous.sum).toBe(100);
+    expect(s.previous.count).toBe(2);
+    expect(s.delta).toBe(50);
+    expect(s.previous.from).toBe('2026-10-25T00:00:00.000Z'); // equally-sized previous window
+
+    // boundary: `to` is exclusive — an edge row at exactly `to` counts to the NEXT window, not this one.
+    await store.record(
+      { tenantId: 'tS', userId: 'uS', metricKey: 'impressions', value: 999, recordedFor: 'p', dataOrigin: 'user-supplied',
+        provenance: { source: 'user', importedAt: '2026-11-08T00:00:00.000Z' } },
+      '2026-11-08T00:00:00.000Z',
+    );
+    const s2 = await store.summary('tS', 'uS', 'impressions', '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z');
+    expect(s2.current.sum).toBe(150); // 999 NOT included in current
+
+    // tenant isolation: another owner's summary is zeroed, never a leak:
+    const other = await store.summary('tX', 'uY', 'impressions', '2026-11-01T00:00:00.000Z', '2026-11-08T00:00:00.000Z');
+    expect(other.current.sum).toBe(0);
+    expect(other.previous.sum).toBe(0);
+
+    // invalid periods rejected:
+    await expect(store.summary('tS', 'uS', 'impressions', '2026-11-08T00:00:00.000Z', '2026-11-01T00:00:00.000Z'))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.summary('tS', 'uS', 'impressions', 'garbage', '2026-11-08T00:00:00.000Z'))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+  });
+
   it('delete is owner-scoped; invalid keys/values rejected', async () => {
     const m = await store.record(
       { tenantId: 'tD', userId: 'uD', metricKey: 'saves', value: 3, recordedFor: 'x', dataOrigin: 'user-supplied',
@@ -215,7 +316,7 @@ describe('analytics metrics (issue #43 §D)', () => {
     expect(report.deleted.messaging_drafts).toBe(1);
     expect(report.deleted.analytics_metrics).toBe(1);
     // fresh rows survive:
-    expect((await msgStore.list('rt', 'u2')).length).toBe(1);
+    expect((await msgStore.list('rt', 'u2')).drafts.length).toBe(1);
     expect((await metricStore.list('rt', 'u2')).metrics.length).toBe(1);
     await rtExec.close();
   });

@@ -35,6 +35,10 @@ export const JobListInputSchema = z.object({
   limit: z.number().int().min(1).max(100).optional(),
   cursor: z.string().optional(),
   status: z.enum(['saved', 'researching', 'preparing', 'applied', 'closed']).optional(),
+  /** Case-insensitive substring search over stored title/company
+   * (issue #42 — search/filtering of STORED records; never live LinkedIn
+   * search, which no API provides this integration). */
+  query: z.string().min(1).max(120).optional(),
 }).strict();
 export type JobListInput = z.infer<typeof JobListInputSchema>;
 
@@ -98,7 +102,7 @@ export const JOB_CREATE_TOOL_SPEC = {
 export const JOB_LIST_TOOL_SPEC = {
   name: 'job_list',
   title: 'List tracked jobs',
-  description: 'Lists the user\'s job records (keyset pagination, optional status filter). Empty pages are honest: no jobs yet returns an empty list.',
+  description: 'Lists the user\'s job records (keyset pagination, optional status filter, optional case-insensitive title/company text search over STORED records — never live LinkedIn search, which no official API provides this integration). Empty pages are honest: no jobs yet returns an empty list.',
   inputSchema: JobListInputSchema,
   policy: { requiredScopes: [], effects: 'read' as const, confirmation: 'none' as const, audit: true },
 };
@@ -234,12 +238,22 @@ export async function jobListTool(ctx: ToolContext, input: JobListInput): Promis
   const r = requireJobs(ctx);
   if ('error' in r) return r.error;
   try {
-    const filter: { limit?: number; cursor?: string; status?: import('../jobs/jobStore.js').JobStatus } = {};
+    const filter: {
+      limit?: number;
+      cursor?: string;
+      status?: import('../jobs/jobStore.js').JobStatus;
+      query?: string;
+    } = {};
     if (input.limit !== undefined) filter.limit = input.limit;
     if (input.cursor !== undefined) filter.cursor = input.cursor;
     if (input.status !== undefined) filter.status = input.status;
+    if (input.query !== undefined) filter.query = input.query;
     const page = await r.store.list(ctx.tenant.tenantId, ctx.tenant.userId, filter);
-    return ok({ jobs: page.jobs, nextCursor: page.nextCursor });
+    return ok({
+      jobs: page.jobs,
+      nextCursor: page.nextCursor,
+      ...(input.query !== undefined ? { searchScope: 'stored records only (title/company); not live LinkedIn search' } : {}),
+    });
   } catch (err) {
     return jobFail(err);
   }

@@ -178,7 +178,7 @@ export class SqlJobStore {
   async list(
     tenantId: string,
     userId: string,
-    opts: { limit?: number; cursor?: string; status?: JobStatus } = {},
+    opts: { limit?: number; cursor?: string; status?: JobStatus; query?: string } = {},
   ): Promise<{ jobs: JobRecord[]; nextCursor: string | null }> {
     const limit = Math.max(1, Math.min(opts.limit ?? 20, JOBS_PAGE_MAX));
     const cursor = opts.cursor !== undefined && opts.cursor !== '' ? decodeJobCursor(opts.cursor, tenantId, userId) : null;
@@ -191,6 +191,16 @@ export class SqlJobStore {
     if (opts.status !== undefined) {
       where += ` AND status = $${String(fixedParams.length + 1)}`;
       fixedParams.push(opts.status);
+    }
+    // Text search (issue #42 — "search and filtering of stored jobs"):
+    // case-insensitive substring over title/company — the two fields the
+    // user manages. LOWER() on both sides makes it dialect-portable
+    // (Postgres LIKE is case-sensitive, SQLite's is not). Parameterized,
+    // never string-concatenated (SQL injection); stored records only
+    // (never presented as live search).
+    if (opts.query !== undefined && opts.query.trim() !== '') {
+      where += ` AND (LOWER(title) LIKE $${String(fixedParams.length + 1)} OR LOWER(COALESCE(company, '')) LIKE $${String(fixedParams.length + 1)})`;
+      fixedParams.push(`%${opts.query.trim().toLowerCase()}%`);
     }
     const finalSql = `SELECT * FROM jobs WHERE tenant_id = $1 AND user_id = $2${where}
                       ORDER BY updated_at DESC, id DESC LIMIT ${String(limit + 1)}`;

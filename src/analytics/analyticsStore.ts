@@ -153,6 +153,56 @@ export class SqlAnalyticsStore {
     return { sum: Number(rows[0]?.sum ?? 0), count: Number(rows[0]?.count ?? 0) };
   }
 
+  /**
+   * Period summary + previous-period comparison (issue #43 — "historical
+   * comparison, summaries, structured reporting"): sums a metric over
+   * [fromIso, toIso) and over the equally-sized window immediately
+   * before it, returning both plus the delta. Pure arithmetic over the
+   * owner's user-supplied rows — CALCULATED, never an actual
+   * LinkedIn-reported number, and the tool layer labels it as such.
+   */
+  async summary(
+    tenantId: string,
+    userId: string,
+    metricKey: string,
+    fromIso: string,
+    toIso: string,
+  ): Promise<{
+    current: { sum: number; count: number; from: string; to: string };
+    previous: { sum: number; count: number; from: string; to: string };
+    delta: number;
+  }> {
+    if (!METRIC_KEY_PATTERN.test(metricKey)) {
+      throw new AnalyticsError('Metric key must be lowercase letters/digits/_./:/- (max 100).', 'invalid-input');
+    }
+    const fromMs = Date.parse(fromIso);
+    const toMs = Date.parse(toIso);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) {
+      throw new AnalyticsError('Period must be [from, to) with to > from (ISO-8601 timestamps).', 'invalid-input');
+    }
+    const span = toMs - fromMs;
+    const prevFromMs = fromMs - span;
+    const fmt = (ms: number): string => new Date(ms).toISOString();
+    const both = await this.exec.query({
+      sql: `SELECT
+              COALESCE(SUM(CASE WHEN created_at >= $3 AND created_at < $4 THEN value END), 0) AS cur_sum,
+              COUNT(CASE WHEN created_at >= $3 AND created_at < $4 THEN 1 END) AS cur_count,
+              COALESCE(SUM(CASE WHEN created_at >= $5 AND created_at < $3 THEN value END), 0) AS prev_sum,
+              COUNT(CASE WHEN created_at >= $5 AND created_at < $3 THEN 1 END) AS prev_count
+            FROM analytics_metrics
+            WHERE tenant_id = $1 AND user_id = $2 AND metric_key = $6 AND data_origin = 'user-supplied'`,
+      params: [tenantId, userId, fromIso, toIso, fmt(prevFromMs), metricKey],
+    });
+    const r = (both[0] ?? {}) as { cur_sum?: unknown; cur_count?: unknown; prev_sum?: unknown; prev_count?: unknown };
+    const curSum = Number(r.cur_sum ?? 0);
+    const prevSum = Number(r.prev_sum ?? 0);
+    return {
+      current: { sum: curSum, count: Number(r.cur_count ?? 0), from: fromIso, to: toIso },
+      previous: { sum: prevSum, count: Number(r.prev_count ?? 0), from: fmt(prevFromMs), to: fromIso },
+      delta: curSum - prevSum,
+    };
+  }
+
   async delete(tenantId: string, userId: string, id: string): Promise<boolean> {
     const affected = await this.exec.execute({
       sql: `DELETE FROM analytics_metrics WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,

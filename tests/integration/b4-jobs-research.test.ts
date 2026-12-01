@@ -302,6 +302,33 @@ describe('job store (issue #42 §C)', () => {
     await expect(store.list('t1', 'u1', { cursor: 'garbage' })).rejects.toMatchObject({ code: 'invalid-input' });
   });
 
+  it('search: case-insensitive title/company match, owner-scoped, SQL-injection safe', async () => {
+    await store.create({ tenantId: 'ts', userId: 'us', title: 'Senior Backend Engineer', company: 'Acme GmbH', sourceUrl: 'https://boards.example.com/s/1' }, '2026-11-29T00:00:00.000Z');
+    await store.create({ tenantId: 'ts', userId: 'us', title: 'Product Designer', company: 'ACME Industries', sourceUrl: 'https://boards.example.com/s/2' }, '2026-11-29T01:00:00.000Z');
+    await store.create({ tenantId: 'ts', userId: 'us', title: 'Data Analyst', company: 'Beta Ltd', sourceUrl: 'https://boards.example.com/s/3' }, '2026-11-29T02:00:00.000Z');
+
+    // case-insensitive title match:
+    const byTitle = await store.list('ts', 'us', { query: 'BACKEND' });
+    expect(byTitle.jobs).toHaveLength(1);
+    expect(byTitle.jobs[0]?.title).toBe('Senior Backend Engineer');
+    // case-insensitive company match (both acme variants):
+    const byCompany = await store.list('ts', 'us', { query: 'acme' });
+    expect(byCompany.jobs).toHaveLength(2);
+    // no match is an honest empty page:
+    expect((await store.list('ts', 'us', { query: 'nothing-matches' })).jobs).toHaveLength(0);
+    // substring, not prefix:
+    expect((await store.list('ts', 'us', { query: 'Engineer' })).jobs).toHaveLength(1);
+    // owner-scoped: another owner's records never surface:
+    expect((await store.list('ts', 'other', { query: 'acme' })).jobs).toHaveLength(0);
+    // SQL-injection attempt is treated as literal text, parameterized:
+    expect((await store.list('ts', 'us', { query: "'; DROP TABLE jobs;--" })).jobs).toHaveLength(0);
+    const stillThere = await store.list('ts', 'us', {});
+    expect(stillThere.jobs.length).toBeGreaterThanOrEqual(3);
+    // combined with status filter:
+    const combined = await store.list('ts', 'us', { query: 'acme', status: 'saved' });
+    expect(combined.jobs).toHaveLength(2);
+  });
+
   it('export: full owner payload (jobs + documents); other owners excluded', async () => {
     const job = await store.create({ tenantId: 'tE', userId: 'uE', title: 'E', sourceUrl: 'https://boards.example.com/e/1' }, '2026-11-29T00:00:00.000Z');
     await store.addDocument('tE', 'uE', job.id, { kind: 'checklist', label: 'prep list', content: 'x' }, '2026-11-29T00:00:00.000Z');

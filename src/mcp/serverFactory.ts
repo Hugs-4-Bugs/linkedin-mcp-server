@@ -33,12 +33,19 @@ import { SqlJobStore } from '../jobs/jobStore.js';
 import { SqlAnalyticsStore } from '../analytics/analyticsStore.js';
 import { SqlMessagingDraftStore } from '../messaging/messagingDraftStore.js';
 import { buildMessagingRegistry } from '../messaging/messagingProvider.js';
-import { messagingStatusTool, messagingDraftSaveTool, analyticsStatusTool,
-  metricRecordTool, metricListTool, metricDeleteTool, metricAggregateTool,
-  MESSAGING_STATUS_TOOL_SPEC, MESSAGING_DRAFT_SAVE_TOOL_SPEC, ANALYTICS_STATUS_TOOL_SPEC,
+import { messagingStatusTool, messagingDraftSaveTool, messagingDraftListTool, messagingDraftGetTool,
+  messagingDraftUpdateTool, messagingDraftDeleteTool, analyticsStatusTool,
+  metricRecordTool, metricListTool, metricDeleteTool, metricAggregateTool, metricSummaryTool,
+  MESSAGING_STATUS_TOOL_SPEC, MESSAGING_DRAFT_SAVE_TOOL_SPEC, MESSAGING_DRAFT_LIST_TOOL_SPEC,
+  MESSAGING_DRAFT_GET_TOOL_SPEC, MESSAGING_DRAFT_UPDATE_TOOL_SPEC, MESSAGING_DRAFT_DELETE_TOOL_SPEC,
+  ANALYTICS_STATUS_TOOL_SPEC,
   METRIC_RECORD_TOOL_SPEC, METRIC_LIST_TOOL_SPEC, METRIC_DELETE_TOOL_SPEC, METRIC_AGGREGATE_TOOL_SPEC,
-  MessagingStatusInputSchema, MessagingDraftSaveInputSchema, AnalyticsStatusInputSchema,
-  MetricRecordInputSchema, MetricListInputSchema, MetricDeleteInputSchema, MetricAggregateInputSchema } from '../tools/batch5Tools.js';
+  METRIC_SUMMARY_TOOL_SPEC,
+  MessagingStatusInputSchema, MessagingDraftSaveInputSchema, MessagingDraftListInputSchema,
+  MessagingDraftGetInputSchema, MessagingDraftUpdateInputSchema, MessagingDraftDeleteInputSchema,
+  AnalyticsStatusInputSchema,
+  MetricRecordInputSchema, MetricListInputSchema, MetricDeleteInputSchema, MetricAggregateInputSchema,
+  MetricSummaryInputSchema } from '../tools/batch5Tools.js';
 import { researchConfigFromEnv, buildRegistry } from '../research/adapters.js';
 import { researchStatusTool, researchFetchTool, researchSaveTool,
   RESEARCH_STATUS_TOOL_SPEC, RESEARCH_FETCH_TOOL_SPEC, RESEARCH_SAVE_TOOL_SPEC,
@@ -998,6 +1005,30 @@ function registerBatch5Tools(server: McpServer, runtime: AppRuntime): void {
       run: (args: unknown) => messagingDraftSaveTool(toolContext(runtime), MessagingDraftSaveInputSchema.parse(args ?? {})),
     },
     {
+      name: MESSAGING_DRAFT_LIST_TOOL_SPEC.name, title: MESSAGING_DRAFT_LIST_TOOL_SPEC.title,
+      description: MESSAGING_DRAFT_LIST_TOOL_SPEC.description,
+      inputSchema: MessagingDraftListInputSchema, readOnly: true,
+      run: (args: unknown) => messagingDraftListTool(toolContext(runtime), MessagingDraftListInputSchema.parse(args ?? {})),
+    },
+    {
+      name: MESSAGING_DRAFT_GET_TOOL_SPEC.name, title: MESSAGING_DRAFT_GET_TOOL_SPEC.title,
+      description: MESSAGING_DRAFT_GET_TOOL_SPEC.description,
+      inputSchema: MessagingDraftGetInputSchema, readOnly: true,
+      run: (args: unknown) => messagingDraftGetTool(toolContext(runtime), MessagingDraftGetInputSchema.parse(args ?? {})),
+    },
+    {
+      name: MESSAGING_DRAFT_UPDATE_TOOL_SPEC.name, title: MESSAGING_DRAFT_UPDATE_TOOL_SPEC.title,
+      description: MESSAGING_DRAFT_UPDATE_TOOL_SPEC.description,
+      inputSchema: MessagingDraftUpdateInputSchema, readOnly: false,
+      run: (args: unknown) => messagingDraftUpdateTool(toolContext(runtime), MessagingDraftUpdateInputSchema.parse(args ?? {})),
+    },
+    {
+      name: MESSAGING_DRAFT_DELETE_TOOL_SPEC.name, title: MESSAGING_DRAFT_DELETE_TOOL_SPEC.title,
+      description: MESSAGING_DRAFT_DELETE_TOOL_SPEC.description,
+      inputSchema: MessagingDraftDeleteInputSchema, readOnly: false,
+      run: (args: unknown) => messagingDraftDeleteTool(toolContext(runtime), MessagingDraftDeleteInputSchema.parse(args ?? {})),
+    },
+    {
       name: ANALYTICS_STATUS_TOOL_SPEC.name, title: ANALYTICS_STATUS_TOOL_SPEC.title,
       description: ANALYTICS_STATUS_TOOL_SPEC.description,
       inputSchema: AnalyticsStatusInputSchema, readOnly: true,
@@ -1026,6 +1057,12 @@ function registerBatch5Tools(server: McpServer, runtime: AppRuntime): void {
       description: METRIC_AGGREGATE_TOOL_SPEC.description,
       inputSchema: MetricAggregateInputSchema, readOnly: true,
       run: (args: unknown) => metricAggregateTool(toolContext(runtime), MetricAggregateInputSchema.parse(args ?? {})),
+    },
+    {
+      name: METRIC_SUMMARY_TOOL_SPEC.name, title: METRIC_SUMMARY_TOOL_SPEC.title,
+      description: METRIC_SUMMARY_TOOL_SPEC.description,
+      inputSchema: MetricSummaryInputSchema, readOnly: true,
+      run: (args: unknown) => metricSummaryTool(toolContext(runtime), MetricSummaryInputSchema.parse(args ?? {})),
     },
   ];
   for (const e of entries) {
