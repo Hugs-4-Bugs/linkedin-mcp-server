@@ -48,9 +48,9 @@ export interface BillingApiParts {
   runtime: AppRuntime;
   config: AppConfig;
   /** Authenticated tenant from the session middleware (never client-set).
-   * `via` distinguishes console sessions from bearer API tokens — billing
-   * management accepts SESSIONS only (issue #32). */
-  auth: { tenantId: string; via: 'session' | 'bearer' } | null;
+   * `via` distinguishes console sessions from bearer/MCP-OAuth tokens —
+   * billing management accepts SESSIONS only (issue #32). */
+  auth: { tenantId: string; via: 'session' | 'bearer' | 'mcp-oauth' } | null;
   authStore: import('../../auth/users/userAuthStore.js').UserAuthStore | undefined;
 }
 

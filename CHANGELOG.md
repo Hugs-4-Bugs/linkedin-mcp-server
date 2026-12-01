@@ -3,6 +3,52 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-12-01] — ChatGPT Cloud MCP OAuth 2.1 authorization server (issues #52/#10)
+
+### Added
+- **MCP OAuth 2.1 authorization server for remote MCP clients (the
+  ChatGPT Cloud connector handshake)**, active when `MCP_OAUTH_ISSUER`
+  is configured (fail-closed otherwise; remote mode additionally
+  requires `DATABASE_URL`):
+  - RFC 8414 AS metadata at `/.well-known/oauth-authorization-server`
+    and RFC 9728 protected-resource metadata at
+    `/.well-known/oauth-protected-resource` (advertising
+    `authorization_response_iss_parameter_supported`, enabling
+    ChatGPT's stable redirect URI);
+  - RFC 7591 dynamic client registration at `/oauth/register` (https
+    redirect URIs only; http/fragment URIs refused);
+  - `GET/POST /oauth/authorize` — authorization-code flow with mandatory
+    PKCE S256: inline sign-in on the EXISTING console session, explicit
+    consent page naming the account and scope, single-use codes issued
+    via 302 with `code` + `iss` (RFC 9207); unregistered redirect URIs
+    are refused at the AS itself (no open-redirect surface);
+  - `POST /oauth/token` — `authorization_code` grant (PKCE verified,
+    codes single-use, redirect-URI exact-match) and `refresh_token`
+    grant with rotation on EVERY use — reuse of a rotated refresh token
+    revokes the entire token family (RFC 6749 §10.4 discipline);
+  - `POST /oauth/revoke` (RFC 7009 best-effort);
+  - unauthenticated `/mcp` requests now carry
+    `WWW-Authenticate: Bearer resource_metadata=…` so connectors can
+    discover the AS per RFC 9728;
+  - connector access tokens (`mcp-t_` prefix) authenticate `/mcp` and
+    bind every request to the consenting user's tenant — same
+    service-layer write-safety gates (confirm, duplicate window,
+    budgets) as every other credential path;
+  - durable state (migration 9: clients, single-use codes with PKCE
+    challenges, token digests with rotation/replacement tracking);
+  - audit events for consent; no tokens/codes ever logged (digests
+    only, redacting logger).
+- Integration suite `tests/integration/chatgpt-cloud-oauth.test.ts`
+  (17 tests, real server process): full connector flow from discovery
+  through bearer tool calls + refresh rotation, plus adversarial
+  refusals (PKCE mismatch, code reuse, unregistered redirect, unknown
+  client, invalid token, refresh reuse family revocation,
+  WWW-Authenticate on 401, tenant isolation, write-gate enforcement
+  through the connector path).
+- Documentation: CHATGPT_INTEGRATION.md connector OAuth procedure,
+  README capability row + HTTP routes, deploy compose/env wiring for
+  `MCP_OAUTH_ISSUER`.
+
 ## [Unreleased — 2026-11-29 (Run 2 closure)] — remediation of #42/#43 wiring + parity gaps
 
 ### Fixed (all discovered by the Run 2 closure audit, all regression-tested)

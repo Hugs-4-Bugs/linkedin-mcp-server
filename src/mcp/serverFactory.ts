@@ -26,6 +26,7 @@ import { SqlPostOperationStore, SqlPublishBudget } from '../auth/linkedin/sqlPub
 import { SqlTokenVault } from '../auth/linkedin/sqlTokenVault.js';
 import { SqlOAuthStateStore } from '../auth/linkedin/sqlStateStore.js';
 import { UserAuthStore } from '../auth/users/userAuthStore.js';
+import { SqlMcpOAuthStore } from '../auth/mcpOAuth/store.js';
 import { currentTenant } from '../identity/requestTenant.js';
 import { SqlScheduledPostStore } from '../scheduling/scheduledPostStore.js';
 import { SqlJobStore } from '../jobs/jobStore.js';
@@ -193,6 +194,12 @@ export interface AppRuntime {
   messagingDrafts?: import('../messaging/messagingDraftStore.js').SqlMessagingDraftStore | undefined;
   /** Batch 5 (issue #43): analytics metric store. */
   metrics?: import('../analytics/analyticsStore.js').SqlAnalyticsStore | undefined;
+  /**
+   * ChatGPT Cloud connector (issues #52/#10): OAuth 2.1 authorization
+   * server state for remote MCP clients. Present only when MCP_OAUTH_ISSUER
+   * is configured together with persistence.
+   */
+  mcpOAuth?: import('../auth/mcpOAuth/store.js').SqlMcpOAuthStore | undefined;
   /** Close persistent resources (DB pool). No-op in in-memory mode. */
   close(): Promise<void>;
 }
@@ -367,6 +374,12 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   const messaging = buildMessagingRegistry();
   const messagingDrafts = new SqlMessagingDraftStore(exec);
   const metrics = new SqlAnalyticsStore(exec);
+  // ChatGPT Cloud connector (issues #52/#10): the OAuth 2.1 authorization
+  // server state store exists only when the deployment is remote-reachable
+  // (MCP_OAUTH_ISSUER set) — fail-closed otherwise, no guessed issuer.
+  const mcpOAuth = config.MCP_OAUTH_ISSUER !== undefined
+    ? new SqlMcpOAuthStore(exec)
+    : undefined;
   // F2 (#34): recover crash-orphaned publish ledger rows BEFORE the
   // scheduler starts executing new work. Best-effort and non-fatal: a
   // failure here degrades to the pre-fix behavior (logged), never
@@ -459,6 +472,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     messaging,
     messagingDrafts,
     metrics,
+    mcpOAuth,
     async close(): Promise<void> {
       scheduler.stop();
       sweeper?.stop();

@@ -52,6 +52,12 @@ services:
       SESSION_TTL_SECONDS: 28800
       PUBLISH_DAILY_LIMIT: 12
       PUBLISH_DUPLICATE_WINDOW_MINUTES: 10
+      # ChatGPT Cloud connector (issues #52/#10): the OAuth 2.1
+      # authorization-server surface for remote MCP clients. The issuer is
+      # the EXTERNAL origin the connector reaches through Caddy — derive
+      # the well-known docs, /oauth/* endpoints and token iss from it.
+      # Unset = the OAuth routes stay absent (fail-closed, nothing advertised).
+      MCP_OAUTH_ISSUER: ${MCP_OAUTH_ISSUER:-}
     expose:
       - "3333"
     # TLS is terminated by the reverse proxy in front (443 -> app:3333).

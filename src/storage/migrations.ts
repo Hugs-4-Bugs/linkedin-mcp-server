@@ -506,6 +506,99 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_owner ON messaging_drafts(tenant_id, user_id, created_at)`,
     ],
   },
+
+  // m9 (issues #52/#10 — ChatGPT Cloud connector): OAuth 2.1 authorization
+  // server state for remote MCP clients. Clients are registered via RFC 7591
+  // dynamic client registration; grants bind one user's consent to one
+  // client; codes are single-use PKCE challenges; tokens are stored as
+  // SHA-256 digests (lookup keys, same trust model as sessions) with
+  // rotation detection on refresh reuse.
+  {
+    id: 9,
+    name: 'mcp oauth authorization server',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        client_secret_hash TEXT,
+        client_name TEXT,
+        redirect_uris TEXT NOT NULL,
+        grant_types TEXT NOT NULL DEFAULT 'authorization_code,refresh_token',
+        scopes TEXT NOT NULL DEFAULT 'mcp',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        resource TEXT,
+        code_challenge TEXT NOT NULL,
+        code_challenge_method TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        consumed_at TIMESTAMPTZ
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        revoked_at TIMESTAMPTZ,
+        replaced_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_hash ON mcp_oauth_tokens(token_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_owner ON mcp_oauth_tokens(tenant_id, user_id, kind)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_codes_expiry ON mcp_oauth_codes(expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_expiry ON mcp_oauth_tokens(expires_at)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        client_secret_hash TEXT,
+        client_name TEXT,
+        redirect_uris TEXT NOT NULL,
+        grant_types TEXT NOT NULL DEFAULT 'authorization_code,refresh_token',
+        scopes TEXT NOT NULL DEFAULT 'mcp',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        resource TEXT,
+        code_challenge TEXT NOT NULL,
+        code_challenge_method TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        replaced_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_hash ON mcp_oauth_tokens(token_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_owner ON mcp_oauth_tokens(tenant_id, user_id, kind)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_codes_expiry ON mcp_oauth_codes(expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_expiry ON mcp_oauth_tokens(expires_at)`,
+    ],
+  },
 ];
 
 /** Apply all pending migrations idempotently. */

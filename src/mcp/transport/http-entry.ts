@@ -28,6 +28,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { LinkedInMockProvider } from '../../auth/linkedin/mockProvider.js';
 import { CallbackError, RateLimitError } from '../../auth/linkedin/connectionService.js';
 import { AuthError, type UserAuthStore } from '../../auth/users/userAuthStore.js';
+import { handleMcpOAuthRoutes, wwwAuthenticateForResource } from '../../auth/mcpOAuth/routes.js';
 import { runWithTenant } from '../../identity/requestTenant.js';
 import { ADMIN_PAGE_HTML } from './adminPage.js';
 import { TokenBucket } from '../../usage/tokenBucket.js';
@@ -221,16 +222,41 @@ interface AuthParts {
   authMode: 'session' | 'mock';
   /** Session cookie name (config.SESSION_COOKIE_NAME — issue #32). */
   sessionCookieName: string;
+  /** ChatGPT Cloud connector (issues #52/#10): the MCP OAuth 2.1 AS store,
+   * present only when MCP_OAUTH_ISSUER is configured with persistence.
+   * Bearer tokens issued by /oauth/token authenticate /mcp through it. */
+  mcpOAuth: import('../../auth/mcpOAuth/store.js').SqlMcpOAuthStore | undefined;
+}
+
+/** Authenticated request credential: the server-authoritative tenant the
+ * request will run under (never client-supplied), plus the credential kind:
+ * console session, static bearer API token, or a ChatGPT-connector MCP
+ * OAuth token (issues #52/#10). */
+interface AuthCredential {
+  tenantId: string;
+  via: 'session' | 'bearer' | 'mcp-oauth';
+  csrf?: string;
 }
 
 /** Extract + validate the request credential; returns null when unauthenticated. */
 async function authenticate(
   req: IncomingMessage,
   parts: AuthParts,
-): Promise<{ tenantId: string; via: 'session' | 'bearer'; csrf?: string } | null> {
+): Promise<AuthCredential | null> {
   if (parts.authStore === undefined) return null; // in-memory mode: open local
   const bearer = bearerToken(req);
   if (bearer !== undefined) {
+    // ChatGPT Cloud connector tokens (mcp-t_ prefix) resolve through the
+    // MCP OAuth AS store; other bearers stay on the API-token path. The
+    // token's tenant is authoritative — never a client-supplied tenant.
+    if (parts.mcpOAuth !== undefined && bearer.startsWith('mcp-t_')) {
+      try {
+        const token = await parts.mcpOAuth.resolveAccessToken(bearer);
+        return { tenantId: token.tenantId, via: 'mcp-oauth' };
+      } catch {
+        return null;
+      }
+    }
     try {
       const user = await parts.authStore.resolveApiToken(bearer);
       return { tenantId: user.tenantId, via: 'bearer' };
@@ -412,7 +438,7 @@ async function handleAuthAndUiRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   runtime: AppRuntime,
-  auth: { tenantId: string; via: 'session' | 'bearer'; csrf?: string } | null,
+  auth: AuthCredential | null,
   authStore: UserAuthStore | undefined,
   nonce: string,
   sessionCookieName: string,
@@ -641,7 +667,16 @@ async function main(): Promise<void> {
     authStore: runtime.authStore,
     authMode: config.AUTH_MODE,
     sessionCookieName: config.SESSION_COOKIE_NAME,
+    mcpOAuth: runtime.mcpOAuth,
   };
+  // ChatGPT Cloud connector (issues #52/#10): the MCP OAuth 2.1
+  // authorization-server routes (RFC 8414/9728 metadata, RFC 7591 DCR,
+  // authorize + token + revoke). Mounted before the /mcp auth gate so
+  // discovery/DCR/token exchanges work pre-authentication; the authorize
+  // round-trip itself rides the existing console session. No issuer
+  // configured -> the whole surface is absent (fail-closed, no guessed
+  // internal URLs advertised to the public internet).
+  const mcpOAuthIssuer = config.MCP_OAUTH_ISSUER;
   // Per-client rate limiter (in-process fixed window). Issue #32:
   // - When HTTP_TRUSTED_PROXY is set and the socket peer IS that proxy,
   //   the client identity comes from X-Forwarded-For (the FIRST value —
@@ -701,6 +736,30 @@ async function main(): Promise<void> {
     void (async () => {
       try {
         const auth = await authenticate(req, authParts);
+        // ChatGPT Cloud connector (issues #52/#10): MCP OAuth AS routes
+        // (metadata / DCR / authorize / token / revoke). Before the auth
+        // gate: discovery and token exchange are pre-auth by design;
+        // authorize itself resolves the console session internally.
+        if (mcpOAuthIssuer !== undefined && runtime.mcpOAuth !== undefined && runtime.authStore !== undefined) {
+          const mcpOAuthStore = runtime.mcpOAuth;
+          const authStore = runtime.authStore;
+          const handled = await handleMcpOAuthRoutes(req, res, {
+            store: mcpOAuthStore,
+            issuer: mcpOAuthIssuer,
+            accessTtlMs: config.MCP_OAUTH_ACCESS_TTL_SECONDS * 1000,
+            codeTtlMs: 5 * 60_000, // RFC 6749: recommend <= 10min; 5 is tighter
+            resolveSession: async (cookie) => {
+              try {
+                if (cookie === undefined) return null;
+                return await authStore.resolveSession(cookie);
+              } catch {
+                return null;
+              }
+            },
+            audit: (tenantId, actor, action, detail) => authStore.audit(tenantId, actor, action, detail),
+          }, config.SESSION_COOKIE_NAME);
+          if (handled) return;
+        }
         // Remote mode: /mcp and OAuth routes require authentication.
         const authRequired = runtime.authStore !== undefined;
         if (await handleAuthAndUiRoutes(req, res, runtime, auth, runtime.authStore, nonce, authParts.sessionCookieName)) return;
@@ -730,6 +789,17 @@ async function main(): Promise<void> {
           return;
         }
         if (authRequired && auth === null) {
+          // RFC 9728: point the connector at the protected-resource
+          // document so it can discover the AS and start OAuth. Without an
+          // issuer the plain 401 stands (nothing to advertise).
+          if (mcpOAuthIssuer !== undefined) {
+            res.writeHead(401, {
+              'content-type': 'application/json',
+              'www-authenticate': wwwAuthenticateForResource(mcpOAuthIssuer),
+            });
+            res.end(JSON.stringify({ error: 'authentication required' }));
+            return;
+          }
           jsonError(res, 401, 'authentication required');
           return;
         }

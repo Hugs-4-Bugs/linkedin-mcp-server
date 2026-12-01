@@ -144,6 +144,22 @@ const ConfigSchema = z.object({
   // user-content records — same semantics/configurability as drafts.
   MESSAGING_DRAFT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   METRIC_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  // --- ChatGPT Cloud MCP connector (issues #52/#10): the server acts as an
+  // OAuth 2.1 authorization server for remote MCP clients (RFC 9728 protected
+  // resource + MCP authorization spec). The issuer URL is the externally
+  // reachable origin (scheme + host + optional port) behind the TLS proxy;
+  // the well-known documents, authorization/token/registration endpoints and
+  // issued tokens' `iss` are all derived from it. Fail-closed in remote
+  // mode: without an issuer there is nothing to advertise, so the OAuth
+  // routes report not-configured instead of guessing an internal address.
+  MCP_OAUTH_ISSUER: z.url().optional(),
+  // Access-token lifetime (seconds). MCP clients refresh transparently, so
+  // this can be short; refresh tokens carry the session TTL instead.
+  MCP_OAUTH_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
+  // Dynamic client registration (RFC 7591) for connector clients. Enabled
+  // whenever an issuer is set — ChatGPT registers itself once per connection
+  // and there is no practical static-client channel for it.
+  MCP_OAUTH_DCR_ENABLED: envBoolean(true),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
@@ -200,6 +216,16 @@ export function parseConfig(raw: Record<string, string | undefined>): AppConfig 
   if (cfg.AUTH_MODE === 'mock' && cfg.ENVIRONMENT !== 'local') {
     throw new ConfigError([
       { path: ['AUTH_MODE'], message: 'mock authentication is local-only (fail-fast)' },
+    ] as never);
+  }
+  // --- ChatGPT Cloud MCP OAuth (issues #52/#10) ---
+  // The MCP authorization-server surface only exists when an issuer URL is
+  // configured. Remote environments that set it MUST run real persistence:
+  // OAuth clients, consents and tokens are durable state; an in-memory AS
+  // would lose registrations on restart and silently break connectors.
+  if (cfg.MCP_OAUTH_ISSUER !== undefined && cfg.DATABASE_URL === undefined && cfg.ENVIRONMENT !== 'local') {
+    throw new ConfigError([
+      { path: ['MCP_OAUTH_ISSUER'], message: 'MCP OAuth requires persistent storage (DATABASE_URL, fail-closed)' },
     ] as never);
   }
   // --- M9 billing fail-closed cross-field rules (issues #13/#14) ---

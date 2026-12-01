@@ -1,25 +1,49 @@
 # ChatGPT MCP Integration
 
-Status: **validated at protocol level in CI**; live ChatGPT-app validation
-is owner-side and not yet performed (see §Live checklist).
+Status: **connector-ready, validated end-to-end at protocol level in CI**
+(RFC 8414/9728 discovery, RFC 7591 dynamic client registration,
+authorization-code + PKCE S256, refresh rotation, bearer-token tool calls —
+`tests/integration/chatgpt-cloud-oauth.test.ts`, 17/17); live
+ChatGPT-app validation is owner-side and not yet performed (see §Live
+checklist).
 
 ## How ChatGPT connects
 
 ChatGPT's MCP support drives a **remote server URL** configured in the
 developer/connector settings — the Streamable HTTP surface, not a local
-command. Auth is per-request (cookie session / bearer); there is no local
-stdio in this mode.
+command. When the server has MCP OAuth configured, ChatGPT performs the
+standard MCP OAuth 2.1 handshake (this server now acts as the authorization
+server); without it, auth is a session cookie / API-token bearer.
 
-This server supports that surface directly:
+This server supports both surfaces directly:
 
 - Transport: Streamable HTTP at `POST /mcp`.
 - Protocol: MCP `initialize` handshake (incl. `protocolVersion`
   negotiation), `notifications/initialized`, `tools/list`, `tools/call`.
-- Auth: HTTP session cookie (or bearer) issued by this server's HTTP auth
-  layer; unauthenticated requests are rejected with 401 **before** any
-  protocol handling.
+- **MCP OAuth 2.1 (ChatGPT Cloud connector flow, issues #52/#10):**
+  - `GET /.well-known/oauth-protected-resource` — RFC 9728 resource
+    metadata (the doc a 401's `WWW-Authenticate` header points to;
+    advertises the authorization server and `authorization_response_iss_parameter_supported`).
+  - `GET /.well-known/oauth-authorization-server` — RFC 8414 AS metadata
+    (authorization/token/registration endpoints, `S256` PKCE, both
+    grants).
+  - `POST /oauth/register` — RFC 7591 dynamic client registration
+    (ChatGPT registers itself once per connection; https redirect URIs
+    only).
+  - `GET/POST /oauth/authorize` — authorization-code flow with PKCE
+    S256 (mandatory); renders inline sign-in (existing console account)
+    + explicit consent, then 302 to the registered redirect URI with
+    `code` + `iss` (RFC 9207, enabling ChatGPT's stable redirect URI
+    `https://chatgpt.com/connector_platform_oauth_redirect`).
+  - `POST /oauth/token` — `authorization_code` grant (PKCE-verified,
+    single-use codes) and `refresh_token` grant (rotation on every use;
+    reuse of a rotated refresh token revokes the whole family).
+  - `POST /oauth/revoke` — RFC 7009 best-effort revocation.
 - Sessions: server-issued `mcp-session-id`; unknown/invalidated session
   ids yield a safe protocol error, never a crash.
+- Unauthenticated `/mcp` calls get 401 with
+  `WWW-Authenticate: Bearer resource_metadata=…` so the connector can
+  start RFC 9728 discovery automatically.
 
 ## Server setup for the ChatGPT connector (remote mode)
 
@@ -46,22 +70,45 @@ been deployed yet — see `deploy/README.md` §Manual steps):
    `openid profile email w_member_social`.
 5. Health check before pointing ChatGPT at the server: `GET /healthz`
    (no auth); MCP endpoint is `POST /mcp`.
+6. **MCP OAuth (the connector sign-in flow): set
+   `MCP_OAUTH_ISSUER=https://<hostname>`** — the externally reachable
+   origin behind TLS. This switches on the authorization-server surface
+   (well-known documents, `/oauth/*` routes, connector bearer tokens).
+   Optional tuning: `MCP_OAUTH_ACCESS_TTL_SECONDS` (default 900 —
+   connectors refresh transparently), `MCP_OAUTH_DCR_ENABLED`
+   (default true). Remote environments require `DATABASE_URL` (fail-fast
+   in config); connector clients/consents/tokens are durable state
+   (migration 9).
 
 ## Connection procedure in ChatGPT
 
+With `MCP_OAUTH_ISSUER` configured, ChatGPT drives the full OAuth 2.1
+flow itself:
+
 1. In the connector/developer settings, add the remote server URL
-   `https://<hostname>/mcp`.
-2. Authenticate with the console user credentials (session cookie is
-   issued per request; 401 before protocol handling otherwise).
-3. Confirm tool discovery (`tools/list`) surfaces the catalog.
-4. Start the LinkedIn flow with the `linkedin_connect` tool, open the
+   `https://<hostname>/mcp` and choose OAuth authentication.
+2. ChatGPT discovers the server (RFC 9728 → RFC 8414), registers itself
+   (RFC 7591 DCR) and opens the sign-in page.
+3. Sign in with the console user credentials and approve consent — the
+   page states the account and the scope being granted.
+4. ChatGPT exchanges the code (PKCE) for a bearer token and refreshes it
+   automatically (rotation every refresh; reuse revokes the family).
+5. Confirm tool discovery (`tools/list`) surfaces the catalog.
+6. Start the LinkedIn flow with the `linkedin_connect` tool, open the
    returned authorization URL, complete consent; verify with
    `linkedin_status` (token expiry, granted scopes, member id).
+
+Without `MCP_OAUTH_ISSUER`, the connector URL can still be added with a
+static bearer (console API token) instead of OAuth.
 
 ## Testing
 
 - Automated (CI, protocol-level, real process + real SQLite + real
   HTTP): `npx vitest run tests/integration/client-compat-chatgpt.test.ts`.
+- **Full connector OAuth flow (DCR → authorize → PKCE token → bearer
+  tools/call → refresh rotation → adversarial refusals):**
+  `npx vitest run tests/integration/chatgpt-cloud-oauth.test.ts` (17
+  tests, real server process).
 - Full gate: `npm run verify` (typecheck, lint, build, all tests,
   dependency audit).
 - Live-app: owner checklist in §Live checklist below.
@@ -85,17 +132,39 @@ asserts, from the ChatGPT connector's perspective:
 | Logout invalidates the session for MCP too | credential lifecycle test |
 | Reconnect after server restart: fresh handshake + call succeed (same DB) | restart test |
 
+`tests/integration/chatgpt-cloud-oauth.test.ts` additionally drives the
+FULL OAuth 2.1 connector flow (all against a real server process):
+
+| Verified behavior | Evidence |
+| --- | --- |
+| RFC 9728 protected-resource metadata + iss-parameter support | discovery test |
+| RFC 8414 AS metadata with every endpoint ChatGPT drives | metadata test |
+| RFC 7591 dynamic client registration (https redirect URIs) | DCR test |
+| DCR refuses http/fragment redirect URIs (no open-redirect surface) | DCR refusal test |
+| authorize renders sign-in without a session; consent with one | login/consent tests |
+| Unregistered redirect_uri refused AT the AS, never redirected | open-redirect guard test |
+| consent=yes → 302 with one-time code + `iss` (RFC 9207) | code issuance test |
+| Wrong PKCE verifier refused; code single-use (reuse → invalid-grant) | PKCE + reuse tests |
+| Successful flow: authorize → token → bearer `initialize`/`tools/list`/`tools/call` on `/mcp` | full-flow test |
+| Refresh rotation; reuse of rotated token revokes the whole family | refresh-rotation test |
+| Invalid bearer → 401, never a crash | invalid-token test |
+| Unauthenticated `/mcp` carries `WWW-Authenticate` → RFC 9728 discovery | WWW-Authenticate test |
+| Unknown client token exchange refused | unknown-client test |
+| Write tools demand `confirm` through the connector path | service-layer gate test |
+| Tenant isolation: another user's token cannot list the first user's drafts | tenant-binding test |
+
 ## What is NOT verified / owner-side steps
 
 No live ChatGPT-app session has been performed (none was available in
 this environment). The remaining owner-side checklist:
 
 1. Host the server with a public HTTPS endpoint (see `deploy/README.md`);
-   ChatGPT requires an internet-reachable URL.
+   ChatGPT requires an internet-reachable URL. Set
+   `MCP_OAUTH_ISSUER=https://<hostname>` so the OAuth flow is active.
 2. Confirm the workspace/plan has connector support — availability varies
    by plan; do not assume identical capabilities across clients.
 3. Add the remote server URL in ChatGPT's connector settings; complete
-   this server's auth flow; confirm tool discovery.
+   the sign-in + consent flow; confirm tool discovery.
 4. Exercise one read tool (`status`, `linkedin_status`) and one guarded
    write (`linkedin_publish_post` with `confirm: true`) against the real
    account, and record the result in `MCP_CLIENT_COMPATIBILITY.md`.
@@ -111,7 +180,10 @@ and `README.md` (Limitations).
 
 | Symptom | Cause / fix (verified behavior) |
 | --- | --- |
-| 401 on every call | No/invalid session credentials; create the console user (`bootstrapAdmin`) and re-auth. Unauthenticated requests are rejected before protocol handling by design. |
+| 401 on every call | No/invalid credentials. With MCP OAuth: the access token expired/revoked — ChatGPT refreshes automatically; if the family was revoked (reuse), remove and re-add the connector. Without OAuth: create the console user (`bootstrapAdmin`) and re-auth. |
+| ChatGPT says "couldn't complete sign-in" | `MCP_OAUTH_ISSUER` unset or not the external origin behind TLS — the well-known documents and token `iss` derive from it. Verify `https://<hostname>/.well-known/oauth-protected-resource` returns JSON. |
+| OAuth error `invalid_redirect_uri` | The connector's redirect URI is not registered: this happens only for non-ChatGPT clients; ChatGPT's DCR registers its own URI. Never work around by widening validation. |
+| 401 with `WWW-Authenticate` but no sign-in prompt | Expected discovery path: the connector reads `resource_metadata` and starts the flow. If it does not, the client's MCP-OAuth support differs — record it in the compatibility matrix. |
 | Session stops working after restart | Server restart invalidates in-memory sessions only in mock mode; with persistence, logout or an invalidated session yields a safe protocol error — re-authenticate. |
 | `linkedin_status` shows disconnected | No LinkedIn OAuth completed yet — run `linkedin_connect`, complete consent in a browser reachable from the callback route. |
 | Tool call refused with confirmation-required | Intentional write-safety gate: pass `confirm: true`; ChatGPT cannot bypass it. |

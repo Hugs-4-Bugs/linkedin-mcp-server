@@ -55,6 +55,7 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Messaging (Batch 5) | TRUTHFUL capability gates: no LinkedIn messaging API exists for this integration — status reports that; local message drafts (compose/review/handoff) only; NO sending tools |
 | Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
 | Hosted billing | Optional Razorpay TEST-mode integration; disabled by default |
+| MCP OAuth (ChatGPT Cloud) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); active when `MCP_OAUTH_ISSUER` is set; connector-validated end-to-end in CI |
 | Client targets | MCP-compatible clients; client-specific compatibility must be validated against current client support |
 
 ## Architecture
@@ -326,6 +327,9 @@ The HTTP transport is not the same thing as the MCP tool endpoint. Relevant rout
 | `/mock/linkedin/authorize` | Mock provider consent simulation | Only when mock provider is active |
 | `/admin` | Self-contained operator console | Authentication/session boundary applies remotely |
 | `/auth/login`, `/auth/logout`, `/auth/state` | Remote auth lifecycle | Session and CSRF controls |
+| `/.well-known/oauth-protected-resource` | RFC 9728 resource metadata for MCP clients | Only mounted when `MCP_OAUTH_ISSUER` is set |
+| `/.well-known/oauth-authorization-server` | RFC 8414 AS metadata for MCP clients | Only mounted when `MCP_OAUTH_ISSUER` is set |
+| `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` | MCP OAuth 2.1 authorization server (ChatGPT Cloud connector) | DCR + authorization code + PKCE S256 + refresh rotation + revocation; only when `MCP_OAUTH_ISSUER` is set |
 | `/healthz` | Liveness | Lightweight |
 | `/ready` | Readiness | Persistent mode probes the database |
 | `/metrics` | Prometheus text metrics | Bounded labels; avoids tenant identifiers |
