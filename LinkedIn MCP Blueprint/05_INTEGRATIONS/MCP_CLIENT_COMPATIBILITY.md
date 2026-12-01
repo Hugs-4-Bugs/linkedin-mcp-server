@@ -21,3 +21,31 @@ Rules of the matrix:
   updates and note the version/date.
 - The underlying tool catalog is shared across clients — per-client
   differences are transport/auth only, never duplicated business logic.
+
+## Setup pointers per client
+
+- **ChatGPT (remote only)**: public HTTPS deployment per
+  `deploy/README.md`; setup, connection procedure and troubleshooting in
+  `CHATGPT_INTEGRATION.md`.
+- **Claude (remote or stdio local)**: stdio command
+  `node dist/mcp/transport/stdio-entry.js` (mock/in-memory by default);
+  setup, procedures and troubleshooting in `CLAUDE_INTEGRATION.md`.
+- **Any MCP client**: same `/mcp` endpoint and tool catalog; auth is the
+  only per-client variable (session cookie / bearer / process env).
+
+## What every client gets (guaranteed by the server, CI-verified)
+
+- JSON-RPC protocol handling via the MCP SDK (`initialize`,
+  `notifications/initialized`, `tools/list`, `tools/call`).
+- Strict input schemas on every tool; violations are tool-level errors
+  with NO side effects.
+- Write-safety gates at the SERVICE layer (not client-trust):
+  `confirm: true` required for publishing/scheduling, duplicate-content
+  window, daily safety budget, in-flight protection — no client can
+  bypass these by talking to the tools differently.
+- 401 before protocol handling without credentials; safe session errors;
+  error messages never leak internals.
+- Honest capability reporting: tools for unavailable LinkedIn APIs
+  (messaging sending, job search, live analytics) report
+  not-implemented/not-available with the reason rather than faking
+  success.

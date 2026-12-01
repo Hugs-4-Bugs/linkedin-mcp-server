@@ -21,6 +21,59 @@ Auth on HTTP is per-request (cookie session / bearer). Unauthenticated
 requests get 401 before any protocol handling; invalid sessions get safe
 JSON-RPC protocol errors.
 
+## Server setup
+
+- **Local (stdio) mode** — no HTTP/auth needed for a local connector:
+  ```bash
+  npm install && npm run build
+  # then point the client command at:
+  node dist/mcp/transport/stdio-entry.js
+  ```
+  Default run is the mock provider with in-memory storage — safe to try
+  without LinkedIn credentials. For real LinkedIn use, set
+  `OAUTH_PROVIDER=linkedin`, `LINKEDIN_CLIENT_ID`,
+  `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REDIRECT_URI`
+  (`http://127.0.0.1:3333/linkedin/callback` when also running the local
+  HTTP server for the OAuth callback), and complete the flow via
+  `linkedin_connect`.
+- **Remote (HTTP) mode** — same verified deployment path as the ChatGPT
+  doc: Caddy TLS → app (`dist/mcp/transport/http-entry.js`) → Postgres,
+  `DATABASE_URL` + `TOKEN_VAULT_KEY` + console user via
+  `node dist/scripts/bootstrapAdmin.js`, endpoint
+  `https://<hostname>/mcp`, health at `GET /healthz`
+  (see `deploy/README.md`).
+
+## Connection procedure
+
+- Remote: add `https://<hostname>/mcp` in the Claude connector settings,
+  authenticate with the console user, confirm tool discovery.
+- Local: configure the connector command
+  `node dist/mcp/transport/stdio-entry.js` with the env above.
+- Then: `linkedin_connect` → browser consent → `linkedin_status`
+  (expiry, scopes, member id). Read tools (`status`,
+  `linkedin_get_my_profile`, `linkedin_list_granted_scopes`) work
+  immediately; publishing requires `confirm: true`.
+
+## Testing
+
+- Automated protocol-level (real process + real SQLite + real HTTP):
+  `npx vitest run tests/integration/client-compat-claude.test.ts`
+- stdio child-process behavior incl. stdout protocol purity:
+  `npx vitest run tests/integration/stdio-e2e.test.ts`
+- Full gate: `npm run verify`.
+
+## Troubleshooting
+
+| Symptom | Cause / fix (verified behavior) |
+| --- | --- |
+| 401 before any protocol work | Missing/invalid session credentials — re-auth (HTTP mode); stdio mode has no HTTP auth. |
+| Session error after restart | Old session id: a NEW initialize gets a fresh session (verified); the client should re-initialize. |
+| Unknown tool JSON-RPC error | Not a crash — check the exact tool name in `tools/list`. |
+| Tool-level error on a write with no side effects | Intentional: schema violation (e.g. `confirm` omitted) is refused BEFORE any action. |
+| Diagnostics garble the protocol channel | Prevented by design: stdout is reserved for JSON-RPC; logs go to stderr (enforced by `stdio-e2e.test.ts`). |
+| LinkedIn stays disconnected | Complete `linkedin_connect` consent in a browser reachable from the callback route. |
+| Publish refused | `confirm: true` missing, scope/token missing, or duplicate window — all intentional safety gates. |
+
 ## What is verified (automated, CI)
 
 `tests/integration/client-compat-claude.test.ts` runs the compiled HTTP
