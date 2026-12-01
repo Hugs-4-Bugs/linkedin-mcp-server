@@ -31,7 +31,9 @@ This server supports both surfaces directly:
     (ChatGPT registers itself once per connection; https redirect URIs
     only).
   - `GET/POST /oauth/authorize` — authorization-code flow with PKCE
-    S256 (mandatory); renders inline sign-in (existing console account)
+    S256 (mandatory); renders inline sign-in (the connector popup
+    authenticates with console credentials directly — an existing
+    console session cookie is honored when present but NOT required)
     + explicit consent, then 302 to the registered redirect URI with
     `code` + `iss` (RFC 9207, enabling ChatGPT's stable redirect URI
     `https://chatgpt.com/connector_platform_oauth_redirect`).
@@ -69,7 +71,12 @@ been deployed yet — see `deploy/README.md` §Manual steps):
    `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REDIRECT_URI`. Scope set requested:
    `openid profile email w_member_social`.
 5. Health check before pointing ChatGPT at the server: `GET /healthz`
-   (no auth); MCP endpoint is `POST /mcp`.
+   (no auth); MCP endpoint is `POST /mcp`. After deploying, run the
+   end-to-end deployment verifier against the public origin:
+   `./deploy/verify-deployment.sh https://<hostname> <user> '<password>'`
+   — 16 checks covering liveness/readiness, both well-known documents,
+   DCR, the authorize→consent→PKCE token round-trip and a
+   bearer-authenticated MCP initialize on `/mcp`.
 6. **MCP OAuth (the connector sign-in flow): set
    `MCP_OAUTH_ISSUER=https://<hostname>`** — the externally reachable
    origin behind TLS. This switches on the authorization-server surface
@@ -89,8 +96,10 @@ flow itself:
    `https://<hostname>/mcp` and choose OAuth authentication.
 2. ChatGPT discovers the server (RFC 9728 → RFC 8414), registers itself
    (RFC 7591 DCR) and opens the sign-in page.
-3. Sign in with the console user credentials and approve consent — the
-   page states the account and the scope being granted.
+3. Sign in with the console user credentials — the popup's sign-in form
+   completes INSIDE the connector flow (no separate console login
+   needed) — and approve consent; the page states the account and the
+   scope being granted.
 4. ChatGPT exchanges the code (PKCE) for a bearer token and refreshes it
    automatically (rotation every refresh; reuse revokes the family).
 5. Confirm tool discovery (`tools/list`) surfaces the catalog.
@@ -109,6 +118,16 @@ static bearer (console API token) instead of OAuth.
   tools/call → refresh rotation → adversarial refusals):**
   `npx vitest run tests/integration/chatgpt-cloud-oauth.test.ts` (17
   tests, real server process).
+- **Cold-browser connector path (the real popup experience — no
+  console cookie anywhere):** `npx vitest run
+  tests/integration/chatgpt-cloud-oauth-cold.test.ts` (5 tests:
+  401-discovery chain → DCR → inline-credential sign-in → consent →
+  PKCE token → bearer tools/call; wrong credentials re-render the
+  login page without issuing a code).
+- **Deployment verification against a live origin:**
+  `./deploy/verify-deployment.sh https://<hostname> [user] [password]`
+  (16 checks: liveness, readiness, RFC 9728/8414 documents, DCR,
+  authorize+consent+PKCE token round-trip, bearer initialize on `/mcp`).
 - Full gate: `npm run verify` (typecheck, lint, build, all tests,
   dependency audit).
 - Live-app: owner checklist in §Live checklist below.

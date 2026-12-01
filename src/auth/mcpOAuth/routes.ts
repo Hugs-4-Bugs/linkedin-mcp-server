@@ -119,6 +119,10 @@ export interface McpOAuthRouteDeps {
   readonly codeTtlMs: number;
   /** Resolve the session cookie -> user (reuse the console session layer). */
   resolveSession: (cookie: string | undefined) => Promise<{ user: { id: string; tenantId: string; username: string } } | null>;
+  /** Verify console credentials inline (the connector popup's sign-in step —
+   * same store, same scrypt work, same uniform failure message). Returns null
+   * on any failure; never distinguishes bad-user from bad-password. */
+  verifyCredentials: (username: string, password: string) => Promise<{ id: string; tenantId: string; username: string } | null>;
   /** Audit sink: tenant, actor, action, detail (never payloads/tokens). */
   audit: (tenantId: string, actor: string, action: string, detail?: string) => Promise<void>;
 }
@@ -269,8 +273,11 @@ export async function handleMcpOAuthRoutes(
       }
 
       // Session: the authorize round-trip rides the EXISTING console
-      // session cookie. GET without a session renders the login form
-      // inline (POST to the same endpoint re-runs this handler logged in).
+      // session cookie when present; the connector popup may also arrive
+      // with NO cookie (fresh browser context) — then the POST below can
+      // authenticate INLINE with console credentials and the consent page
+      // follows in the same popup, completing the flow without ever
+      // touching the JSON /auth/login route.
       const cookieHeader = req.headers.cookie;
       let user: { id: string; tenantId: string; username: string } | null = null;
       if (typeof cookieHeader === 'string') {
@@ -284,6 +291,24 @@ export async function handleMcpOAuthRoutes(
           }
         }
       }
+      // Inline credentials (POST only): sign-in inside the connector popup.
+      // On failure the login page re-renders with a generic error — the
+      // authorize request itself never leaks whether the user exists.
+      const submittedUser = fieldString(params, 'username');
+      const submittedPass = fieldString(params, 'password');
+      if (user === null && req.method === 'POST' && submittedUser !== '' && submittedPass !== '') {
+        try {
+          const verified = await deps.verifyCredentials(submittedUser, submittedPass);
+          if (verified !== null) user = verified;
+        } catch {
+          user = null;
+        }
+        if (user === null) {
+          log.warn('mcp oauth inline sign-in failed', { client: clientId });
+        }
+      }
+      const loginError = user === null && req.method === 'POST' && submittedUser !== '';
+      const loginNeeded = user === null && (req.method === 'GET' || submittedUser !== '' || submittedPass !== '');
 
       const repost = (fields: Record<string, string | null | undefined>): string =>
         `${iss}/oauth/authorize${qs({
@@ -298,30 +323,43 @@ export async function handleMcpOAuthRoutes(
           ...fields,
         })}`;
 
-      if (user === null) {
-        // Login page (inline form, CSP-strict, no external resources).
+      if (loginNeeded) {
+        // Login page (inline form posting BACK to this endpoint — the flow
+        // completes inside the connector popup; CSP-strict, no external
+        // resources, generic error so nothing leaks).
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Sign in — MCP connector</title></head>
 <body style="font-family:system-ui;max-width:32rem;margin:4rem auto">
 <h1>Sign in to connect an MCP client</h1>
-<form method="post" action="/auth/login?then=/oauth/authorize">
+${loginError ? '<p style="color:#b00">Invalid username or password.</p>' : ''}
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="client_id" value="${escapeHtml(clientId)}">
+<input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}">
+<input type="hidden" name="response_type" value="code">
+<input type="hidden" name="code_challenge" value="${escapeHtml(codeChallenge)}">
+<input type="hidden" name="code_challenge_method" value="S256">
+${state.length > 0 ? `<input type="hidden" name="state" value="${escapeHtml(state)}">` : ''}
+${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(resource)}">` : ''}
+<input type="hidden" name="scope" value="${escapeHtml(scope)}">
 <input name="username" placeholder="Username" autocomplete="username" style="width:100%;padding:.5rem;margin:.25rem 0">
 <input name="password" type="password" placeholder="Password" autocomplete="current-password" style="width:100%;padding:.5rem;margin:.25rem 0">
-<input type="hidden" name="then" value="/oauth/authorize${qs({ client_id: clientId, redirect_uri: redirectUri, response_type: 'code', code_challenge: codeChallenge, code_challenge_method: 'S256', state, resource, scope })}">
 <button type="submit" style="padding:.5rem 1rem">Sign in</button>
 </form></body></html>`);
         return true;
       }
 
       // Logged in: consent (GET shows it; POST with consent=yes issues the code).
+      // (loginNeeded above returned early for every not-logged-in path, so a
+      // non-null user is guaranteed here — the assertion is a type refinement.)
+      const signedIn = user as { id: string; tenantId: string; username: string };
       const consentGiven = fieldString(params, 'consent');
       if (req.method === 'GET' || consentGiven !== 'yes') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
         res.end(`<!doctype html><html><head><meta charset="utf-8"><title>Authorize MCP client</title></head>
 <body style="font-family:system-ui;max-width:32rem;margin:4rem auto">
 <h1>Authorize ${escapeHtml(client.clientId)}</h1>
-<p>Signed in as <strong>${escapeHtml(user.username)}</strong>.</p>
-<p>This MCP client will be able to run the LinkedIn MCP server tools under your account (${escapeHtml(user.tenantId)}) with scope <code>${escapeHtml(scope)}</code>.</p>
+<p>Signed in as <strong>${escapeHtml(signedIn.username)}</strong>.</p>
+<p>This MCP client will be able to run the LinkedIn MCP server tools under your account (${escapeHtml(signedIn.tenantId)}) with scope <code>${escapeHtml(scope)}</code>.</p>
 <form method="post" action="${escapeHtml(repost({}))}">
 <input type="hidden" name="client_id" value="${escapeHtml(clientId)}">
 <input type="hidden" name="redirect_uri" value="${escapeHtml(redirectUri)}">
@@ -340,8 +378,8 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
       // Consent given: issue the one-time code and redirect with iss (RFC 9207).
       const code = await deps.store.issueCode({
         clientId,
-        tenantId: user.tenantId,
-        userId: user.id,
+        tenantId: signedIn.tenantId,
+        userId: signedIn.id,
         redirectUri,
         scope,
         resource,
@@ -349,14 +387,14 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
         codeChallengeMethod: 'S256',
         ttlMs: deps.codeTtlMs,
       });
-      await deps.audit(user.tenantId, user.username, 'mcp-oauth-consent', `client:${clientId}`);
+      await deps.audit(signedIn.tenantId, signedIn.username, 'mcp-oauth-consent', `client:${clientId}`);
       const target = new URL(redirectUri);
       target.searchParams.set('code', code);
       target.searchParams.set('iss', iss); // RFC 9207
       if (state.length > 0) target.searchParams.set('state', state);
       res.writeHead(302, { location: target.toString(), 'cache-control': 'no-store' });
       res.end();
-      log.info('mcp oauth code issued', { client: clientId, tenant: user.tenantId });
+      log.info('mcp oauth code issued', { client: clientId, tenant: signedIn.tenantId });
       return true;
     }
 

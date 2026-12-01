@@ -756,6 +756,17 @@ async function main(): Promise<void> {
                 return null;
               }
             },
+            // Inline sign-in inside the connector popup (fresh browser
+            // context, no console cookie): same credential store, same
+            // uniform failure — never distinguishes bad-user from
+            // bad-password.
+            verifyCredentials: async (username, password) => {
+              try {
+                return await authStore.verifyCredential(username, password);
+              } catch {
+                return null;
+              }
+            },
             audit: (tenantId, actor, action, detail) => authStore.audit(tenantId, actor, action, detail),
           }, config.SESSION_COOKIE_NAME);
           if (handled) return;

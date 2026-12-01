@@ -3,6 +3,33 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-12-01 (final run)] — connector popup sign-in, cold-browser validation, deployment verifier
+
+### Fixed
+- **Connector popup sign-in was broken for the real ChatGPT flow**: the
+  authorize login form posted to `/auth/login?then=…` — a JSON API that
+  ignores `then` and rejects urlencoded forms, so a user completing the
+  connector popup in a fresh browser context could never reach consent.
+  `/oauth/authorize` now authenticates INLINE with console credentials
+  (same store, same scrypt work, same uniform failure message — never
+  distinguishes bad-user from bad-password), and the login form posts
+  back to the authorize endpoint; the console session cookie is honored
+  when present but no longer required. Wrong credentials re-render the
+  login page with a generic error and NEVER issue a code.
+
+### Added
+- `tests/integration/chatgpt-cloud-oauth-cold.test.ts` (5 tests, real
+  server process): the COLD-BROWSER connector path — 401
+  WWW-Authenticate discovery → RFC 9728/8414 documents → DCR → inline
+  sign-in → consent → PKCE token → bearer `initialize`/`tools/list`/
+  `tools/call` with ZERO console cookies anywhere; plus the
+  wrong-credentials refusal.
+- `deploy/verify-deployment.sh`: 16-check end-to-end deployment verifier
+  for any live origin (liveness, readiness, both well-known documents,
+  DCR, authorize+consent+PKCE token round-trip, bearer initialize on
+  `/mcp`); proven 16/16 locally against a running server. Read-only
+  probes without credentials; full handshake with them.
+
 ## [Unreleased — 2026-12-01] — ChatGPT Cloud MCP OAuth 2.1 authorization server (issues #52/#10)
 
 ### Added
