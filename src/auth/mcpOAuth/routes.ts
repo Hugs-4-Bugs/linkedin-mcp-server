@@ -171,7 +171,7 @@ export async function handleMcpOAuthRoutes(
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         code_challenge_methods_supported: ['S256'],
-        token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+        token_endpoint_auth_method: 'client_secret_post',
         scopes_supported: [MCP_SCOPE],
       });
       return true;
@@ -207,14 +207,22 @@ export async function handleMcpOAuthRoutes(
         oauthError(res, 400, 'invalid_redirect_uri', 'redirect_uris must be absolute https URLs without fragments.');
         return true;
       }
-      const grantTypes = fieldList(fields, 'grant_types')
-        .filter((g) => ['authorization_code', 'refresh_token'].includes(g));
-      const scopes = fieldList(fields, 'scope')
-        .flatMap((s) => s.split(' '))
+      const requestedGrants = fieldList(fields, 'grant_types');
+      const unsupportedGrant = requestedGrants.find((g) => !['authorization_code', 'refresh_token'].includes(g));
+      if (unsupportedGrant !== undefined) {
+        oauthError(res, 400, 'invalid_client_metadata', 'Only authorization_code and refresh_token grants are supported.');
+        return true;
+      }
+      const grantTypes = requestedGrants.length > 0 ? requestedGrants : ['authorization_code', 'refresh_token'];
+      const requestedScopes = fieldList(fields, 'scope')
+        .flatMap((s) => s.split(/\\s+/))
         .filter((s) => s.length > 0);
-      if (!scopes.includes(MCP_SCOPE)) scopes.push(MCP_SCOPE);
-      const fallbackGrants = ['authorization_code', 'refresh_token'] as const;
-      const effectiveGrants = grantTypes.length > 0 ? grantTypes : fallbackGrants;
+      if (requestedScopes.some((scope) => scope !== MCP_SCOPE)) {
+        oauthError(res, 400, 'invalid_scope', 'This server supports only the mcp scope.');
+        return true;
+      }
+      const scopes = requestedScopes.includes(MCP_SCOPE) ? requestedScopes : [MCP_SCOPE];
+      const effectiveGrants = grantTypes;
       const registered = await deps.store.registerClient({
         clientName: (fieldString(fields, 'client_name') || 'mcp-client').slice(0, 200),
         redirectUris: uris,
@@ -227,7 +235,7 @@ export async function handleMcpOAuthRoutes(
         client_secret_expires_at: 0, // non-expiring (rotation not implemented)
         redirect_uris: uris,
         grant_types: effectiveGrants,
-        token_endpoint_auth_methods_supported: ['none', 'client_secret_post'],
+        token_endpoint_auth_methods_supported: ['client_secret_post'],
       });
       return true;
     }
@@ -266,6 +274,15 @@ export async function handleMcpOAuthRoutes(
       const client = await deps.store.findClient(clientId);
       if (client === null) {
         oauthError(res, 400, 'invalid_client', 'Unknown client.');
+        return true;
+      }
+      if (!client.grantTypes.includes('authorization_code')) {
+        oauthError(res, 400, 'unauthorized_client', 'This client is not registered for authorization_code.');
+        return true;
+      }
+      const requestedScopeValues = scope.split(/\\s+/).filter((s) => s.length > 0);
+      if (requestedScopeValues.some((requested) => !client.scopes.includes(requested))) {
+        oauthError(res, 400, 'invalid_scope', 'Requested scope was not registered for this client.');
         return true;
       }
       if (!client.redirectUris.includes(redirectUri)) {
@@ -419,8 +436,12 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
       // Confidential clients authenticate; DCR-registered clients carry a
       // secret and MUST present it (public 'none' clients are DCR clients
       // without a stored secret — not produced by this AS).
-      if (client.clientSecretHash !== null && !deps.store.verifyClientSecret(client.clientSecretHash, clientSecret)) {
+      if (client.clientSecretHash === null || !deps.store.verifyClientSecret(client.clientSecretHash, clientSecret)) {
         oauthError(res, 401, 'invalid_client', 'Client authentication failed.');
+        return true;
+      }
+      if (!client.grantTypes.includes(grantType)) {
+        oauthError(res, 400, 'unsupported_grant_type', 'This client is not registered for the requested grant type.');
         return true;
       }
 
