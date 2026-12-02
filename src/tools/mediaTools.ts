@@ -22,6 +22,9 @@ import { reportPostText } from './postValidation.js';
 import {
   validateMediaInput,
   validateEncodedLength,
+  validateBase64Encoding,
+  validateImageBytes,
+  MEDIA_MAX_BASE64_LENGTH,
   MEDIA_READINESS_MAX_POLLS,
   MEDIA_READINESS_POLL_MS,
   isValidImageUrn,
@@ -39,7 +42,7 @@ export const UploadMediaInputSchema = z.object({
   /** Image bytes, base64-encoded (MCP schemas are JSON-representable —
    * raw binary is NOT expressible in JSON Schema). Decoded and length-
    * checked against sizeBytes before any provider interaction. */
-  dataBase64: z.string().min(4),
+  dataBase64: z.string().min(4).max(MEDIA_MAX_BASE64_LENGTH),
 });
 export type UploadMediaInput = z.infer<typeof UploadMediaInputSchema>;
 
@@ -146,6 +149,9 @@ export async function uploadMediaTool(
   if (!v.ok) return fail(v.reason, 'validation');
   const enc = validateEncodedLength(input.dataBase64.length);
   if (!enc.ok) return fail(enc.reason, 'validation');
+  if (!validateBase64Encoding(input.dataBase64)) {
+    return fail('dataBase64 must be canonical standard base64.', 'validation');
+  }
   let data: Uint8Array;
   try {
     const buf = Buffer.from(input.dataBase64, 'base64');
@@ -160,6 +166,8 @@ export async function uploadMediaTool(
       'validation',
     );
   }
+  const imageCheck = validateImageBytes(data, input.mimeType);
+  if (!imageCheck.ok) return fail(imageCheck.reason, 'validation');
 
   // Connection + scope gate (identical discipline to text publishing).
   const tokens = await ctx.vault.get(ctx.tenant);

@@ -196,6 +196,73 @@ export function validateEncodedLength(base64Length: number): { ok: true } | { ok
   return { ok: true };
 }
 
+/** Strict base64 validation before Buffer.from (which is intentionally permissive). */
+export function validateBase64Encoding(value: string): boolean {
+  const padded = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+  const unpadded = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}|[A-Za-z0-9+/]{3})?$/;
+  if (!padded.test(value) && !unpadded.test(value)) return false;
+  const decoded = Buffer.from(value, 'base64');
+  return decoded.toString('base64').replace(/=+$/, '') === value.replace(/=+$/, '');
+}
+
+function imageDimensions(data: Uint8Array, mime: string): { width: number; height: number } | undefined {
+  if (mime === 'image/png') {
+    const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (data.length < 24 || !signature.every((byte, i) => data[i] === byte)) return undefined;
+    const read32 = (offset: number): number =>
+      (((data[offset] ?? 0) * 0x1000000) + ((data[offset + 1] ?? 0) << 16)
+        + ((data[offset + 2] ?? 0) << 8) + (data[offset + 3] ?? 0)) >>> 0;
+    if (String.fromCharCode(data[12] ?? 0, data[13] ?? 0, data[14] ?? 0, data[15] ?? 0) !== 'IHDR') return undefined;
+    return { width: read32(16), height: read32(20) };
+  }
+  if (mime === 'image/gif') {
+    const header = String.fromCharCode(...data.slice(0, 6));
+    if (data.length < 10 || (header !== 'GIF87a' && header !== 'GIF89a')) return undefined;
+    return {
+      width: (data[6] ?? 0) | ((data[7] ?? 0) << 8),
+      height: (data[8] ?? 0) | ((data[9] ?? 0) << 8),
+    };
+  }
+  if (mime === 'image/jpeg') {
+    if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) return undefined;
+    const sof = new Set([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]);
+    let offset = 2;
+    while (offset + 3 < data.length) {
+      if (data[offset] !== 0xff) { offset += 1; continue; }
+      while (data[offset] === 0xff) offset += 1;
+      const marker = data[offset] ?? 0;
+      offset += 1;
+      if (marker === 0xd9 || marker === 0xda) break;
+      if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+      if (offset + 2 > data.length) return undefined;
+      const segmentLength = ((data[offset] ?? 0) << 8) | (data[offset + 1] ?? 0);
+      if (segmentLength < 2 || offset + segmentLength > data.length) return undefined;
+      if (sof.has(marker)) {
+        if (segmentLength < 7) return undefined;
+        return {
+          height: ((data[offset + 3] ?? 0) << 8) | (data[offset + 4] ?? 0),
+          width: ((data[offset + 5] ?? 0) << 8) | (data[offset + 6] ?? 0),
+        };
+      }
+      offset += segmentLength;
+    }
+  }
+  return undefined;
+}
+
+/** Validate the declared image type and dimensions before any provider call. */
+export function validateImageBytes(data: Uint8Array, mime: string): { ok: true } | { ok: false; reason: string } {
+  const dimensions = imageDimensions(data, mime);
+  if (dimensions === undefined) {
+    return { ok: false, reason: 'Image bytes do not match the declared image format or have no valid dimensions.' };
+  }
+  const { width, height } = dimensions;
+  if (width < 1 || height < 1 || width * height >= MEDIA_MAX_PIXELS) {
+    return { ok: false, reason: `Image dimensions must be positive and below ${String(MEDIA_MAX_PIXELS)} pixels.` };
+  }
+  return { ok: true };
+}
+
 export const IMAGE_URN_PATTERN = /^urn:li:image:[A-Za-z0-9_-]+$/;
 
 export function isValidImageUrn(urn: string): boolean {
