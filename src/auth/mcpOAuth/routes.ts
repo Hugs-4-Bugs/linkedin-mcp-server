@@ -171,7 +171,7 @@ export async function handleMcpOAuthRoutes(
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         code_challenge_methods_supported: ['S256'],
-        token_endpoint_auth_method: 'client_secret_post',
+        token_endpoint_auth_methods_supported: ['client_secret_post'],
         scopes_supported: [MCP_SCOPE],
       });
       return true;
@@ -215,7 +215,7 @@ export async function handleMcpOAuthRoutes(
       }
       const grantTypes = requestedGrants.length > 0 ? requestedGrants : ['authorization_code', 'refresh_token'];
       const requestedScopes = fieldList(fields, 'scope')
-        .flatMap((s) => s.split(/\\s+/))
+        .flatMap((s) => s.split(/\s+/))
         .filter((s) => s.length > 0);
       if (requestedScopes.some((scope) => scope !== MCP_SCOPE)) {
         oauthError(res, 400, 'invalid_scope', 'This server supports only the mcp scope.');
@@ -235,7 +235,7 @@ export async function handleMcpOAuthRoutes(
         client_secret_expires_at: 0, // non-expiring (rotation not implemented)
         redirect_uris: uris,
         grant_types: effectiveGrants,
-        token_endpoint_auth_methods_supported: ['client_secret_post'],
+        token_endpoint_auth_method: 'client_secret_post',
       });
       return true;
     }
@@ -280,7 +280,7 @@ export async function handleMcpOAuthRoutes(
         oauthError(res, 400, 'unauthorized_client', 'This client is not registered for authorization_code.');
         return true;
       }
-      const requestedScopeValues = scope.split(/\\s+/).filter((s) => s.length > 0);
+      const requestedScopeValues = scope.split(/\s+/).filter((s) => s.length > 0);
       if (requestedScopeValues.some((requested) => !client.scopes.includes(requested))) {
         oauthError(res, 400, 'invalid_scope', 'Requested scope was not registered for this client.');
         return true;
