@@ -204,6 +204,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(typeof doc.client_secret).toBe('string');
     clientId = String(doc.client_id);
     clientSecret = String(doc.client_secret);
+
   });
 
   it('DCR refuses non-https or fragment redirect URIs (no open-redirect surface)', async () => {
@@ -384,6 +385,126 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(call.json?.result).toBeTruthy();
   });
 
+  it('RFC 7009 revocation authenticates the client and revokes only the presented access token', async () => {
+    const wrongSecret = await fetch(`${BASE}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: 'definitely-not-the-client-secret',
+        token: access,
+      }).toString(),
+    });
+    expect(wrongSecret.status).toBe(401);
+
+    const unknownToken = await fetch(`${BASE}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        token: 'mcp-t-unknown-revocation-token',
+      }).toString(),
+    });
+    expect(unknownToken.status).toBe(200);
+
+    const revokeAccess = await fetch(`${BASE}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        token: access,
+      }).toString(),
+    });
+    expect(revokeAccess.status).toBe(200);
+
+    const rejected = await mcpHttp(mcpBody(20, 'tools/list', {}), {
+      authorization: `Bearer ${access}`,
+      ...(mcpSessionId !== null ? { 'mcp-session-id': mcpSessionId } : {}),
+      ...postInitHeaders('tools/list'),
+    });
+    expect(rejected.status).toBe(401);
+
+    // Revoking an access token must not consume its refresh token.
+    const refreshed = await fetch(`${BASE}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refresh,
+      }).toString(),
+    });
+    expect(refreshed.status).toBe(200);
+    const pair = await refreshed.json() as Record<string, unknown>;
+    access = String(pair.access_token);
+    refresh = String(pair.refresh_token);
+    expect(access).not.toBe('');
+    expect(refresh).not.toBe('');
+  });
+
+  it('RFC 7009 refresh-token revocation invalidates its entire grant family', async () => {
+    const verifier = 'verifier-verifier-verifier-verifier-verifier-verifier-7009';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+
+    const authResp = await fetch(`${BASE}/oauth/authorize`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: `lkm_session=${sessionCookie}`,
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        consent: 'yes',
+      }).toString(),
+      redirect: 'manual',
+    });
+    expect(authResp.status).toBe(302);
+    const code = new URL(authResp.headers.get('location') ?? '').searchParams.get('code') ?? '';
+    expect(code).not.toBe('');
+
+    const tokenResp = await fetch(`${BASE}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: verifier,
+      }).toString(),
+    });
+    expect(tokenResp.status).toBe(200);
+    const pair = await tokenResp.json() as Record<string, unknown>;
+    const familyAccess = String(pair.access_token);
+    const familyRefresh = String(pair.refresh_token);
+
+    const revoked = await fetch(`${BASE}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        token: familyRefresh,
+        token_type_hint: 'refresh_token',
+      }).toString(),
+    });
+    expect(revoked.status).toBe(200);
+
+    const rejected = await mcpHttp(mcpBody(21, 'tools/list', {}), {
+      authorization: `Bearer ${familyAccess}`,
+      ...postInitHeaders('tools/list'),
+    });
+    expect(rejected.status).toBe(401);
+  });
+
   it('code reuse is refused (single-use codes)', async () => {
     // The code from the successful flow was consumed; re-presenting it fails.
     const verifier = 'verifier-verifier-verifier-verifier-verifier-verifier-4321';
@@ -422,6 +543,103 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(second.status).toBe(400);
     const doc = await second.json() as Record<string, unknown>;
     expect(doc.error).toBe('invalid-grant');
+  });
+
+  it('concurrent refresh replay commits family revocation and leaves no usable tokens', async () => {
+    const verifier = 'concurrent-refresh-verifier-2026-12-02-unique';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+
+    const authResp = await fetch(`${BASE}/oauth/authorize`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie: `lkm_session=${sessionCookie}`,
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        consent: 'yes',
+      }).toString(),
+      redirect: 'manual',
+    });
+
+    expect(authResp.status).toBe(302);
+    const code = new URL(authResp.headers.get('location') ?? '').searchParams.get('code') ?? '';
+    expect(code).not.toBe('');
+
+    const tokenResp = await fetch(`${BASE}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        client_id: clientId,
+        client_secret: clientSecret,
+        code,
+        redirect_uri: REDIRECT_URI,
+        code_verifier: verifier,
+      }).toString(),
+    });
+
+    expect(tokenResp.status).toBe(200);
+    const initial = await tokenResp.json() as Record<string, unknown>;
+    const originalRefresh = String(initial.refresh_token);
+    expect(originalRefresh).not.toBe('');
+
+    const refreshRequest = (): Promise<Response> => fetch(`${BASE}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: originalRefresh,
+      }).toString(),
+    });
+
+    // Both requests race using the exact same one-time refresh token.
+    const responses = await Promise.all([refreshRequest(), refreshRequest()]);
+    const statuses = responses.map((response) => response.status).sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 400]);
+
+    const successfulResponse = responses.find((response) => response.status === 200);
+    const rejectedResponse = responses.find((response) => response.status === 400);
+    if (successfulResponse === undefined || rejectedResponse === undefined) {
+      throw new Error('Expected one successful refresh and one rejected replay.');
+    }
+
+    const error = await rejectedResponse.json() as Record<string, unknown>;
+    expect(error.error).toBe('invalid-grant');
+
+    const issued = await successfulResponse.json() as Record<string, unknown>;
+    const issuedAccess = String(issued.access_token);
+    const issuedRefresh = String(issued.refresh_token);
+    expect(issuedAccess).not.toBe('');
+    expect(issuedRefresh).not.toBe('');
+
+    // The losing replay must have committed revocation of the winning pair.
+    const accessCheck = await mcpHttp(mcpBody(91, 'tools/list', {}), {
+      authorization: `Bearer ${issuedAccess}`,
+      ...postInitHeaders('tools/list'),
+    });
+    expect(accessCheck.status).toBe(401);
+
+    // A subsequent refresh must not resurrect the revoked grant family.
+    const resurrection = await fetch(`${BASE}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'refresh_token',
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: issuedRefresh,
+      }).toString(),
+    });
+    expect(resurrection.status).toBe(400);
+    const resurrectionError = await resurrection.json() as Record<string, unknown>;
+    expect(resurrectionError.error).toBe('invalid-grant');
   });
 
   it('refresh grant rotates the pair; REUSING the old refresh token revokes the family', async () => {

@@ -46,5 +46,10 @@
   "bugs": {
     "url": "https://github.com/Hugs-4-Bugs/linkedin-mcp-server/issues"
   },
-  "homepage": "https://github.com/Hugs-4-Bugs/linkedin-mcp-server#readme"
+  "homepage": "https://github.com/Hugs-4-Bugs/linkedin-mcp-server#readme",
+  "allowScripts": {
+    "@embedded-postgres/darwin-arm64@19.0.0-beta.20": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": true
+  }
 }

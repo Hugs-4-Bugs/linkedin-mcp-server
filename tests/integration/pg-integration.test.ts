@@ -25,6 +25,7 @@ import {
   SqlPublishBudget,
 } from '../../src/auth/linkedin/sqlPublishStores.js';
 import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
+import { SqlMcpOAuthStore } from '../../src/auth/mcpOAuth/store.js';
 import { LOCAL_DEV_TENANT, type TenantContext } from '../../src/identity/tenant.js';
 import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 
@@ -242,6 +243,95 @@ describe('SQL publish ledger + budget on PostgreSQL', () => {
       expect(results.filter((r) => !r).length).toBe(9);
       expect(await budget.available(tenant)).toBe(0);
     }
+  });
+});
+
+
+describe('MCP OAuth refresh rotation on real PostgreSQL', () => {
+  it('concurrent refresh replay commits family revocation and invalidates every issued token', async () => {
+    const store = new SqlMcpOAuthStore(exec);
+    const { clientId } = await store.registerClient({
+      clientName: 'PostgreSQL refresh concurrency test',
+      redirectUris: ['https://client.example/callback'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+      scopes: ['openid', 'profile'],
+    });
+
+    const original = await store.issueToken({
+      kind: 'refresh',
+      tenantId: 'pg-oauth-tenant',
+      userId: 'pg-oauth-user',
+      clientId,
+      scope: 'openid profile',
+      ttlMs: 60_000,
+    });
+
+    const rotateAndIssue = async () => store.withTransaction(async (tx) => {
+      const family = await tx.rotateRefreshToken(original.token, clientId);
+      if (!family.ok) return { ok: false as const };
+
+      const access = await tx.issueToken({
+        kind: 'access',
+        tenantId: family.tenantId,
+        userId: family.userId,
+        clientId,
+        scope: family.scope,
+        ttlMs: 60_000,
+        familyId: family.familyId,
+      });
+      const refresh = await tx.issueToken({
+        kind: 'refresh',
+        tenantId: family.tenantId,
+        userId: family.userId,
+        clientId,
+        scope: family.scope,
+        ttlMs: 60_000,
+        familyId: family.familyId,
+      });
+
+      return {
+        ok: true as const,
+        familyId: family.familyId,
+        accessToken: access.token,
+        refreshToken: refresh.token,
+      };
+    });
+
+    const results = await Promise.all([rotateAndIssue(), rotateAndIssue()]);
+    const winners = results.filter((result) => result.ok);
+    const replays = results.filter((result) => !result.ok);
+
+    expect(winners).toHaveLength(1);
+    expect(replays).toHaveLength(1);
+
+    const winner = winners[0];
+    // The losing replay must commit revocation of the original token and
+    // every descendant, including the pair issued by the winning transaction.
+    const familyRows = await exec.query({
+      sql: `SELECT id, kind, revoked_at
+            FROM mcp_oauth_tokens
+            WHERE id = $1 OR family_id = $1
+            ORDER BY kind, id`,
+      params: [winner.familyId],
+    });
+
+    expect(familyRows).toHaveLength(3);
+    expect(familyRows.every((row) => row.revoked_at !== null)).toBe(true);
+    expect(familyRows.map((row) => row.kind).sort()).toEqual([
+      'access',
+      'refresh',
+      'refresh',
+    ]);
+
+    await expect(store.resolveAccessToken(winner.accessToken))
+      .rejects.toMatchObject({ kind: 'invalid-grant' });
+
+    const originalRows = await exec.query({
+      sql: `SELECT revoked_at FROM mcp_oauth_tokens WHERE id = $1`,
+      params: [winner.familyId],
+    });
+    expect(originalRows).toHaveLength(1);
+    expect(originalRows[0]?.revoked_at).not.toBeNull();
   });
 });
 

@@ -73,6 +73,10 @@ function digest(value: string): string {
 }
 
 function epochMs(iso: unknown): number | null {
+  if (iso instanceof Date) {
+    const t = iso.getTime();
+    return Number.isFinite(t) ? t : null;
+  }
   if (typeof iso !== 'string' && typeof iso !== 'number') return null;
   const t = typeof iso === 'number' ? iso : Date.parse(iso);
   return Number.isFinite(t) ? t : null;
@@ -89,6 +93,19 @@ export class SqlMcpOAuthStore {
     private readonly exec: SqlExecutor,
     private readonly now: () => number = () => Date.now(),
   ) {}
+
+  /**
+   * Execute a complete OAuth operation atomically.
+   * The transaction-scoped store reuses the supplied executor directly,
+   * avoiding nested transactions on SQLite.
+   */
+  async withTransaction<T>(
+    body: (store: SqlMcpOAuthStore) => Promise<T>,
+  ): Promise<T> {
+    return this.exec.with(async (tx) => {
+      return body(new SqlMcpOAuthStore(tx, this.now));
+    });
+  }
 
   /** RFC 7591 dynamic registration. Redirect URIs bounded, https required. */
   async registerClient(input: {
@@ -213,10 +230,13 @@ export class SqlMcpOAuthStore {
     if (exp === null || exp <= this.now()) {
       throw new McpOAuthError('expired', 'Authorization code expired.');
     }
-    await this.exec.execute({
-      sql: 'UPDATE mcp_oauth_codes SET consumed_at = $2 WHERE code_hash = $1',
+    const consumed = await this.exec.execute({
+      sql: 'UPDATE mcp_oauth_codes SET consumed_at = $2 WHERE code_hash = $1 AND consumed_at IS NULL',
       params: [codeHash, new Date(this.now()).toISOString()],
     });
+    if (consumed !== 1) {
+      throw new McpOAuthError('invalid-grant', 'Authorization code already used.');
+    }
     return {
       clientId: String(row.client_id),
       tenantId: String(row.tenant_id),
@@ -237,13 +257,14 @@ export class SqlMcpOAuthStore {
     clientId: string;
     scope: string;
     ttlMs: number;
+    familyId?: string;
   }): Promise<{ token: string; expiresAt: number }> {
     const token = `mcp-t_${randomBytes(32).toString('base64url')}`;
     const id = randomBytes(16).toString('hex');
     const expiresAt = this.now() + input.ttlMs;
     await this.exec.execute({
-      sql: `INSERT INTO mcp_oauth_tokens (id, kind, token_hash, tenant_id, user_id, client_id, scope, expires_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      sql: `INSERT INTO mcp_oauth_tokens (id, kind, token_hash, tenant_id, user_id, client_id, scope, expires_at, family_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       params: [
         id,
         input.kind,
@@ -253,6 +274,7 @@ export class SqlMcpOAuthStore {
         input.clientId,
         input.scope,
         new Date(expiresAt).toISOString(),
+        input.familyId ?? null,
       ],
     });
     return { token, expiresAt };
@@ -296,13 +318,12 @@ export class SqlMcpOAuthStore {
    * per the OAuth 2.1/rotation discipline every token descended from the
    * original is revoked (the whole family dies) and the grant fails.
    */
-  async rotateRefreshToken(token: string, clientId: string): Promise<{
-    tenantId: string;
-    userId: string;
-    scope: string;
-  }> {
+  async rotateRefreshToken(token: string, clientId: string): Promise<
+    | { ok: true; tenantId: string; userId: string; scope: string; familyId: string }
+    | { ok: false }
+  > {
     const rows = await this.exec.query({
-      sql: `SELECT id, kind, tenant_id, user_id, client_id, scope, expires_at, revoked_at, replaced_at
+      sql: `SELECT id, kind, tenant_id, user_id, client_id, scope, expires_at, revoked_at, replaced_at, family_id
             FROM mcp_oauth_tokens WHERE token_hash = $1 AND kind = 'refresh'`,
       params: [digest(token)],
     });
@@ -311,6 +332,7 @@ export class SqlMcpOAuthStore {
     if (String(row.client_id) !== clientId) {
       throw new McpOAuthError('invalid-grant', 'Refresh token belongs to a different client.');
     }
+
     const exp = epochMs(row.expires_at);
     if (exp === null || exp <= this.now()) {
       throw new McpOAuthError('expired', 'Refresh token expired.');
@@ -318,25 +340,94 @@ export class SqlMcpOAuthStore {
     if (row.revoked_at !== null && row.revoked_at !== undefined) {
       throw new McpOAuthError('invalid-grant', 'Refresh token revoked.');
     }
-    if (row.replaced_at !== null && row.replaced_at !== undefined) {
-      // Reuse after rotation: kill the family (same tenant+client) and fail.
-      log.warn('mcp oauth refresh reuse detected — revoking family', { client: clientId });
-      await this.exec.execute({
-        sql: `UPDATE mcp_oauth_tokens SET revoked_at = $3
-              WHERE tenant_id = $1 AND client_id = $2 AND revoked_at IS NULL`,
-        params: [String(row.tenant_id), clientId, new Date(this.now()).toISOString()],
-      });
-      throw new McpOAuthError('invalid-grant', 'Refresh token reuse detected; family revoked.');
-    }
-    await this.exec.execute({
-      sql: 'UPDATE mcp_oauth_tokens SET replaced_at = $2 WHERE id = $1',
+
+    // Existing grants predating family IDs use their token ID as a stable family.
+    const familyId = typeof row.family_id === 'string' && row.family_id.length > 0
+      ? row.family_id
+      : String(row.id);
+
+    const rotated = await this.exec.execute({
+      sql: `UPDATE mcp_oauth_tokens SET replaced_at = $2
+            WHERE id = $1 AND replaced_at IS NULL AND revoked_at IS NULL`,
       params: [String(row.id), new Date(this.now()).toISOString()],
     });
+
+    if (rotated !== 1) {
+      // A concurrent request or replay won the conditional rotation gate.
+      const current = await this.exec.query({
+        sql: `SELECT replaced_at, revoked_at FROM mcp_oauth_tokens WHERE id = $1`,
+        params: [String(row.id)],
+      });
+      const currentRow = current[0] as Record<string, unknown> | undefined;
+      if (currentRow?.replaced_at !== null && currentRow?.replaced_at !== undefined) {
+        log.warn('mcp oauth refresh reuse detected — revoking grant family', { client: clientId });
+        await this.exec.execute({
+          sql: `UPDATE mcp_oauth_tokens SET revoked_at = $2
+                WHERE family_id = $1 AND revoked_at IS NULL`,
+          params: [familyId, new Date(this.now()).toISOString()],
+        });
+        // Also revoke the original legacy token when its family ID was synthesized.
+        if (row.family_id === null || row.family_id === undefined) {
+          await this.exec.execute({
+            sql: `UPDATE mcp_oauth_tokens SET revoked_at = $2
+                  WHERE id = $1 AND revoked_at IS NULL`,
+            params: [String(row.id), new Date(this.now()).toISOString()],
+          });
+        }
+        // Return normally so the surrounding transaction COMMITs the revocation.
+        return { ok: false };
+      }
+      throw new McpOAuthError('invalid-grant', 'Refresh token was already rotated or revoked.');
+    }
+
     return {
+      ok: true,
       tenantId: String(row.tenant_id),
       userId: String(row.user_id),
       scope: String(row.scope),
+      familyId,
     };
+  }
+
+  /**
+   * RFC 7009 token revocation. Unknown tokens are intentionally a no-op.
+   * A token can only be revoked by the client to which it was issued.
+   */
+  async revokeToken(token: string, clientId: string): Promise<void> {
+    const tokenHash = digest(token);
+    const revokedAt = new Date(this.now()).toISOString();
+
+    await this.exec.with(async (tx) => {
+      const rows = await tx.query({
+        sql: `SELECT kind, family_id
+              FROM mcp_oauth_tokens
+              WHERE token_hash = $1 AND client_id = $2
+              LIMIT 1`,
+        params: [tokenHash, clientId],
+      });
+
+      const row = rows[0];
+      if (row === undefined) return;
+
+      // RFC 7009: revoking a refresh token also invalidates access
+      // tokens issued from the same grant, when supported.
+      if (row.kind === 'refresh' && typeof row.family_id === 'string') {
+        await tx.execute({
+          sql: `UPDATE mcp_oauth_tokens SET revoked_at = $2
+                WHERE family_id = $1 AND client_id = $3 AND revoked_at IS NULL`,
+          params: [row.family_id, revokedAt, clientId],
+        });
+        return;
+      }
+
+      // Access tokens, and legacy refresh tokens without a family ID,
+      // are revoked individually.
+      await tx.execute({
+        sql: `UPDATE mcp_oauth_tokens SET revoked_at = $3
+              WHERE token_hash = $1 AND client_id = $2 AND revoked_at IS NULL`,
+        params: [tokenHash, clientId, revokedAt],
+      });
+    });
   }
 
   /** Revoke every token for one client (connector removal / user revocation). */

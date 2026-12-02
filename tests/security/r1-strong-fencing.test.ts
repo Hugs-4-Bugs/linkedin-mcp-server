@@ -317,8 +317,22 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
   });
 
   it('two PG scheduler instances: exactly one claim wins', async () => {
-    await st.insert({ tenantId: 'pgt', postText: 'c', runAtMs: Date.now() - 1000 });
-    const results = await Promise.allSettled([st.claimDue(Date.now()), st.claimDue(Date.now())]);
+    const tenantId = 'pgt-concurrent-claim';
+    const database = pgExec;
+    if (database === undefined) {
+      throw new Error('PostgreSQL fixture was not initialized.');
+    }
+
+    await st.insert({ tenantId, postText: 'c', runAtMs: Date.now() - 1000 });
+
+    // Separate store instances share the PostgreSQL executor but compete
+    // through independent pooled database operations.
+    const secondStore = new SqlScheduledPostStore(database, { maxAttempts: 3 });
+    const now = Date.now();
+    const results = await Promise.allSettled([
+      st.claimDue(now, tenantId),
+      secondStore.claimDue(now, tenantId),
+    ]);
     const claims = results.filter((r) => r.status === 'fulfilled' && r.value.claimed);
     expect(claims.length).toBe(1);
   });

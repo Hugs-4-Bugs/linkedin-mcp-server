@@ -618,6 +618,21 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_version ON messaging_drafts(tenant_id, user_id, id, version)`,
     ],
   },
+
+  // Migration 11: isolate OAuth tokens by grant/session family.
+  {
+    id: 11,
+    name: 'mcp oauth grant family isolation',
+    postgres: [
+      `ALTER TABLE mcp_oauth_tokens ADD COLUMN IF NOT EXISTS family_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_family ON mcp_oauth_tokens(family_id)`,
+    ],
+    sqlite: [
+      `ALTER TABLE mcp_oauth_tokens ADD COLUMN family_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_family ON mcp_oauth_tokens(family_id)`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations idempotently. */
@@ -657,7 +672,7 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
           // reports 'duplicate column name'. The migration's effect
           // already exists — skip that statement, not the migration.
           const msg = err instanceof Error ? err.message : String(err);
-          if ((m.id === 5 || m.id === 10) && msg.includes('duplicate column')) continue;
+          if ((m.id === 5 || m.id === 10 || m.id === 11) && msg.includes('duplicate column')) continue;
           throw err;
         }
       }

@@ -21,7 +21,7 @@
  * request runs under that tenant (never a client-supplied one).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createLogger } from '../../observability/logger.js';
 import { McpOAuthError, SqlMcpOAuthStore } from './store.js';
 
@@ -444,6 +444,7 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
           oauthError(res, 400, 'invalid_grant', 'PKCE verification failed.');
           return true;
         }
+        const familyId = randomBytes(16).toString('hex');
         const access = await deps.store.issueToken({
           kind: 'access',
           tenantId: consumed.tenantId,
@@ -451,6 +452,7 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
           clientId,
           scope: consumed.scope,
           ttlMs: deps.accessTtlMs,
+          familyId,
         });
         const refresh = await deps.store.issueToken({
           kind: 'refresh',
@@ -460,6 +462,7 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
           scope: consumed.scope,
           // Refresh lives as long as the user's sessions do.
           ttlMs: 30 * 86_400_000,
+          familyId,
         });
         json(res, 200, {
           access_token: access.token,
@@ -478,31 +481,47 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
           oauthError(res, 400, 'invalid_request', 'refresh_token is required.');
           return true;
         }
-        const family = await deps.store.rotateRefreshToken(refreshToken, clientId);
-        const access = await deps.store.issueToken({
-          kind: 'access',
-          tenantId: family.tenantId,
-          userId: family.userId,
-          clientId,
-          scope: family.scope,
-          ttlMs: deps.accessTtlMs,
+        const tokens = await deps.store.withTransaction(async (txStore) => {
+          const family = await txStore.rotateRefreshToken(refreshToken, clientId);
+          if (!family.ok) return { ok: false as const };
+
+          const access = await txStore.issueToken({
+            kind: 'access',
+            tenantId: family.tenantId,
+            userId: family.userId,
+            clientId,
+            scope: family.scope,
+            ttlMs: deps.accessTtlMs,
+            familyId: family.familyId,
+          });
+          const nextRefresh = await txStore.issueToken({
+            kind: 'refresh',
+            tenantId: family.tenantId,
+            userId: family.userId,
+            clientId,
+            scope: family.scope,
+            ttlMs: 30 * 86_400_000,
+            familyId: family.familyId,
+          });
+          return { ok: true as const, family, access, nextRefresh };
         });
-        const nextRefresh = await deps.store.issueToken({
-          kind: 'refresh',
-          tenantId: family.tenantId,
-          userId: family.userId,
-          clientId,
-          scope: family.scope,
-          ttlMs: 30 * 86_400_000,
-        });
+
+        // Reuse revocation has committed before the OAuth error is returned.
+        if (!tokens.ok) {
+          throw new McpOAuthError(
+            'invalid-grant',
+            'Refresh token reuse detected; grant family revoked.',
+          );
+        }
+
         json(res, 200, {
-          access_token: access.token,
+          access_token: tokens.access.token,
           token_type: 'Bearer',
           expires_in: Math.floor(deps.accessTtlMs / 1000),
-          refresh_token: nextRefresh.token,
-          scope: family.scope,
+          refresh_token: tokens.nextRefresh.token,
+          scope: tokens.family.scope,
         });
-        log.info('mcp oauth refresh rotated', { client: clientId, tenant: family.tenantId });
+        log.info('mcp oauth refresh rotated', { client: clientId, tenant: tokens.family.tenantId });
         return true;
       }
 
@@ -510,22 +529,32 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
       return true;
     }
 
-    // --- Revocation (RFC 7009): best-effort, always 200 ---
+    // --- Revocation (RFC 7009): authenticate client; unknown tokens are a no-op ---
     if (path === '/oauth/revoke' && req.method === 'POST') {
       const fields = await readBody(req);
       const token = fieldString(fields, 'token');
       const clientId = fieldString(fields, 'client_id');
-      if (clientId !== '' && token !== '') {
-        try {
-          // Refresh tokens rotate on the family; access tokens are single.
-          const family = await deps.store.rotateRefreshToken(token, clientId).catch(() => null);
-          if (family === null) {
-            await deps.store.resolveAccessToken(token).catch(() => null);
-          }
-        } catch {
-          // RFC 7009: unknown tokens are a no-op, never an error.
-        }
+      const clientSecret = fieldString(fields, 'client_secret');
+
+      if (clientId === '') {
+        oauthError(res, 400, 'invalid_request', 'client_id is required.');
+        return true;
       }
+
+      const client = await deps.store.findClient(clientId);
+      if (
+        client === null
+        || (client.clientSecretHash !== null
+          && !deps.store.verifyClientSecret(client.clientSecretHash, clientSecret))
+      ) {
+        oauthError(res, 401, 'invalid_client', 'Client authentication failed.');
+        return true;
+      }
+
+      if (token !== '') {
+        await deps.store.revokeToken(token, clientId);
+      }
+
       json(res, 200, {});
       return true;
     }
