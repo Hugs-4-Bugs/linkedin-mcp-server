@@ -9,7 +9,7 @@
  *   5. MCP tools/call linkedin_disconnect {confirm:true} → tokens wiped
  *   6. status then disconnected
  *
- * Also covers: state validation failure paths and MCP tool confirmation gate.
+ * Also covers: safe dashboard redirects for invalid/replayed state and MCP tool confirmation gate.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -143,7 +143,7 @@ describe('full mock 3LO flow over the compiled HTTP entry', () => {
     expect(status.connected).toBe(false);
   });
 
-  it('callback with a forged state returns 400 and stores nothing', async () => {
+  it('callback with a forged state redirects to dashboard error and stores nothing', async () => {
     const pre = await mcpCall(16, 'linkedin_status', {});
     expect(pre.connected).toBe(false); // prior test disconnected; isolation guard
     const resp = await fetch(`${BASE}/linkedin/callback?state=forged&code=whatever`, { redirect: 'manual' });
@@ -153,7 +153,7 @@ describe('full mock 3LO flow over the compiled HTTP entry', () => {
     expect(status.connected).toBe(false);
   });
 
-  it('callback replaying a consumed state returns 400 (single-use)', async () => {
+  it('callback replaying a consumed state redirects to dashboard error (single-use)', async () => {
     const connectResp = await fetch(`${BASE}/linkedin/connect`, { redirect: 'manual' });
     const authorizeUrl = connectResp.headers.get('location') ?? '';
     const state = new URL(authorizeUrl).searchParams.get('state') ?? '';
