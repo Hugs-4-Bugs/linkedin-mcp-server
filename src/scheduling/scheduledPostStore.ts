@@ -7,10 +7,10 @@
  *  - claimDue(): exactly-once claiming under concurrent workers — a
  *    single conditional UPDATE ... WHERE id AND status='scheduled'
  *    transitions the row to 'running' and bumps attempts; the worker
- *    whose UPDATE reported 1 affected row owns the execution. On
- *    Postgres the claim runs inside a short transaction with FOR UPDATE
- *    on the candidate select; on SQLite the single conditional UPDATE
- *    is atomic by itself (database-level write lock).
+ *    whose UPDATE reports a returned lease generation owns that exact
+ *    generation. The conditional UPDATE ... RETURNING is the serialization
+ *    point on both PostgreSQL and SQLite; ownership is never inferred from
+ *    a later read-back query.
  *  - The publisher reuses publishPostTool's ENTIRE safety stack: the
  *    duplicate-content ledger, the daily publish budget, validation,
  *    authorization — scheduling never bypasses a safety control.

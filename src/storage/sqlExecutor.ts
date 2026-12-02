@@ -27,7 +27,7 @@ export interface SqlStatement {
 export type SqlResult = readonly SqlRow[];
 
 export interface SqlExecutor {
-  /** SELECT — returns rows. */
+  /** Row-returning statements (SELECT or DML with RETURNING) — returns rows. */
   query(statements: SqlStatement): Promise<SqlResult>;
   /** INSERT/UPDATE/DELETE — returns affected row count. */
   execute(statements: SqlStatement): Promise<number>;
