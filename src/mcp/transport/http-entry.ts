@@ -328,65 +328,37 @@ async function handleOAuthRoutes(
   const state = url.searchParams.get('state') ?? '';
   const code = url.searchParams.get('code') ?? '';
   const errorParam = url.searchParams.get('error');
-  const browserFlow = typeof req.headers.accept === 'string' && req.headers.accept.includes('text/html');
+  // This endpoint is an OAuth browser redirect URI, not a JSON API.
+  // LinkedIn controls the redirect request's Accept header, so it is not a
+  // reliable signal for deciding whether to render JSON or return the user
+  // to the console. Always finish the browser flow in the application UI.
+  const dashboardRedirect = (result: 'connected' | 'error'): void => {
+    res.writeHead(303, {
+      location: '/admin?linkedin=' + result,
+      'cache-control': 'no-store',
+    });
+    res.end();
+  };
   if (errorParam !== null) {
     log.info('oauth callback error param', { errorParam });
-    if (browserFlow) {
-      res.writeHead(303, { location: '/admin?linkedin=error' });
-      res.end();
-    } else {
-      res.writeHead(400, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: 'LinkedIn returned an authorization error' }));
-    }
+    dashboardRedirect('error');
     return true;
   }
   if (state === '' || code === '') {
-    if (browserFlow) {
-      res.writeHead(303, { location: '/admin?linkedin=error' });
-      res.end();
-    } else {
-      jsonError(res, 400, 'missing state or code');
-    }
+    dashboardRedirect('error');
     return true;
   }
-  // Redirect-safety: callback only ever 200s/400s — it never redirects to a
-  // caller-controlled target, so no open-redirect surface exists here.
   try {
     const status = await runtime.connection.handleCallback(tenantCtx, state, code);
     log.info('oauth callback accepted', { scopes: status.scopes.join(' '), tenant: tenantCtx.tenantId });
-    if (browserFlow) {
-      // Browser OAuth returns the user to the console; API clients retain
-      // the JSON callback contract. The destination is a fixed local path,
-      // never a query/caller-controlled redirect.
-      res.writeHead(303, { location: '/admin?linkedin=connected' });
-      res.end();
-    } else {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({
-        connected: true,
-        expiresAt: status.expiresAt,
-        scopes: status.scopes,
-        memberId: status.memberId,
-      }));
-    }
+    dashboardRedirect('connected');
   } catch (err) {
     if (err instanceof CallbackError) {
-      const status = err.code === 'state' ? 400 : 502;
-      if (browserFlow) {
-        res.writeHead(303, { location: '/admin?linkedin=error' });
-        res.end();
-      } else {
-        res.writeHead(status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: err.message }));
-      }
+      log.warn('oauth callback rejected', { code: err.code, tenant: tenantCtx.tenantId });
+      dashboardRedirect('error');
     } else {
       log.error('callback failed', { error: err instanceof Error ? err.message : String(err) });
-      if (browserFlow) {
-        res.writeHead(303, { location: '/admin?linkedin=error' });
-        res.end();
-      } else {
-        jsonError(res, 500, 'callback handling failed');
-      }
+      dashboardRedirect('error');
     }
   }
   return true;
