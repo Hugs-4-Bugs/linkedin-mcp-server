@@ -210,3 +210,27 @@ and `README.md` (Limitations).
 | Connector cannot reach the server | Endpoint must be public HTTPS at `/mcp`; check `GET /healthz` first, then Caddy/TLS config (`deploy/README.md`). |
 | Scope errors on publish | The token lacks `w_member_social` — LinkedIn controls grants; check `linkedin_list_granted_scopes`. Do not assume consent equals access. |
 | Media tools report not-available | Fail-closed by design: config gate + scope + LinkedIn app media access must ALL hold. |
+
+## Admin console: guided client setup
+
+The authenticated console at `/admin` now includes an **AI Clients** view. It displays the deployment's `/mcp` URL, provides copy controls for ChatGPT and Claude, and checks both public OAuth discovery documents:
+
+- `/.well-known/oauth-protected-resource`
+- `/.well-known/oauth-authorization-server`
+
+The discovery check is a configuration/readiness check only; it does not claim a live client connection. A successful response means the discovery documents are reachable, not that a specific ChatGPT or Claude workspace has completed OAuth.
+
+The Overview page's **Connect LinkedIn** action starts the existing authenticated LinkedIn OAuth flow. For a browser navigation, the callback now returns the user to `/admin?linkedin=connected` (or a generic failure state) instead of leaving them on a raw JSON response. Non-browser/API callback requests retain the JSON response contract. The redirect destination is a fixed local path, not a caller-controlled URL.
+
+The console intentionally does not accept LinkedIn client secrets, database credentials, or `TOKEN_VAULT_KEY`. Those are deployment secrets and must be configured through the hosting provider's secret manager. The AI Clients view explains the required server-side settings and does not expose secret values.
+
+### Client setup from the console
+
+1. Sign in to `https://<your-host>/admin`.
+2. Open **AI Clients** and click **Check OAuth configuration**. Both discovery documents should report available.
+3. Copy the MCP endpoint (the same `https://<your-host>/mcp` URL is used for both clients).
+4. Add it as a remote/custom MCP connector in ChatGPT or Claude, select OAuth, and complete the browser sign-in/consent flow.
+5. Return to the console, connect LinkedIn from **Overview**, and confirm the actual granted scopes.
+6. Verify tool discovery and run read-only tools before attempting any write operation.
+
+A public HTTPS deployment with `MCP_OAUTH_ISSUER=https://<your-host>`, persistent PostgreSQL, and a stable `TOKEN_VAULT_KEY` is mandatory for remote OAuth. Localhost-only installations are not reachable by hosted AI clients.
