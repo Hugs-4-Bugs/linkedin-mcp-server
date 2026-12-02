@@ -476,6 +476,10 @@ Contributions are welcome, including small documentation fixes, focused tests, r
 
 For security vulnerabilities, use the private reporting process in [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md), not a public issue.
 
+## Documentation portal
+
+A public, static developer and security-transparency portal is maintained in [`docs/index.html`](docs/index.html). It explains local setup, LinkedIn OAuth configuration, ChatGPT Cloud and Claude connection prerequisites, security controls and capability boundaries. Its source explorer queries the public GitHub API at page load and links to files on the `develop` branch. The portal is informational: it does not collect OAuth secrets, certify the implementation, or bypass the server's authentication requirements. The GitHub Actions workflow in `.github/workflows/docs-pages.yml` publishes it to GitHub Pages when Pages is enabled for this repository.
+
 ## Documentation and governance
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, test gates and DCO sign-off.
