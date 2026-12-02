@@ -131,29 +131,24 @@ export class SqlScheduledPostStore {
       if (exhausted === 1) return { claimed: false };
       return { claimed: false };
     }
-    const affected = await this.exec.execute({
+    // UPDATE ... RETURNING captures the exact generation written by this
+    // claim in the same database statement. A separate read-back is unsafe:
+    // recovery can expire this lease and a second worker can claim a newer
+    // generation before the first worker performs its SELECT, causing the
+    // stale worker to accidentally adopt the newer lease.
+    const claimedRows = await this.exec.query({
       sql: `UPDATE scheduled_posts SET status = 'running', attempts = attempts + 1,
                   lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
-            WHERE id = $1 AND status = 'scheduled'`,
+            WHERE id = $1 AND status = 'scheduled'
+            RETURNING lease_generation`,
       params: [id],
     });
-    if (affected !== 1) {
+    if (claimedRows.length !== 1) {
       return { claimed: false }; // lost the race — another worker owns it
     }
-    // Fencing token: the generation THIS claim wrote. Read-back after
-    // the atomic UPDATE is race-free: only the winning worker may mutate
-    // a 'running' row, and any superseding transition (cancel, recovery,
-    // re-claim) must FIRST end 'running' — so the generation read here
-    // is exactly the claim's, or the row already left 'running' and the
-    // claim is surrendered (fail closed, no unfenced lease handed out).
-    const leased = await this.exec.query({
-      sql: `SELECT lease_generation FROM scheduled_posts WHERE id = $1 AND status = 'running'`,
-      params: [id],
-    });
-    const gen: unknown = leased[0]?.lease_generation;
+    const gen: unknown = claimedRows[0]?.lease_generation;
     if (typeof gen !== 'number' || !Number.isInteger(gen) || gen < 1) {
-      // Row left 'running' between claim and read: surrender the claim.
-      return { claimed: false };
+      return { claimed: false }; // malformed RETURNING result: fail closed
     }
     return {
       claimed: true,
