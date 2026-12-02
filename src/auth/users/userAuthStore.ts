@@ -297,8 +297,10 @@ export class UserAuthStore {
       });
       const user = rows[0];
       if (user === undefined) return 0;
-      const tenantId = asString(user.tenant_id);
-      if (tenantId === undefined) throw new Error('user tenant identity is corrupt');
+      const tenantId = String(user.tenant_id);
+      if (tenantId.length === 0 || tenantId === 'null' || tenantId === 'undefined') {
+        throw new Error('user tenant identity is corrupt');
+      }
       const ownerKey = tenantKey({ tenantId, userId });
 
       // Delete child/tenant-owned records explicitly. Most product tables
