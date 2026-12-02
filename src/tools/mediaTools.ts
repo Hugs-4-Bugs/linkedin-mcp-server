@@ -275,7 +275,7 @@ export async function publishWithMediaTool(
   // Budget + ledger (the app safety limits from ADR-015/016 — media
   // publishing is publishing; it cannot bypass the persistent multi-instance
   // budget or the duplicate ledger. Never store raw post text in memory keys.
-  const operationText = operationHash;
+  const operationText = `${input.text}\u0000media:${input.mediaUrn}`;
   let operationHash: string;
   try {
     if (ctx.postOps instanceof PostOperationStore) {
