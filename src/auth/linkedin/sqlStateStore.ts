@@ -4,6 +4,7 @@
  * atomic conditional UPDATE (consumed_at IS NULL) — a replayed state finds
  * the row already consumed and fails, under concurrency too.
  */
+import { randomBytes } from 'node:crypto';
 import { createLogger } from '../../observability/logger.js';
 import type { TenantContext } from '../../identity/tenant.js';
 import { tenantKey } from '../../identity/tenant.js';
@@ -32,7 +33,8 @@ export class SqlOAuthStateStore {
 
   /** Create a fresh state bound to the tenant; sweep expired rows. */
   async create(tenant: TenantContext): Promise<string> {
-    const state = (await import('node:crypto')).randomBytes(32).toString('base64url');
+    const state = randomBytes(32).toString('base64url');
+    const codeVerifier = randomBytes(48).toString('base64url');
     const expires = this.now() + this.ttlMs;
     await this.exec.with(async (tx) => {
       await tx.execute({
@@ -41,12 +43,22 @@ export class SqlOAuthStateStore {
         params: [new Date(this.now()).toISOString()],
       });
       await tx.execute({
-        sql: `INSERT INTO oauth_states (state, tenant_id, redirect_uri, expires_at)
-              VALUES ($1, $2, $3, $4)`,
-        params: [state, tenantKey(tenant), 'pending', new Date(expires).toISOString()],
+        sql: `INSERT INTO oauth_states (state, tenant_id, redirect_uri, expires_at, code_verifier)
+              VALUES ($1, $2, $3, $4, $5)`,
+        params: [state, tenantKey(tenant), 'pending', new Date(expires).toISOString(), codeVerifier],
       });
     });
     return state;
+  }
+
+  /** Retrieve the PKCE verifier bound to a live state before consumption. */
+  async verifierOf(state: string): Promise<string | undefined> {
+    const rows = await this.exec.query({
+      sql: 'SELECT code_verifier FROM oauth_states WHERE state = $1 AND consumed_at IS NULL',
+      params: [state],
+    });
+    const verifier = rows[0]?.code_verifier;
+    return typeof verifier === 'string' && verifier.length > 0 ? verifier : undefined;
   }
 
   /**

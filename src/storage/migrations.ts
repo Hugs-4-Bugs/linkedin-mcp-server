@@ -633,6 +633,20 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
 
+  // Migration 12: persist LinkedIn OAuth PKCE verifiers with their
+  // single-use state records. This keeps PKCE enabled in SQL-backed
+  // deployments, not only the in-memory development store.
+  {
+    id: 12,
+    name: 'persist linkedin oauth pkce verifier',
+    postgres: [
+      `ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS code_verifier TEXT`,
+    ],
+    sqlite: [
+      `ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations idempotently. */
@@ -672,7 +686,7 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
           // reports 'duplicate column name'. The migration's effect
           // already exists — skip that statement, not the migration.
           const msg = err instanceof Error ? err.message : String(err);
-          if ((m.id === 5 || m.id === 10 || m.id === 11) && msg.includes('duplicate column')) continue;
+          if ((m.id === 5 || m.id === 10 || m.id === 11 || m.id === 12) && msg.includes('duplicate column')) continue;
           throw err;
         }
       }
