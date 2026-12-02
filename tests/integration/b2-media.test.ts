@@ -11,7 +11,7 @@
  * ambiguous outcomes), text-only regression, and SSRF boundary (caller
  * upload URLs never used).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -134,6 +134,7 @@ describe('input validation (before ANY provider interaction)', () => {
 
   it('rejects malformed base64 and mismatched image signatures before provider calls', async () => {
     const media = new LinkedInMockMediaProvider();
+    const initializeSpy = vi.spyOn(media, 'initializeMediaUpload');
     const c = ctx({ mediaProvider: media });
     const malformed = await uploadMediaTool(c, {
       kind: 'image', mimeType: 'image/png', sizeBytes: 3, dataBase64: 'AAA!A',
@@ -144,7 +145,7 @@ describe('input validation (before ANY provider interaction)', () => {
       dataBase64: Buffer.from([1, 2, 3, 4, 5]).toString('base64'),
     });
     expect(JSON.parse(wrongSignature.content[0]?.text ?? '{}').code).toBe('validation');
-    expect(media.uploadCount).toBe(0);
+    expect(initializeSpy).not.toHaveBeenCalled();
   });
 
   it('size mismatch (declared vs received) → validation refusal', async () => {
