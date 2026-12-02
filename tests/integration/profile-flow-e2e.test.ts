@@ -159,5 +159,9 @@ describe('profile + scope tools over the compiled HTTP entry (mock 3LO)', () => 
     expect(html).toContain('Connect AI clients');
     expect(html).toContain('Copy endpoint for ChatGPT');
     expect(html).toContain('Copy endpoint for Claude');
+    expect(html).toContain('client-linkedin-callback');
+    expect(html).toContain('LINKEDIN_REDIRECT_URI');
+    expect(html).toContain('Persistence readiness');
+    expect(html).toContain('metadataValid');
   });
 });
