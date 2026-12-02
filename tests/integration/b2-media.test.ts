@@ -24,6 +24,7 @@ import { uploadMediaTool, publishWithMediaTool, UploadMediaInputSchema } from '.
 import { capabilitiesTool } from '../../src/tools/draftTools.js';
 import type { ToolContext } from '../../src/tools/toolContext.js';
 import { TokenBucket } from '../../src/usage/tokenBucket.js';
+import { SqlPostOperationStore, SqlPublishBudget } from '../../src/auth/linkedin/sqlPublishStores.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'lkm-b2-'));
 let exec: SqliteExecutor;
@@ -220,6 +221,47 @@ describe('publish integration (confirm/budget/ledger/ambiguity)', () => {
     // URN that was never uploaded → status UNAVAILABLE.
     const pub = await publishWithMediaTool(c, { text: 'stale', mediaUrn: 'urn:li:image:NOPE', confirm: true });
     expect(JSON.parse(pub.content[0]?.text ?? '{}').code).toBe('media-not-ready');
+  });
+
+  it('uses the persistent publish budget and closes the SQL ledger with its returned hash', async () => {
+    const { token, memberSub, provider: oauth } = await mintedMockToken();
+    const media = new LinkedInMockMediaProvider();
+    const sqlOps = new SqlPostOperationStore(exec, 600_000);
+    const sqlBudget = new SqlPublishBudget(exec, 10, 86_400_000);
+    const c = ctx({
+      mediaProvider: media,
+      provider: oauth,
+      postOps: sqlOps,
+      publishBudgetSql: sqlBudget,
+      vault: {
+        get: async () => ({
+          accessToken: token,
+          expiresAt: Date.now() + 3_600_000,
+          scopes: ['openid', 'w_member_social'],
+          memberSub,
+        }),
+      } as unknown as ToolContext['vault'],
+    });
+    const up = await uploadMediaTool(c, {
+      kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64,
+    });
+    const imageUrn = (up.structuredContent as { imageUrn: string }).imageUrn;
+    const published = await publishWithMediaTool(c, {
+      text: 'persistent media ledger', mediaUrn: imageUrn, confirm: true,
+    });
+    expect(published.isError).toBeFalsy();
+    const rows = await exec.query({
+      sql: 'SELECT state FROM publish_operations WHERE tenant_id = $1',
+      params: [T.tenantId],
+    });
+    expect(rows).toHaveLength(1);
+    expect(String(rows[0]?.state)).toBe('success');
+    const budgetRows = await exec.query({
+      sql: 'SELECT hits FROM publish_budgets WHERE tenant_id = $1',
+      params: [T.tenantId],
+    });
+    expect(budgetRows).toHaveLength(1);
+    expect(JSON.parse(String(budgetRows[0]?.hits))).toHaveLength(1);
   });
 
   it('successful publish: verified URN returned; duplicate refused', async () => {

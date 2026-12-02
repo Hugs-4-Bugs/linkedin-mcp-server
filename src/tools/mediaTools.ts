@@ -30,6 +30,7 @@ import {
   isValidImageUrn,
 } from '../auth/linkedin/mediaProvider.js';
 import { ProviderError } from '../auth/linkedin/provider.js';
+import { PostOperationStore, fingerprintPostText } from '../auth/linkedin/postOperationStore.js';
 import type { ToolPolicy } from '../policy/toolPolicy.js';
 
 // ---- schemas ---- //
@@ -272,18 +273,32 @@ export async function publishWithMediaTool(
   }
 
   // Budget + ledger (the app safety limits from ADR-015/016 — media
-  // publishing is publishing; it cannot bypass them).
-  if (!ctx.publishBudget.take()) {
-    return fail('Daily publication budget exhausted for this account.', 'rate-limited');
-  }
+  // publishing is publishing; it cannot bypass the persistent multi-instance
+  // budget or the duplicate ledger. Never store raw post text in memory keys.
+  const operationText = operationHash;
+  let operationHash: string;
   try {
-    await ctx.postOps.enter(ctx.tenant.tenantId, `${input.text}\u0000media:${input.mediaUrn}`);
+    if (ctx.postOps instanceof PostOperationStore) {
+      operationHash = fingerprintPostText(operationText);
+      ctx.postOps.enter(ctx.tenant.tenantId, operationHash);
+    } else {
+      // SQL enter hashes the operation text and returns the exact key that
+      // exit() must use; this mirrors the text-only publish path.
+      operationHash = await ctx.postOps.enter(ctx.tenant.tenantId, operationText);
+    }
   } catch (err) {
     const reason = (err as { reason?: string }).reason;
     return fail(
       `Refused as duplicate: ${reason ?? 'identical operation already in progress'}`,
       'duplicate',
     );
+  }
+  const budgetAllowed = ctx.publishBudgetSql !== undefined
+    ? await ctx.publishBudgetSql.take(ctx.tenant.tenantId)
+    : ctx.publishBudget.take();
+  if (!budgetAllowed) {
+    await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'failure');
+    return fail('Daily publication budget exhausted for this account.', 'rate-limited');
   }
 
   try {
@@ -294,7 +309,7 @@ export async function publishWithMediaTool(
       imageUrn: input.mediaUrn,
     });
     if (readiness.status !== 'AVAILABLE') {
-      await ctx.postOps.exit(ctx.tenant.tenantId, `${input.text}\u0000media:${input.mediaUrn}`, 'failure');
+      await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'failure');
       return fail(
         `Media asset is not AVAILABLE (status: ${readiness.status}); upload or re-check it first.`,
         'media-not-ready',
@@ -309,7 +324,7 @@ export async function publishWithMediaTool(
       altText: input.altText,
     });
     // Verified-outcome ledger exit (mirror of text publish discipline).
-    const key = `${input.text}\u0000media:${input.mediaUrn}`;
+    const key = operationHash;
     if (result.confirmed) {
       await ctx.postOps.exit(ctx.tenant.tenantId, key, 'success', result.postUrn);
       return ok({
@@ -330,7 +345,7 @@ export async function publishWithMediaTool(
   } catch (err) {
     // Ambiguous transport outcomes mark the ledger ambiguous (blocked for
     // the suspect window), never silent success.
-    const key = `${input.text}\u0000media:${input.mediaUrn}`;
+    const key = operationHash;
     try {
       await ctx.postOps.exit(ctx.tenant.tenantId, key, 'ambiguous');
     } catch {
