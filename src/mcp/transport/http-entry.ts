@@ -620,11 +620,11 @@ function setupBodyBridge(
   let size = 0;
   let oversized = false;
   req.on('data', (c: Buffer) => {
+    if (oversized) return; // Drain the stream without retaining further bytes.
     size += c.length;
     if (size > maxBodyBytes(config)) {
       oversized = true;
       chunks.length = 0;
-      req.removeAllListeners('data');
       jsonError(res, 413, 'payload too large');
       return;
     }
