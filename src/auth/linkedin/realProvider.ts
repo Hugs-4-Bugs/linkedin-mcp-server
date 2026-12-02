@@ -27,6 +27,7 @@ import {
 } from './publishResult.js';
 
 /** Default provider call timeout (ms). 401/403 from userinfo = revocation. */
+export const TOKEN_EXCHANGE_TIMEOUT_MS = 10_000;
 export const USERINFO_TIMEOUT_MS = 10_000;
 /** Default publication timeout (ms). Writes get a longer budget than reads. */
 export const PUBLISH_TIMEOUT_MS = 30_000;
@@ -64,9 +65,14 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
 
   async exchangeCode(input: TokenExchangeInput): Promise<OAuthResult> {
     let resp: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, TOKEN_EXCHANGE_TIMEOUT_MS);
     try {
       resp = await this.fetchImpl(LINKEDIN_TOKEN_ENDPOINT, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           accept: 'application/json',
@@ -79,12 +85,18 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
           client_secret: input.clientSecret,
           ...(input.codeVerifier !== undefined ? { code_verifier: input.codeVerifier } : {}),
         }).toString(),
+        signal: controller.signal,
       });
     } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ProviderError('timeout', 'token endpoint timed out');
+      }
       throw new ProviderError(
         'network',
-        `token endpoint unreachable: ${err instanceof Error ? err.message : String(err)}`,
+        'token endpoint unreachable',
       );
+    } finally {
+      clearTimeout(timer);
     }
     if (resp.status !== 200) {
       // never include response body (may echo the code)
