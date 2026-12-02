@@ -167,10 +167,12 @@ describe('atomic claim generation capture (#44 P0)', () => {
     const claim = await store.claimDue(Date.now());
     expect(injected).toBe(true);
     expect(claim.claimed).toBe(true);
-    expect(claim.post?.leaseGeneration).toBe(1);
+    const claimedPost = claim.post;
+    if (claimedPost === undefined) throw new Error('expected claimed post');
+    expect(claimedPost.leaseGeneration).toBe(1);
     // The old claimant receives only its own generation and the mandatory
     // pre-flight fence rejects it; it cannot adopt generation 3.
-    await expect(store.isLeaseHeld(id, claim.post!.leaseGeneration)).resolves.toBe(false);
+    await expect(store.isLeaseHeld(id, claimedPost.leaseGeneration)).resolves.toBe(false);
     const current = (await exec.query({
       sql: 'SELECT lease_generation, status FROM scheduled_posts WHERE id = $1',
       params: [id],
