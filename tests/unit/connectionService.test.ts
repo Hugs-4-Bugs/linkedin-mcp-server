@@ -12,6 +12,10 @@ import { ProviderError } from '../../src/auth/linkedin/provider.js';
 import { InMemoryTokenVault, generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 import { LOCAL_DEV_TENANT } from '../../src/identity/tenant.js';
 import { LINKEDIN_SCOPES } from '../../src/config/config.js';
+import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
+import { applyMigrations } from '../../src/storage/migrations.js';
+import { SqlOAuthStateStore } from '../../src/auth/linkedin/sqlStateStore.js';
+import { createHash } from 'node:crypto';
 
 const config = parseConfig({ ENVIRONMENT: 'local', OAUTH_PROVIDER: 'mock' });
 
@@ -193,5 +197,53 @@ describe('real provider (injected fetch, no network)', () => {
     await expect(p2.exchangeCode({ ...creds, code: 'c' })).rejects.toMatchObject({
       code: 'invalid-response',
     });
+  });
+});
+
+
+describe('persistent LinkedIn OAuth state (PKCE)', () => {
+  it('persists the verifier and sends S256 challenge through the SQL-backed flow', async () => {
+    const persistentConfig = parseConfig({
+      ENVIRONMENT: 'local',
+      OAUTH_PROVIDER: 'linkedin',
+      LINKEDIN_CLIENT_ID: 'test-client',
+      LINKEDIN_CLIENT_SECRET: 'test-secret',
+      LINKEDIN_REDIRECT_URI: 'https://app.example.test/linkedin/callback',
+    });
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const stateStore = new SqlOAuthStateStore(exec, 600_000);
+    let exchangedVerifier: string | undefined;
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = new URLSearchParams(String(init?.body ?? ''));
+      exchangedVerifier = body.get('code_verifier') ?? undefined;
+      return new Response(JSON.stringify({
+        access_token: 'AQV-persistent-test',
+        expires_in: 3600,
+        scope: 'openid profile email w_member_social',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+    const provider = new LinkedInRealProvider(fetchImpl);
+    const service = new LinkedInConnectionService(
+      persistentConfig,
+      provider,
+      new InMemoryTokenVault(generateVaultKey()),
+      () => Date.now(),
+      stateStore,
+    );
+
+    const start = await service.connect(LOCAL_DEV_TENANT);
+    const verifier = await stateStore.verifierOf(start.state);
+    expect(verifier).toBeDefined();
+    const authorizeUrl = new URL(start.authorizationUrl);
+    expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(authorizeUrl.searchParams.get('code_challenge')).toBe(
+      createHash('sha256').update(verifier!).digest('base64url'),
+    );
+
+    await service.handleCallback(LOCAL_DEV_TENANT, start.state, 'authorization-code');
+    expect(exchangedVerifier).toBe(verifier);
+    expect(await stateStore.verifierOf(start.state)).toBeUndefined();
+    await exec.close();
   });
 });
