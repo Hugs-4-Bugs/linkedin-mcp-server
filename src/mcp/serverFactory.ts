@@ -453,7 +453,16 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     now: () => Date.now(),
     executor: toolExecutor(schedulerRuntime, schedulerWrappers),
   });
-  void scheduler.recover().then(() => { scheduler.start(); });
+  // Do not leave startup recovery as an unhandled rejection. If recovery
+  // fails, keep the scheduler stopped: executing against an unknown set of
+  // crash-orphaned leases could publish work whose ownership is ambiguous.
+  void scheduler.recover()
+    .then(() => { scheduler.start(); })
+    .catch((err: unknown) => {
+      log.error('scheduler recovery failed; scheduler remains stopped', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
   return {
     config,
     tenant: LOCAL_DEV_TENANT,

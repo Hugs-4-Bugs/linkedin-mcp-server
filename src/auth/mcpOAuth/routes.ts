@@ -57,19 +57,22 @@ async function readBody(req: IncomingMessage, limit = 32 * 1024): Promise<Map<st
   const fields = new Map<string, string | readonly string[]>();
   const chunks: Buffer[] = [];
   let size = 0;
+  let tooLarge = false;
   await new Promise<void>((resolve, reject) => {
     req.on('data', (c: Buffer) => {
+      if (tooLarge) return; // Drain without retaining attacker-controlled bytes.
       size += c.length;
       if (size > limit) {
-        reject(new Error('payload too large'));
-        req.removeAllListeners('data');
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
-    req.on('end', () => { resolve(); });
+    req.on('end', resolve);
     req.on('error', reject);
   });
+  if (tooLarge) throw new Error('payload too large');
   const raw = Buffer.concat(chunks).toString('utf8');
   if (raw.trim().startsWith('{')) {
     try {

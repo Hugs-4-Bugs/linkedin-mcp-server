@@ -76,16 +76,22 @@ function readBody(req: IncomingMessage, limit: number): Promise<Record<string, u
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on('data', (c: Buffer) => {
+      if (tooLarge) return; // Drain without retaining attacker-controlled bytes.
       size += c.length;
       if (size > limit) {
-        reject(new Error('payload too large'));
-        req.removeAllListeners('data');
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        reject(new Error('payload too large'));
+        return;
+      }
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>);
       } catch {
