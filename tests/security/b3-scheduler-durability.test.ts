@@ -11,6 +11,8 @@ import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { PostScheduler } from '../../src/scheduling/postScheduler.js';
 import type { PublishOutcome } from '../../src/scheduling/postScheduler.js';
+import { SqlScheduledPostStore } from '../../src/scheduling/scheduledPostStore.js';
+import type { SqlExecutor } from '../../src/storage/sqlExecutor.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'lkm-b3-'));
 let exec: SqliteExecutor;
@@ -119,5 +121,62 @@ describe('lease-guarded recovery (#41 §4.4)', () => {
     const row = (await exec.query({ sql: `SELECT status FROM scheduled_posts WHERE id='stale'`, params: [] }))[0];
     expect(String(row?.status)).toBe('scheduled');
     await exec.execute({ sql: `DELETE FROM scheduled_posts WHERE id='stale'`, params: [] });
+  });
+});
+
+
+describe('atomic claim generation capture (#44 P0)', () => {
+  it('does not adopt a newer worker lease when recovery/reclaim races the claim response', async () => {
+    const id = 'claim-returning-race';
+    await exec.execute({
+      sql: `INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at, status, attempts, lease_generation)
+            VALUES ($1, 't', 'race', $2, 'scheduled', 0, 0)`,
+      params: [id, new Date(Date.now() - 60_000).toISOString()],
+    });
+
+    let injected = false;
+    const racingExecutor: SqlExecutor = {
+      kind: 'sqlite',
+      query: async (statement) => {
+        const rows = await exec.query(statement);
+        if (statement.sql.includes('RETURNING lease_generation') && !injected) {
+          injected = true;
+          // Simulate a lease expiring/recovering and a second worker claiming
+          // the row after this statement returned its generation, but before
+          // the first caller resumes from its await.
+          await exec.execute({
+            sql: `UPDATE scheduled_posts SET status = 'scheduled',
+                    lease_generation = lease_generation + 1
+                  WHERE id = $1 AND status = 'running'`,
+            params: [id],
+          });
+          await exec.execute({
+            sql: `UPDATE scheduled_posts SET status = 'running', attempts = attempts + 1,
+                    lease_generation = lease_generation + 1
+                  WHERE id = $1 AND status = 'scheduled'`,
+            params: [id],
+          });
+        }
+        return rows;
+      },
+      execute: (statement) => exec.execute(statement),
+      with: <T>(body: (tx: SqlExecutor) => Promise<T>) => exec.with(body),
+      close: () => Promise.resolve(),
+    };
+    const store = new SqlScheduledPostStore(racingExecutor, { maxAttempts: 3 });
+    const claim = await store.claimDue(Date.now());
+    expect(injected).toBe(true);
+    expect(claim.claimed).toBe(true);
+    expect(claim.post?.leaseGeneration).toBe(1);
+    // The old claimant receives only its own generation and the mandatory
+    // pre-flight fence rejects it; it cannot adopt generation 3.
+    await expect(store.isLeaseHeld(id, claim.post!.leaseGeneration)).resolves.toBe(false);
+    const current = (await exec.query({
+      sql: 'SELECT lease_generation, status FROM scheduled_posts WHERE id = $1',
+      params: [id],
+    }))[0];
+    expect(Number(current?.lease_generation)).toBe(3);
+    expect(String(current?.status)).toBe('running');
+    await exec.execute({ sql: 'DELETE FROM scheduled_posts WHERE id = $1', params: [id] });
   });
 });
