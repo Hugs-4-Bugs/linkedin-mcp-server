@@ -4,7 +4,7 @@
  *
  *   1. GET /linkedin/connect        → 303 to LinkedIn-shaped authorize URL
  *   2. GET /mock/linkedin/authorize → 303 back to callback with code+state
- *   3. GET /linkedin/callback       → 200, tokens sealed in vault
+ *   3. GET /linkedin/callback       → 303 to /admin?linkedin=connected, tokens sealed in vault
  *   4. MCP tools/call linkedin_status → connected:true
  *   5. MCP tools/call linkedin_disconnect {confirm:true} → tokens wiped
  *   6. status then disconnected
@@ -100,11 +100,10 @@ describe('full mock 3LO flow over the compiled HTTP entry', () => {
     expect(callbackUrl.startsWith(`http://127.0.0.1:${String(PORT)}/linkedin/callback?`)).toBe(true);
 
     // 3. drive the callback
-    const cbResp = await fetch(callbackUrl);
-    expect(cbResp.status).toBe(200);
-    const cbJson = (await cbResp.json()) as { connected: boolean; scopes: string[] };
-    expect(cbJson.connected).toBe(true);
-    expect(cbJson.scopes).toContain('w_member_social');
+    const cbResp = await fetch(callbackUrl, { redirect: 'manual', headers: { accept: 'application/json' } });
+    expect(cbResp.status).toBe(303);
+    expect(cbResp.headers.get('location')).toBe('/admin?linkedin=connected');
+    expect(cbResp.headers.get('cache-control')).toContain('no-store');
 
     // 4. the MCP tool sees the connection
     const status = await mcpCall(10, 'linkedin_status', {});
@@ -147,8 +146,9 @@ describe('full mock 3LO flow over the compiled HTTP entry', () => {
   it('callback with a forged state returns 400 and stores nothing', async () => {
     const pre = await mcpCall(16, 'linkedin_status', {});
     expect(pre.connected).toBe(false); // prior test disconnected; isolation guard
-    const resp = await fetch(`${BASE}/linkedin/callback?state=forged&code=whatever`);
-    expect(resp.status).toBe(400);
+    const resp = await fetch(`${BASE}/linkedin/callback?state=forged&code=whatever`, { redirect: 'manual' });
+    expect(resp.status).toBe(303);
+    expect(resp.headers.get('location')).toBe('/admin?linkedin=error');
     const status = await mcpCall(17, 'linkedin_status', {});
     expect(status.connected).toBe(false);
   });
@@ -162,10 +162,12 @@ describe('full mock 3LO flow over the compiled HTTP entry', () => {
       { redirect: 'manual' },
     );
     const callbackUrl = mockResp.headers.get('location') ?? '';
-    const first = await fetch(callbackUrl);
-    expect(first.status).toBe(200);
-    const replay = await fetch(callbackUrl);
-    expect(replay.status).toBe(400);
+    const first = await fetch(callbackUrl, { redirect: 'manual' });
+    expect(first.status).toBe(303);
+    expect(first.headers.get('location')).toBe('/admin?linkedin=connected');
+    const replay = await fetch(callbackUrl, { redirect: 'manual' });
+    expect(replay.status).toBe(303);
+    expect(replay.headers.get('location')).toBe('/admin?linkedin=error');
   });
 
   it('connect route enforces the rate limit (429 after 6 starts)', async () => {
