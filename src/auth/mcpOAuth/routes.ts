@@ -57,13 +57,13 @@ async function readBody(req: IncomingMessage, limit = 32 * 1024): Promise<Map<st
   const fields = new Map<string, string | readonly string[]>();
   const chunks: Buffer[] = [];
   let size = 0;
-  let tooLarge = false;
+  const overflow = { value: false };
   await new Promise<void>((resolve, reject) => {
     req.on('data', (c: Buffer) => {
-      if (tooLarge) return; // Drain without retaining attacker-controlled bytes.
+      if (overflow.value) return; // Drain without retaining attacker-controlled bytes.
       size += c.length;
       if (size > limit) {
-        tooLarge = true;
+        overflow.value = true;
         chunks.length = 0;
         return;
       }
@@ -72,7 +72,7 @@ async function readBody(req: IncomingMessage, limit = 32 * 1024): Promise<Map<st
     req.on('end', resolve);
     req.on('error', reject);
   });
-  if (tooLarge) throw new Error('payload too large');
+  if (overflow.value) throw new Error('payload too large');
   const raw = Buffer.concat(chunks).toString('utf8');
   if (raw.trim().startsWith('{')) {
     try {

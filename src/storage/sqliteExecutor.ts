@@ -25,7 +25,7 @@ function translate(st: SqlStatement): { sql: string; params: unknown[] } {
 
 function queryOn(db: DatabaseSync, st: SqlStatement): SqlResult {
   const { sql, params } = translate(st);
-  return db.prepare(sql).all(...(params as never[])) as unknown as SqlResult;
+  return db.prepare(sql).all(...(params as never[]));
 }
 
 function executeOn(db: DatabaseSync, st: SqlStatement): number {
@@ -50,7 +50,7 @@ class SqliteTransaction implements SqlExecutor {
   }
 
   async with<T>(body: (tx: SqlExecutor) => Promise<T>): Promise<T> {
-    const savepoint = `nested_${++this.savepointId}`;
+    const savepoint = `nested_${String(++this.savepointId)}`;
     this.db.exec(`SAVEPOINT ${savepoint}`);
     try {
       const result = await body(this);
