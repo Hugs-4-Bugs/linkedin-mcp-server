@@ -149,7 +149,9 @@ describe('profile + scope tools over the compiled HTTP entry (mock 3LO)', () => 
       { redirect: 'manual' },
     );
     const callbackUrl = mockResp.headers.get('location') ?? '';
-    const cb = await fetch(callbackUrl, { headers: { accept: 'text/html' }, redirect: 'manual' });
+    // OAuth providers may send */* or application/json on the redirect;
+    // callback must still return a human browser to the console dashboard.
+    const cb = await fetch(callbackUrl, { headers: { accept: 'application/json' }, redirect: 'manual' });
     expect(cb.status).toBe(303);
     expect(cb.headers.get('location')).toBe('/admin?linkedin=connected');
     const page = await fetch(`${BASE}/admin`);
