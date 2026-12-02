@@ -173,6 +173,7 @@ export const ADMIN_PAGE_HTML = `<!DOCTYPE html>
       <a class="navitem active" data-view="overview" id="nav-overview"><span class="dot idle" id="dot-conn"></span>Overview</a>
       <a class="navitem" data-view="composer" id="nav-composer">Composer</a>
       <a class="navitem" data-view="activity" id="nav-activity">Activity</a>
+      <a class="navitem" data-view="clients" id="nav-clients">AI Clients</a>
       <a class="navitem" data-view="billing" id="nav-billing">Billing</a>
       <a class="navitem" data-view="settings" id="nav-settings">Settings</a>
     </nav>
@@ -344,6 +345,7 @@ function switchView(v) {
   if (v === 'overview') renderOverview();
   else if (v === 'composer') renderComposer();
   else if (v === 'activity') renderActivity();
+  else if (v === 'clients') renderClients();
   else if (v === 'billing') renderBilling();
   else if (v === 'settings') renderSettings();
 }
@@ -743,6 +745,68 @@ async function renderActivity() {
       rows.appendChild(tr);
     }
   }
+}
+
+/* ---- AI client connection setup ---- */
+async function renderClients() {
+  const main = $('main');
+  const origin = window.location.origin;
+  const endpoint = origin + '/mcp';
+  const protectedResourceUrl = origin + '/.well-known/oauth-protected-resource';
+  const authorizationServerUrl = origin + '/.well-known/oauth-authorization-server';
+  main.innerHTML = '<div class="section-title">Connect AI clients</div>' +
+    '<div class="panel"><div class="panel-head"><h3>Remote MCP endpoint</h3><span class="hint">same endpoint for compatible clients</span></div><div class="panel-body">' +
+    '<p>Use this HTTPS URL in ChatGPT or Claude. Each client authenticates separately with its own OAuth grant; your LinkedIn access token is never copied into the client.</p>' +
+    '<div class="field"><label for="client-mcp-url">MCP server URL</label><input id="client-mcp-url" type="text" readonly></div>' +
+    '<div class="toolbar"><button class="btn primary" id="client-copy-url">Copy MCP URL</button><button class="btn" id="client-check">Check OAuth configuration</button></div>' +
+    '<div class="notice info show" style="display:block;margin-top:12px">This URL must be a public HTTPS address. localhost and private network URLs cannot be reached by ChatGPT Cloud or Claude hosted connectors.</div>' +
+    '<div id="client-check-result" style="margin-top:12px"></div></div></div>' +
+    '<div class="panel"><div class="panel-head"><h3>ChatGPT</h3><span class="hint">remote MCP connector</span></div><div class="panel-body">' +
+    '<ol><li>Open ChatGPT settings and navigate to Apps / Connectors (or Developer mode, depending on workspace rollout).</li><li>Add a remote MCP server using the endpoint below.</li><li>Choose OAuth when prompted, sign in to this server, and approve the requested access.</li><li>Confirm that the LinkedIn tools appear, then test a read-only tool such as <code>linkedin_status</code>.</li></ol>' +
+    '<button class="btn" id="client-copy-chatgpt">Copy endpoint for ChatGPT</button></div></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Claude</h3><span class="hint">custom remote connector</span></div><div class="panel-body">' +
+    '<ol><li>Open Claude Settings and the Connectors / Integrations area supported by your plan.</li><li>Add a custom remote MCP connector and paste the same HTTPS endpoint.</li><li>Complete the OAuth sign-in and consent flow in the browser.</li><li>Verify tool discovery and run a read-only LinkedIn status call before enabling write workflows.</li></ol>' +
+    '<button class="btn" id="client-copy-claude">Copy endpoint for Claude</button></div></div>' +
+    '<div class="panel"><div class="panel-head"><h3>Server-side prerequisites</h3><span class="hint">operator configuration — not browser secrets</span></div><div class="panel-body">' +
+    '<table><tbody><tr><td><code>MCP_OAUTH_ISSUER</code></td><td>Set to this deployment’s canonical public HTTPS origin (no /mcp path).</td></tr>' +
+    '<tr><td><code>DATABASE_URL</code></td><td>Persistent PostgreSQL is required for remote OAuth registrations, consents and tokens.</td></tr>' +
+    '<tr><td><code>TOKEN_VAULT_KEY</code></td><td>Set a stable 32-byte base64 key; never enter it into this browser UI.</td></tr>' +
+    '<tr><td>LinkedIn OAuth app</td><td>Configure the exact callback URL shown in Settings and enable only products/scopes approved for your app.</td></tr></tbody></table>' +
+    '<p class="notice info show" style="display:block;margin-top:12px">The UI deliberately does not accept or store LinkedIn client secrets, database credentials, or vault keys. Configure secrets in your deployment secret manager and restart/redeploy the server.</p>' +
+    '</div></div>';
+
+  $('client-mcp-url').value = endpoint;
+  async function copyEndpoint() {
+    try {
+      await navigator.clipboard.writeText(endpoint);
+      $('client-check-result').innerHTML = '<div class="notice ok show">MCP endpoint copied.</div>';
+    } catch {
+      $('client-mcp-url').focus();
+      $('client-mcp-url').select();
+      $('client-check-result').innerHTML = '<div class="notice info show">Clipboard permission unavailable. The endpoint is selected; copy it manually.</div>';
+    }
+  }
+  $('client-copy-url').addEventListener('click', copyEndpoint);
+  $('client-copy-chatgpt').addEventListener('click', copyEndpoint);
+  $('client-copy-claude').addEventListener('click', copyEndpoint);
+  $('client-check').addEventListener('click', async () => {
+    const out = $('client-check-result');
+    out.innerHTML = '<div class="loading">Checking public OAuth discovery documents…</div>';
+    const checks = await Promise.all([protectedResourceUrl, authorizationServerUrl].map(async (url) => {
+      try {
+        const response = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } });
+        const body = await response.json().catch(() => ({}));
+        return { url, ok: response.ok && typeof body === 'object' && body !== null, status: response.status };
+      } catch { return { url, ok: false, status: 'network error' }; }
+    }));
+    out.innerHTML = '<table><thead><tr><th>OAuth discovery</th><th>Result</th></tr></thead><tbody>' +
+      checks.map((c) => '<tr><td class="mono">' + esc(c.url) + '</td><td>' +
+        (c.ok ? '<span class="pill ok">available</span>' : '<span class="pill bad">not available · ' + esc(String(c.status)) + '</span>') +
+        '</td></tr>').join('') + '</tbody></table>' +
+      (checks.every((c) => c.ok)
+        ? '<div class="notice ok show" style="margin-top:10px">OAuth discovery endpoints respond. Complete an actual ChatGPT and Claude connection test to verify client compatibility.</div>'
+        : '<div class="notice err show" style="margin-top:10px">OAuth is not ready. Check MCP_OAUTH_ISSUER, public HTTPS routing, and server logs. No secrets are shown here.</div>');
+  });
 }
 
 /* ---- Settings ---- */
