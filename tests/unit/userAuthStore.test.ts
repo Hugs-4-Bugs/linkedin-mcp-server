@@ -92,3 +92,15 @@ describe('UserAuthStore account state', () => {
     await exec.close();
   });
 });
+
+
+describe('password hash input bounds', () => {
+  it('rejects malformed or excessive stored scrypt parameters without deriving a hash', async () => {
+    const { hashPassword, verifyPassword } = await import('../../src/auth/users/userAuthStore.js');
+    const valid = hashPassword('bounded-password');
+    expect(verifyPassword('bounded-password', valid)).toBe(true);
+    expect(verifyPassword('bounded-password', valid.replace('scrypt$16384$8$1$', 'scrypt$999999999$8$1$'))).toBe(false);
+    expect(verifyPassword('x'.repeat(1025), valid)).toBe(false);
+    expect(() => hashPassword('x'.repeat(1025))).toThrow(/maximum supported length/);
+  });
+});

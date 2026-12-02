@@ -45,6 +45,7 @@ function tokenDigest(token: string): string {
 }
 
 export function hashPassword(password: string): string {
+  if (password.length > 1024) throw new Error('password exceeds the maximum supported length');
   const salt = randomBytes(16);
   const hash = scryptSync(password, salt, 64, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P });
   return `scrypt$${String(SCRYPT_N)}$${String(SCRYPT_R)}$${String(SCRYPT_P)}$${salt.toString('base64')}$${hash.toString('base64')}`;
@@ -56,10 +57,21 @@ export function verifyPassword(password: string, stored: string): boolean {
   const N = Number(parts[1]), r = Number(parts[2]), p = Number(parts[3]);
   const saltB64 = parts[4];
   const hashB64 = parts[5];
-  if (saltB64 === undefined || hashB64 === undefined) return false;
+  // The stored parameters are not trusted input. Only accept the exact
+  // parameters emitted by hashPassword, fixed-size salt/hash and bounded
+  // candidate passwords; malformed rows fail closed without expensive work.
+  if (
+    password.length > 1024
+    || N !== SCRYPT_N
+    || r !== SCRYPT_R
+    || p !== SCRYPT_P
+    || saltB64 === undefined
+    || hashB64 === undefined
+  ) return false;
   const salt = Buffer.from(saltB64, 'base64');
   const expected = Buffer.from(hashB64, 'base64');
-  const actual = scryptSync(password, salt, expected.length, { N, r, p });
+  if (salt.length !== 16 || expected.length !== 64) return false;
+  const actual = scryptSync(password, salt, 64, { N, r, p });
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
