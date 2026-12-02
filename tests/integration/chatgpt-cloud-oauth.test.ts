@@ -186,6 +186,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(doc.registration_endpoint).toBe(`${ISSUER}/oauth/register`);
     expect(doc.code_challenge_methods_supported).toEqual(['S256']);
     expect(doc.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
+    expect(doc.token_endpoint_auth_methods_supported).toEqual(['client_secret_post']);
   });
 
   it('RFC 7591 dynamic client registration succeeds (https redirect URIs)', async () => {
@@ -202,9 +203,53 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const doc = await resp.json() as Record<string, unknown>;
     expect(typeof doc.client_id).toBe('string');
     expect(typeof doc.client_secret).toBe('string');
+    expect(doc.token_endpoint_auth_method).toBe('client_secret_post');
     clientId = String(doc.client_id);
     clientSecret = String(doc.client_secret);
 
+  });
+
+  it('authorization refuses a client that did not register authorization_code', async () => {
+    const registration = await fetch(`${BASE}/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'refresh-only client',
+        redirect_uris: [REDIRECT_URI],
+        grant_types: ['refresh_token'],
+        scope: 'mcp',
+      }),
+    });
+    expect(registration.status).toBe(201);
+    const registered = await registration.json() as Record<string, unknown>;
+    const params = new URLSearchParams({
+      client_id: String(registered.client_id),
+      redirect_uri: REDIRECT_URI,
+      response_type: 'code',
+      code_challenge: 'A'.repeat(43),
+      code_challenge_method: 'S256',
+      scope: 'mcp',
+    });
+    const response = await fetch(`${BASE}/oauth/authorize?${params}`);
+    expect(response.status).toBe(400);
+    const error = await response.json() as Record<string, unknown>;
+    expect(error.error).toBe('unauthorized_client');
+  });
+
+  it('DCR rejects unsupported scopes instead of silently registering them', async () => {
+    const response = await fetch(`${BASE}/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'unsupported-scope client',
+        redirect_uris: [REDIRECT_URI],
+        grant_types: ['authorization_code'],
+        scope: 'mcp openid admin',
+      }),
+    });
+    expect(response.status).toBe(400);
+    const error = await response.json() as Record<string, unknown>;
+    expect(error.error).toBe('invalid_scope');
   });
 
   it('DCR refuses non-https or fragment redirect URIs (no open-redirect surface)', async () => {
