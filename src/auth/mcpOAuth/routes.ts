@@ -457,45 +457,54 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
           oauthError(res, 400, 'invalid_request', 'Malformed code_verifier.');
           return true;
         }
-        const consumed = await deps.store.consumeCode(code, clientId);
-        if (consumed.redirectUri !== redirectUri) {
-          oauthError(res, 400, 'invalid_grant', 'redirect_uri does not match the authorization request.');
+        // Consume the one-time code and persist BOTH tokens atomically. A
+        // wrong redirect/PKCE attempt still commits code consumption; a DB
+        // failure during either token insert rolls the whole grant back so
+        // the client never receives a partial token pair.
+        const exchange = await deps.store.withTransaction(async (txStore) => {
+          const consumed = await txStore.consumeCode(code, clientId);
+          if (consumed.redirectUri !== redirectUri) {
+            return { ok: false as const, error: 'redirect_uri does not match the authorization request.' };
+          }
+          // PKCE S256: base64url(sha256(verifier)) == stored challenge.
+          const computed = createHash('sha256').update(codeVerifier).digest('base64url');
+          if (computed !== consumed.codeChallenge) {
+            return { ok: false as const, error: 'PKCE verification failed.' };
+          }
+          const familyId = randomBytes(16).toString('hex');
+          const access = await txStore.issueToken({
+            kind: 'access',
+            tenantId: consumed.tenantId,
+            userId: consumed.userId,
+            clientId,
+            scope: consumed.scope,
+            ttlMs: deps.accessTtlMs,
+            familyId,
+          });
+          const refresh = await txStore.issueToken({
+            kind: 'refresh',
+            tenantId: consumed.tenantId,
+            userId: consumed.userId,
+            clientId,
+            scope: consumed.scope,
+            // Refresh lives as long as the user's sessions do.
+            ttlMs: 30 * 86_400_000,
+            familyId,
+          });
+          return { ok: true as const, consumed, access, refresh };
+        });
+        if (!exchange.ok) {
+          oauthError(res, 400, 'invalid_grant', exchange.error);
           return true;
         }
-        // PKCE S256: base64url(sha256(verifier)) == stored challenge.
-        const computed = createHash('sha256').update(codeVerifier).digest('base64url');
-        if (computed !== consumed.codeChallenge) {
-          oauthError(res, 400, 'invalid_grant', 'PKCE verification failed.');
-          return true;
-        }
-        const familyId = randomBytes(16).toString('hex');
-        const access = await deps.store.issueToken({
-          kind: 'access',
-          tenantId: consumed.tenantId,
-          userId: consumed.userId,
-          clientId,
-          scope: consumed.scope,
-          ttlMs: deps.accessTtlMs,
-          familyId,
-        });
-        const refresh = await deps.store.issueToken({
-          kind: 'refresh',
-          tenantId: consumed.tenantId,
-          userId: consumed.userId,
-          clientId,
-          scope: consumed.scope,
-          // Refresh lives as long as the user's sessions do.
-          ttlMs: 30 * 86_400_000,
-          familyId,
-        });
         json(res, 200, {
-          access_token: access.token,
+          access_token: exchange.access.token,
           token_type: 'Bearer',
           expires_in: Math.floor(deps.accessTtlMs / 1000),
-          refresh_token: refresh.token,
-          scope: consumed.scope,
+          refresh_token: exchange.refresh.token,
+          scope: exchange.consumed.scope,
         });
-        log.info('mcp oauth tokens issued', { client: clientId, tenant: consumed.tenantId });
+        log.info('mcp oauth tokens issued', { client: clientId, tenant: exchange.consumed.tenantId });
         return true;
       }
 
