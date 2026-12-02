@@ -43,6 +43,7 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
     private readonly fetchImpl: typeof fetch = globalThis.fetch,
     private readonly userinfoTimeoutMs: number = USERINFO_TIMEOUT_MS,
     private readonly publishTimeoutMs: number = PUBLISH_TIMEOUT_MS,
+    private readonly tokenExchangeTimeoutMs: number = TOKEN_EXCHANGE_TIMEOUT_MS,
   ) {}
 
   buildAuthorizeUrl(input: AuthorizeUrlInput): string {
@@ -68,7 +69,7 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => {
       controller.abort();
-    }, TOKEN_EXCHANGE_TIMEOUT_MS);
+    }, this.tokenExchangeTimeoutMs);
     try {
       resp = await this.fetchImpl(LINKEDIN_TOKEN_ENDPOINT, {
         method: 'POST',

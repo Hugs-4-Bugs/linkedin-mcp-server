@@ -249,3 +249,22 @@ describe('persistent LinkedIn OAuth state (PKCE)', () => {
     await exec.close();
   });
 });
+
+
+describe('LinkedIn token exchange timeout', () => {
+  it('aborts a stalled token endpoint and reports a typed timeout', async () => {
+    const fetchImpl: typeof fetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    });
+    const provider = new LinkedInRealProvider(fetchImpl, 10_000, 30_000, 5);
+    await expect(provider.exchangeCode({
+      clientId: 'client',
+      clientSecret: 'secret',
+      redirectUri: 'https://example.test/callback',
+      code: 'authorization-code',
+      codeVerifier: 'a'.repeat(64),
+    })).rejects.toMatchObject({ code: 'timeout' });
+  });
+});
