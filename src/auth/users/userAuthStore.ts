@@ -19,6 +19,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { createLogger } from '../../observability/logger.js';
 import type { SqlExecutor } from '../../storage/sqlExecutor.js';
 import { asString } from '../../storage/sqlExecutor.js';
+import { tenantKey } from '../../identity/tenant.js';
 
 const log = createLogger('auth:users');
 
@@ -297,13 +298,35 @@ export class UserAuthStore {
       const user = rows[0];
       if (user === undefined) return 0;
       const tenantId = asString(user.tenant_id);
+      if (tenantId === undefined) throw new Error('user tenant identity is corrupt');
+      const ownerKey = tenantKey({ tenantId, userId });
+
+      // Delete child/tenant-owned records explicitly. Most product tables
+      // are tenant+user scoped but intentionally do not have cascading FKs;
+      // account erasure must cover every persisted data class, not only the
+      // original M5 tables.
+      await tx.execute({ sql: 'DELETE FROM job_documents WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM jobs WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM scheduled_posts WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM messaging_drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM analytics_metrics WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM oauth_states WHERE tenant_id = $1', params: [ownerKey] });
+      await tx.execute({ sql: 'DELETE FROM mcp_oauth_codes WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM mcp_oauth_tokens WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+
+      // Hosted billing records and usage are tenant-owned as well.
+      await tx.execute({ sql: 'DELETE FROM webhook_events WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM subscriptions WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM entitlements WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM usage_counters WHERE tenant_id = $1', params: [tenantId] });
 
       await tx.execute({ sql: 'DELETE FROM linkedin_tokens WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM publish_operations WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM publish_budgets WHERE tenant_id = $1', params: [tenantId] });
-      await tx.execute({ sql: 'DELETE FROM audit_log WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM api_tokens WHERE tenant_id = $1', params: [tenantId] });
-      // sessions + any remaining tenant rows go via the users FK cascade.
+      await tx.execute({ sql: 'DELETE FROM audit_log WHERE tenant_id = $1', params: [tenantId] });
+      // Sessions cascade through the users FK; the user row goes last.
       const n = await tx.execute({ sql: 'DELETE FROM users WHERE id = $1', params: [userId] });
       log.info('account removed', { userId, tenants: 1, rows: n });
       return n > 0 ? 1 : 0;
