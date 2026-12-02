@@ -93,6 +93,31 @@ describe('webhook event persistence + dedupe (real PG)', () => {
     expect(await store.subscriptionOf('tenant-c')).toBeUndefined();
   });
 
+  it('concurrent first webhooks serialize on a newly materialized subscription row', async () => {
+    const store = new SqlBillingStore(exec);
+    const tenant = 'tenant-first-webhook-race';
+    const outcomes = await Promise.all([
+      store.applyEvent(event('evt_first_pending_a', 'subscription.pending', tenant), NOW),
+      store.applyEvent(event('evt_first_pending_b', 'subscription.pending', tenant), NOW + 1_000),
+    ]);
+    expect(outcomes).toEqual(['applied', 'applied']);
+    const events = await exec.query({
+      sql: 'SELECT COUNT(*)::int AS n FROM webhook_events WHERE tenant_id = $1',
+      params: [tenant],
+    });
+    expect(Number(events[0]?.n)).toBe(2);
+    const sub = await store.subscriptionOf(tenant);
+    const ent = await store.entitlementOf(tenant, NOW + 2_000);
+    expect(sub?.entitlementStatus).toBe('past_due');
+    expect(sub?.graceEndsAt).not.toBeNull();
+    expect(ent?.entitlementStatus).toBe(sub?.entitlementStatus);
+    const rows = await exec.query({
+      sql: 'SELECT COUNT(*)::int AS n FROM subscriptions WHERE tenant_id = $1',
+      params: [tenant],
+    });
+    expect(Number(rows[0]?.n)).toBe(1);
+  });
+
   it('lifecycle: cancelled webhook revokes the entitlement in SQL', async () => {
     const store = new SqlBillingStore(exec);
     await store.applyEvent(event('evt_pg_3', 'subscription.authenticated', 'tenant-c'), NOW);

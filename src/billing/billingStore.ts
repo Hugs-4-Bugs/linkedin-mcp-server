@@ -131,10 +131,20 @@ export class SqlBillingStore implements BillingStore {
       if (claimed === 0) {
         return 'duplicate' as const;
       }
-      // Issue #32: lock the subscription row for the read-modify-write
-      // (same discipline as usage_counters): two concurrent DISTINCT
-      // events for one tenant previously interleaved into a lost update.
-      // SQLite serializes writers on one connection; PG needs the lock.
+      // Materialize a placeholder row BEFORE SELECT ... FOR UPDATE.
+      // A row lock cannot lock a row that does not exist: concurrent first
+      // webhooks for a new tenant could both read "no subscription" and
+      // overwrite one another in the upsert below. ON CONFLICT serializes
+      // the first insert; every contender then locks the existing row.
+      await tx.execute({
+        sql: `INSERT INTO subscriptions (tenant_id, subscription_id, plan_id, provider_status,
+                entitlement_status, grace_ends_at, updated_at)
+              VALUES ($1, $2, $3, $4, 'trial', NULL, $5)
+              ON CONFLICT (tenant_id) DO NOTHING`,
+        params: [event.tenantId, event.subscriptionId, event.planId, event.providerStatus, new Date(now).toISOString()],
+      });
+      // Lock the now-guaranteed row for the read-modify-write. SQLite
+      // serializes writers on its single connection.
       const subSelect = this.exec.kind === 'postgres'
         ? `SELECT tenant_id, subscription_id, plan_id, provider_status,
                      entitlement_status, grace_ends_at, updated_at
