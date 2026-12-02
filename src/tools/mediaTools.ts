@@ -157,6 +157,9 @@ export async function uploadMediaTool(
   try {
     const buf = Buffer.from(input.dataBase64, 'base64');
     if (buf.byteLength === 0) throw new Error('empty payload');
+    if (buf.toString('base64').replace(/=+$/, '') !== input.dataBase64.replace(/=+$/, '')) {
+      throw new Error('non-canonical base64');
+    }
     data = new Uint8Array(buf);
   } catch {
     return fail('dataBase64 is not valid base64-encoded image bytes.', 'validation');

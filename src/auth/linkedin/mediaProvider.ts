@@ -201,8 +201,7 @@ export function validateBase64Encoding(value: string): boolean {
   const padded = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
   const unpadded = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}|[A-Za-z0-9+/]{3})?$/;
   if (!padded.test(value) && !unpadded.test(value)) return false;
-  const decoded = Buffer.from(value, 'base64');
-  return decoded.toString('base64').replace(/=+$/, '') === value.replace(/=+$/, '');
+  return true;
 }
 
 function imageDimensions(data: Uint8Array, mime: string): { width: number; height: number } | undefined {
