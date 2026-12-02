@@ -584,6 +584,17 @@ async function renderOverview() {
     '<button class="btn danger" id="btn-disconnect" ' + (connected ? '' : 'disabled') + '>Disconnect</button></div>' +
     '<div class="notice ok" id="ov-ok"></div><div class="notice err" id="ov-err"></div>';
 
+  const callbackState = new URLSearchParams(window.location.search).get('linkedin');
+  if (callbackState === 'connected' || callbackState === 'error') {
+    const notice = document.createElement('div');
+    notice.className = 'notice ' + (callbackState === 'connected' ? 'ok' : 'err') + ' show';
+    notice.textContent = callbackState === 'connected'
+      ? 'LinkedIn account connected successfully. Verify your granted scopes below before publishing.'
+      : 'LinkedIn connection did not complete. Retry the connection and check the server logs if it fails again.';
+    main.prepend(notice);
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
   const connBody = $('ov-conn');
   if (status && status.__isError) {
     connBody.innerHTML = '<div class="pill bad">not connected</div>';
