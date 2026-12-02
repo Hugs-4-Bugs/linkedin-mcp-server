@@ -230,7 +230,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
       code_challenge_method: 'S256',
       scope: 'mcp',
     });
-    const response = await fetch(`${BASE}/oauth/authorize?${params}`);
+    const response = await fetch(`${BASE}/oauth/authorize?${params.toString()}`);
     expect(response.status).toBe(400);
     const error = await response.json() as Record<string, unknown>;
     expect(error.error).toBe('unauthorized_client');
