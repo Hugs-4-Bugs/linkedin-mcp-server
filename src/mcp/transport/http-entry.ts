@@ -328,14 +328,25 @@ async function handleOAuthRoutes(
   const state = url.searchParams.get('state') ?? '';
   const code = url.searchParams.get('code') ?? '';
   const errorParam = url.searchParams.get('error');
+  const browserFlow = typeof req.headers.accept === 'string' && req.headers.accept.includes('text/html');
   if (errorParam !== null) {
     log.info('oauth callback error param', { errorParam });
-    res.writeHead(400, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'LinkedIn returned an authorization error', detail: errorParam }));
+    if (browserFlow) {
+      res.writeHead(303, { location: '/admin?linkedin=error' });
+      res.end();
+    } else {
+      res.writeHead(400, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: 'LinkedIn returned an authorization error' }));
+    }
     return true;
   }
   if (state === '' || code === '') {
-    jsonError(res, 400, 'missing state or code');
+    if (browserFlow) {
+      res.writeHead(303, { location: '/admin?linkedin=error' });
+      res.end();
+    } else {
+      jsonError(res, 400, 'missing state or code');
+    }
     return true;
   }
   // Redirect-safety: callback only ever 200s/400s — it never redirects to a
@@ -343,23 +354,39 @@ async function handleOAuthRoutes(
   try {
     const status = await runtime.connection.handleCallback(tenantCtx, state, code);
     log.info('oauth callback accepted', { scopes: status.scopes.join(' '), tenant: tenantCtx.tenantId });
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(
-      JSON.stringify({
+    if (browserFlow) {
+      // Browser OAuth returns the user to the console; API clients retain
+      // the JSON callback contract. The destination is a fixed local path,
+      // never a query/caller-controlled redirect.
+      res.writeHead(303, { location: '/admin?linkedin=connected' });
+      res.end();
+    } else {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
         connected: true,
         expiresAt: status.expiresAt,
         scopes: status.scopes,
         memberId: status.memberId,
-      }),
-    );
+      }));
+    }
   } catch (err) {
     if (err instanceof CallbackError) {
       const status = err.code === 'state' ? 400 : 502;
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
+      if (browserFlow) {
+        res.writeHead(303, { location: '/admin?linkedin=error' });
+        res.end();
+      } else {
+        res.writeHead(status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: err.message }));
+      }
     } else {
       log.error('callback failed', { error: err instanceof Error ? err.message : String(err) });
-      jsonError(res, 500, 'callback handling failed');
+      if (browserFlow) {
+        res.writeHead(303, { location: '/admin?linkedin=error' });
+        res.end();
+      } else {
+        jsonError(res, 500, 'callback handling failed');
+      }
     }
   }
   return true;
