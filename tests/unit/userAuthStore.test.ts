@@ -73,3 +73,22 @@ describe('UserAuthStore account erasure', () => {
     await exec.close();
   });
 });
+
+
+describe('UserAuthStore account state', () => {
+  it('does not treat disabled or deleted users as active', async () => {
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const auth = new UserAuthStore(exec);
+    const user = await auth.createUser('state-user', 'test-password');
+    await expect(auth.isUserActive(user.id, user.tenantId)).resolves.toBe(true);
+    await exec.execute({
+      sql: 'UPDATE users SET disabled_at = $1 WHERE id = $2',
+      params: [new Date().toISOString(), user.id],
+    });
+    await expect(auth.isUserActive(user.id, user.tenantId)).resolves.toBe(false);
+    await auth.deleteUser(user.id);
+    await expect(auth.isUserActive(user.id, user.tenantId)).resolves.toBe(false);
+    await exec.close();
+  });
+});

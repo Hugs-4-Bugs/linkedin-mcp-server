@@ -252,6 +252,7 @@ async function authenticate(
     if (parts.mcpOAuth !== undefined && bearer.startsWith('mcp-t_')) {
       try {
         const token = await parts.mcpOAuth.resolveAccessToken(bearer);
+        if (!(await parts.authStore.isUserActive(token.userId, token.tenantId))) return null;
         return { tenantId: token.tenantId, via: 'mcp-oauth' };
       } catch {
         return null;

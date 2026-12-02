@@ -122,6 +122,15 @@ export class UserAuthStore {
     return { id, username, tenantId, role };
   }
 
+  /** Check the current account state before honoring long-lived bearer grants. */
+  async isUserActive(userId: string, tenantId: string): Promise<boolean> {
+    const rows = await this.exec.query({
+      sql: 'SELECT id FROM users WHERE id = $1 AND tenant_id = $2 AND disabled_at IS NULL',
+      params: [userId, tenantId],
+    });
+    return rows.length === 1;
+  }
+
   /** Verify credentials -> user (no session yet). Generic failure message. */
   async verifyCredential(username: string, password: string): Promise<AuthUser> {
     const rows = await this.exec.query({
