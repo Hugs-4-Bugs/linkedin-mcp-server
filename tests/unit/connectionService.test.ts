@@ -214,14 +214,15 @@ describe('persistent LinkedIn OAuth state (PKCE)', () => {
     await applyMigrations(exec);
     const stateStore = new SqlOAuthStateStore(exec, 600_000);
     let exchangedVerifier: string | undefined;
-    const fetchImpl: typeof fetch = async (_input, init) => {
-      const body = new URLSearchParams(String(init?.body ?? ''));
+    const fetchImpl: typeof fetch = (_input, init) => {
+      const encodedBody = typeof init?.body === 'string' ? init.body : '';
+      const body = new URLSearchParams(encodedBody);
       exchangedVerifier = body.get('code_verifier') ?? undefined;
-      return new Response(JSON.stringify({
+      return Promise.resolve(new Response(JSON.stringify({
         access_token: 'AQV-persistent-test',
         expires_in: 3600,
         scope: 'openid profile email w_member_social',
-      }), { status: 200, headers: { 'content-type': 'application/json' } });
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
     };
     const provider = new LinkedInRealProvider(fetchImpl);
     const service = new LinkedInConnectionService(
@@ -235,14 +236,15 @@ describe('persistent LinkedIn OAuth state (PKCE)', () => {
     const start = await service.connect(LOCAL_DEV_TENANT);
     const verifier = await stateStore.verifierOf(start.state);
     expect(verifier).toBeDefined();
+    const verifierValue = verifier ?? '';
     const authorizeUrl = new URL(start.authorizationUrl);
     expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
     expect(authorizeUrl.searchParams.get('code_challenge')).toBe(
-      createHash('sha256').update(verifier!).digest('base64url'),
+      createHash('sha256').update(verifierValue).digest('base64url'),
     );
 
     await service.handleCallback(LOCAL_DEV_TENANT, start.state, 'authorization-code');
-    expect(exchangedVerifier).toBe(verifier);
+    expect(exchangedVerifier).toBe(verifierValue);
     expect(await stateStore.verifierOf(start.state)).toBeUndefined();
     await exec.close();
   });
