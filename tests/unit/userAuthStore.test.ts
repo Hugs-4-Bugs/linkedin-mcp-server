@@ -25,8 +25,8 @@ describe('UserAuthStore account erasure', () => {
       params: ['doc-1', user.tenantId, user.id, 'job-1', 'resume'],
     });
     await exec.execute({
-      sql: 'INSERT INTO drafts (id, tenant_id, user_id, text) VALUES ($1, $2, $3, $4)',
-      params: ['draft-1', user.tenantId, user.id, 'private draft'],
+      sql: 'INSERT INTO drafts (id, tenant_id, user_id, text, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      params: ['draft-1', user.tenantId, user.id, 'private draft', new Date().toISOString(), new Date().toISOString()],
     });
     await exec.execute({
       sql: 'INSERT INTO messaging_drafts (id, tenant_id, user_id, recipient_hint, body) VALUES ($1, $2, $3, $4, $5)',
