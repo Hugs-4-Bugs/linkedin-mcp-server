@@ -765,6 +765,9 @@ async function renderClients() {
   const endpoint = origin + '/mcp';
   const protectedResourceUrl = origin + '/.well-known/oauth-protected-resource';
   const authorizationServerUrl = origin + '/.well-known/oauth-authorization-server';
+  const healthUrl = origin + '/healthz';
+  const readinessUrl = origin + '/ready';
+  const linkedinCallbackUrl = origin + '/linkedin/callback';
   main.innerHTML = '<div class="section-title">Connect AI clients</div>' +
     '<div class="panel"><div class="panel-head"><h3>Remote MCP endpoint</h3><span class="hint">same endpoint for compatible clients</span></div><div class="panel-body">' +
     '<p>Use this HTTPS URL in ChatGPT or Claude. Each client authenticates separately with its own OAuth grant; your LinkedIn access token is never copied into the client.</p>' +
@@ -778,15 +781,21 @@ async function renderClients() {
     '<div class="panel"><div class="panel-head"><h3>Claude</h3><span class="hint">custom remote connector</span></div><div class="panel-body">' +
     '<ol><li>Open Claude Settings and the Connectors / Integrations area supported by your plan.</li><li>Add a custom remote MCP connector and paste the same HTTPS endpoint.</li><li>Complete the OAuth sign-in and consent flow in the browser.</li><li>Verify tool discovery and run a read-only LinkedIn status call before enabling write workflows.</li></ol>' +
     '<button class="btn" id="client-copy-claude">Copy endpoint for Claude</button></div></div>' +
+    '<div class="panel"><div class="panel-head"><h3>LinkedIn OAuth application</h3><span class="hint">register this exact callback with LinkedIn</span></div><div class="panel-body">' +
+    '<div class="field"><label for="client-linkedin-callback">Authorized redirect URL</label><input id="client-linkedin-callback" type="text" readonly></div>' +
+    '<div class="field"><label>Requested scopes</label><div class="mono">openid · profile · email · w_member_social</div></div>' +
+    '<p class="hint">The LinkedIn app must have the corresponding products and permissions approved. The server uses LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET and LINKEDIN_REDIRECT_URI from its deployment environment.</p></div></div>' +
     '<div class="panel"><div class="panel-head"><h3>Server-side prerequisites</h3><span class="hint">operator configuration — not browser secrets</span></div><div class="panel-body">' +
-    '<table><tbody><tr><td><code>MCP_OAUTH_ISSUER</code></td><td>Set to this deployment’s canonical public HTTPS origin (no /mcp path).</td></tr>' +
-    '<tr><td><code>DATABASE_URL</code></td><td>Persistent PostgreSQL is required for remote OAuth registrations, consents and tokens.</td></tr>' +
-    '<tr><td><code>TOKEN_VAULT_KEY</code></td><td>Set a stable 32-byte base64 key; never enter it into this browser UI.</td></tr>' +
-    '<tr><td>LinkedIn OAuth app</td><td>Configure the exact callback URL shown in Settings and enable only products/scopes approved for your app.</td></tr></tbody></table>' +
-    '<p class="notice info show" style="display:block;margin-top:12px">The UI deliberately does not accept or store LinkedIn client secrets, database credentials, or vault keys. Configure secrets in your deployment secret manager and restart/redeploy the server.</p>' +
+    '<table><tbody><tr><td><code>MCP_OAUTH_ISSUER</code></td><td>Canonical public HTTPS origin, without the /mcp path; must match OAuth discovery issuer.</td></tr>' +
+    '<tr><td><code>DATABASE_URL</code></td><td>Persistent PostgreSQL for remote OAuth clients, consents and tokens.</td></tr>' +
+    '<tr><td><code>TOKEN_VAULT_KEY</code></td><td>Stable base64-encoded 32-byte key for encrypted LinkedIn tokens.</td></tr>' +
+    '<tr><td><code>OAUTH_PROVIDER</code></td><td>Set to <code>linkedin</code> for real LinkedIn OAuth (not <code>mock</code>).</td></tr>' +
+    '<tr><td>LinkedIn credentials</td><td><code>LINKEDIN_CLIENT_ID</code>, <code>LINKEDIN_CLIENT_SECRET</code> and exact <code>LINKEDIN_REDIRECT_URI</code>.</td></tr></tbody></table>' +
+    '<p class="notice info show" style="display:block;margin-top:12px">Secrets are intentionally not accepted or displayed in this browser UI. Configure them in the deployment secret manager, then restart/redeploy the server.</p>' +
     '</div></div>';
 
   $('client-mcp-url').value = endpoint;
+  $('client-linkedin-callback').value = linkedinCallbackUrl;
   async function copyEndpoint() {
     try {
       await navigator.clipboard.writeText(endpoint);
@@ -802,21 +811,48 @@ async function renderClients() {
   $('client-copy-claude').addEventListener('click', copyEndpoint);
   $('client-check').addEventListener('click', async () => {
     const out = $('client-check-result');
-    out.innerHTML = '<div class="loading">Checking public OAuth discovery documents…</div>';
-    const checks = await Promise.all([protectedResourceUrl, authorizationServerUrl].map(async (url) => {
+    out.innerHTML = '<div class="loading">Checking backend health, persistence readiness and OAuth metadata…</div>';
+    const getJson = async (url) => {
       try {
         const response = await fetch(url, { credentials: 'same-origin', headers: { accept: 'application/json' } });
-        const body = await response.json().catch(() => ({}));
-        return { url, ok: response.ok && typeof body === 'object' && body !== null, status: response.status };
-      } catch { return { url, ok: false, status: 'network error' }; }
-    }));
-    out.innerHTML = '<table><thead><tr><th>OAuth discovery</th><th>Result</th></tr></thead><tbody>' +
-      checks.map((c) => '<tr><td class="mono">' + esc(c.url) + '</td><td>' +
-        (c.ok ? '<span class="pill ok">available</span>' : '<span class="pill bad">not available · ' + esc(String(c.status)) + '</span>') +
+        const body = await response.json().catch(() => null);
+        return { url, status: response.status, ok: response.ok && body !== null, body };
+      } catch { return { url, status: 'network error', ok: false, body: null }; }
+    };
+    const checks = await Promise.all([healthUrl, readinessUrl, protectedResourceUrl, authorizationServerUrl].map(getJson));
+    const byUrl = Object.fromEntries(checks.map((c) => [c.url, c]));
+    const health = byUrl[healthUrl];
+    const ready = byUrl[readinessUrl];
+    const resource = byUrl[protectedResourceUrl];
+    const authServer = byUrl[authorizationServerUrl];
+    const expectedIssuer = origin.replace(/\\/+$/, '');
+    const metadataValid = !!resource && !!authServer &&
+      resource.ok && authServer.ok &&
+      resource.body.resource === endpoint &&
+      Array.isArray(resource.body.authorization_servers) &&
+      resource.body.authorization_servers.includes(expectedIssuer) &&
+      authServer.body.issuer === expectedIssuer &&
+      authServer.body.authorization_endpoint === expectedIssuer + '/oauth/authorize' &&
+      authServer.body.token_endpoint === expectedIssuer + '/oauth/token' &&
+      authServer.body.registration_endpoint === expectedIssuer + '/oauth/register' &&
+      Array.isArray(authServer.body.code_challenge_methods_supported) &&
+      authServer.body.code_challenge_methods_supported.includes('S256');
+    const rows = [
+      { label: 'HTTP health', item: health, ok: !!health && health.ok && health.body.ok === true },
+      { label: 'Persistence readiness', item: ready, ok: !!ready && ready.ok && ready.body.ok === true },
+      { label: 'Protected-resource metadata', item: resource, ok: !!resource && resource.ok && resource.body.resource === endpoint },
+      { label: 'Authorization-server metadata', item: authServer, ok: !!authServer && authServer.ok && metadataValid },
+    ];
+    out.innerHTML = '<table><thead><tr><th>Backend check</th><th>Result</th><th>Details</th></tr></thead><tbody>' +
+      rows.map((r) => '<tr><td>' + esc(r.label) + '</td><td>' +
+        (r.ok ? '<span class="pill ok">pass</span>' : '<span class="pill bad">fail</span>') +
+        '</td><td class="mono">' + esc(String(r.item ? r.item.status : 'not checked')) +
+        (r.item && r.item.body && r.item.body.backend ? ' · ' + esc(String(r.item.body.backend)) : '') +
+        (r.item && r.item.body && r.item.body.issuer ? ' · issuer ' + esc(String(r.item.body.issuer)) : '') +
         '</td></tr>').join('') + '</tbody></table>' +
-      (checks.every((c) => c.ok)
-        ? '<div class="notice ok show" style="margin-top:10px">OAuth discovery endpoints respond. Complete an actual ChatGPT and Claude connection test to verify client compatibility.</div>'
-        : '<div class="notice err show" style="margin-top:10px">OAuth is not ready. Check MCP_OAUTH_ISSUER, public HTTPS routing, and server logs. No secrets are shown here.</div>');
+      (rows.every((r) => r.ok)
+        ? '<div class="notice ok show" style="margin-top:10px">Backend checks passed: health, storage readiness and OAuth discovery metadata match this deployment. This does not prove a live ChatGPT or Claude authorization completed.</div>'
+        : '<div class="notice err show" style="margin-top:10px">Backend integration is not ready. Verify public HTTPS routing, MCP_OAUTH_ISSUER matches this origin, persistent DATABASE_URL is healthy, and server logs. A successful health check alone is not enough.</div>');
   });
 }
 
