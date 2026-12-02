@@ -234,7 +234,7 @@ describe('publish integration (confirm/budget/ledger/ambiguity)', () => {
       postOps: sqlOps,
       publishBudgetSql: sqlBudget,
       vault: {
-        get: async () => ({
+        get: () => Promise.resolve({
           accessToken: token,
           expiresAt: Date.now() + 3_600_000,
           scopes: ['openid', 'w_member_social'],
