@@ -41,6 +41,18 @@ function documentGate(ctx: ToolContext): ToolResult | undefined {
   return undefined;
 }
 
+function titleMatchesMime(title: string, mime: string): boolean {
+  const extension = title.toLowerCase().split('.').pop() ?? '';
+  const expected: Record<string, string> = {
+    'application/pdf': 'pdf',
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-powerpoint': 'ppt',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  };
+  return extension === expected[mime];
+}
+
 function validFile(data: Uint8Array, mime: string): boolean {
   if (mime === 'application/pdf') return data.length >= 5 && new TextDecoder().decode(data.slice(0, 5)) === '%PDF-';
   if (mime === 'application/msword' || mime === 'application/vnd.ms-powerpoint') return data.length >= 8 && data[0] === 0xd0 && data[1] === 0xcf && data[2] === 0x11 && data[3] === 0xe0;
@@ -64,6 +76,7 @@ export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof
   const provider = ctx.documentsProvider;
   if (provider === undefined) return fail('Documents provider missing.', 'not-available');
   if (input.sizeBytes > DOCUMENT_MAX_BYTES) return fail('Document exceeds the configured size limit.', 'validation');
+  if (!titleMatchesMime(input.title, input.mimeType)) return fail('File extension does not match the declared MIME type.', 'validation');
   const tokens = await ctx.vault.get(ctx.tenant);
   if (tokens === undefined) return fail('No LinkedIn account is connected.', 'not-connected');
   if (tokens.expiresAt <= ctx.now()) return fail('LinkedIn connection expired; reconnect.', 'expired');
@@ -95,6 +108,7 @@ export async function publishWithDocumentTool(ctx: ToolContext, input: z.infer<t
   if (provider === undefined) return fail('Documents provider missing.', 'not-available');
   const report = reportPostText(input.text);
   if (!report.valid) return fail(`Post text failed validation: ${report.problems.map(p => p.message).join('; ')}`, 'validation');
+  if (input.confirm !== true) return fail('confirm=true is required to publish a document post.', 'confirmation-required');
   const tokens = await ctx.vault.get(ctx.tenant);
   if (tokens === undefined) return fail('No LinkedIn account is connected.', 'not-connected');
   if (tokens.expiresAt <= ctx.now()) return fail('LinkedIn connection expired; reconnect.', 'expired');
@@ -111,6 +125,7 @@ export async function publishWithDocumentTool(ctx: ToolContext, input: z.infer<t
     await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'failure');
     return fail('Daily publication budget exhausted.', 'rate-limited');
   }
+  let writeAttempted = false;
   try {
     const status = await provider.status({ accessToken: tokens.accessToken, documentUrn: input.documentUrn });
     if (status !== 'AVAILABLE') {
@@ -122,6 +137,7 @@ export async function publishWithDocumentTool(ctx: ToolContext, input: z.infer<t
       await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'failure');
       return fail('The configured LinkedIn provider does not support document publishing.', 'not-available');
     }
+    writeAttempted = true;
     const result = await publisher.publishPostWithDocument({ accessToken: tokens.accessToken, memberSub: tokens.memberSub, text: input.text, documentUrn: input.documentUrn, title: input.title });
     if (result.confirmed) {
       await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'success', result.postUrn);
@@ -130,7 +146,7 @@ export async function publishWithDocumentTool(ctx: ToolContext, input: z.infer<t
     await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, result.ambiguous ? 'ambiguous' : 'failure');
     return result.ambiguous ? ok({ published: false, code: 'ambiguous', message: 'Outcome unknown. Do not retry blindly.' }) : fail('LinkedIn refused the document post.', 'write-rejected');
   } catch (err) {
-    await Promise.resolve(ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'ambiguous')).catch(() => undefined);
+    await Promise.resolve(ctx.postOps.exit(ctx.tenant.tenantId, operationHash, writeAttempted ? 'ambiguous' : 'failure')).catch(() => undefined);
     if (err instanceof ProviderError) return fail(err.message, ['timeout', 'network', 'http-status'].includes(err.code) ? 'ambiguous' : err.code);
     return fail(err instanceof Error ? err.message : 'Document publishing failed.', 'provider-error');
   }

@@ -27,7 +27,7 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
       headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
       body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${input.memberSub}` } }),
     }, 'documents initializeUpload');
-    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents initializeUpload refused (${String(resp.status)})`, resp.status);
+    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `documents initializeUpload returned ${String(resp.status)}`, resp.status);
     if (resp.status >= 500) throw new ProviderError('http-status', `documents initializeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
     let body: { value?: { uploadUrl?: unknown; document?: unknown } };
     try { body = await resp.json() as { value?: { uploadUrl?: unknown; document?: unknown } }; } catch { throw new ProviderError('invalid-response', 'documents initializeUpload returned non-JSON'); }
@@ -49,7 +49,7 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
   async status(input: { accessToken: string; documentUrn: string }): Promise<DocumentStatus> {
     if (!DOCUMENT_URN_PATTERN.test(input.documentUrn)) throw new ProviderError('invalid-response', 'invalid document URN');
     const resp = await this.request(`${LINKEDIN_DOCUMENTS_ENDPOINT}/${encodeURIComponent(input.documentUrn)}`, {
-      method: 'GET', headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION },
+      method: 'GET', redirect: 'error', headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION },
     }, 'documents status');
     if (resp.status === 404) return 'UNAVAILABLE';
     if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents status refused (${String(resp.status)})`, resp.status);
