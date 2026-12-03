@@ -72,12 +72,12 @@ export type MetricRecordInput = z.infer<typeof MetricRecordInputSchema>;
 export const MetricBatchImportInputSchema = z.object({
   metrics: z.array(z.object({
     metricKey: z.string().min(1).max(100),
-    value: z.number().finite().min(-1_000_000_000_000).max(1_000_000_000_000),
+    value: z.number().min(-1_000_000_000_000).max(1_000_000_000_000),
     recordedFor: z.string().min(1).max(200),
   }).strict()).min(1).max(100),
   provenance: z.object({
     source: z.string().trim().min(1).max(200),
-    sourceUrl: z.string().url().max(2048).optional(),
+    sourceUrl: z.url().max(2048).optional(),
     note: z.string().max(500).optional(),
   }).strict(),
 }).strict();
