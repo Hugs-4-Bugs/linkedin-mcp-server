@@ -115,7 +115,6 @@ export class LinkedInConnectionService {
       clientSecret: this.config.LINKEDIN_CLIENT_SECRET ?? 'mock-secret',
       redirectUri: this.config.LINKEDIN_REDIRECT_URI ?? 'http://127.0.0.1/mock-callback',
       code,
-      ...(codeVerifier !== undefined ? { codeVerifier } : {}),
     });
     await this.vault.put(tenant, {
       accessToken: result.accessToken,
