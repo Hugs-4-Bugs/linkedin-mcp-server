@@ -75,24 +75,7 @@ export class SqlAnalyticsStore {
   constructor(private readonly exec: SqlExecutor) {}
 
   async record(input: NewMetric, nowIso: string, id = randomUUID()): Promise<MetricRecord> {
-    if (!METRIC_KEY_PATTERN.test(input.metricKey)) {
-      throw new AnalyticsError('Metric key must be lowercase letters/digits/_./:/- (max 100).', 'invalid-input');
-    }
-    if (!Number.isFinite(input.value) || Math.abs(input.value) > METRIC_VALUE_ABS_MAX) {
-      throw new AnalyticsError('Metric value must be a finite number within bounds.', 'invalid-input');
-    }
-    if (input.recordedFor.length === 0 || input.recordedFor.length > METRIC_FOR_MAX) {
-      throw new AnalyticsError(`Recorded-for must be 1..${String(METRIC_FOR_MAX)} characters.`, 'invalid-input');
-    }
-    if (input.tenantId.length === 0 || input.userId.length === 0) {
-      throw new AnalyticsError('Analytics ownership identifiers are required.', 'invalid-input');
-    }
-    if (input.dataOrigin === 'user-supplied' && (input.provenance === undefined || input.provenance.source.trim().length === 0)) {
-      throw new AnalyticsError('User-supplied metrics must carry provenance (source).', 'invalid-input');
-    }
-    if (input.provenance?.note !== undefined && input.provenance.note.length > METRIC_NOTE_MAX) {
-      throw new AnalyticsError(`Provenance note must be at most ${String(METRIC_NOTE_MAX)} characters.`, 'invalid-input');
-    }
+    validateNewMetric(input);
     await this.exec.execute({
       sql: `INSERT INTO analytics_metrics (id, tenant_id, user_id, metric_key, value, recorded_for, data_origin, provenance, created_at)
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
@@ -105,6 +88,40 @@ export class SqlAnalyticsStore {
     const got = await this.get(input.tenantId, input.userId, id);
     if (got === null) throw new AnalyticsError('Metric insert did not persist.', 'invalid-input');
     return got;
+  }
+
+  /** Atomic import: every row is validated before any insert, and the batch commits or rolls back as one unit. */
+  async recordBatch(inputs: readonly NewMetric[], nowIso: string): Promise<MetricRecord[]> {
+    if (inputs.length < 1 || inputs.length > ANALYTICS_PAGE_MAX) {
+      throw new AnalyticsError(`Metric import must contain 1..${String(ANALYTICS_PAGE_MAX)} rows.`, 'invalid-input');
+    }
+    for (const input of inputs) validateNewMetric(input);
+    const rows = inputs.map((input) => ({
+      id: randomUUID(),
+      input,
+      provenance: JSON.stringify(input.provenance ?? null),
+    }));
+    await this.exec.with(async (tx) => {
+      for (const row of rows) {
+        await tx.execute({
+          sql: `INSERT INTO analytics_metrics (id, tenant_id, user_id, metric_key, value, recorded_for, data_origin, provenance, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          params: [row.id, row.input.tenantId, row.input.userId, row.input.metricKey, row.input.value,
+            row.input.recordedFor, row.input.dataOrigin, row.provenance, nowIso],
+        });
+      }
+    });
+    return rows.map((row) => ({
+      id: row.id,
+      tenantId: row.input.tenantId,
+      userId: row.input.userId,
+      metricKey: row.input.metricKey,
+      value: row.input.value,
+      recordedFor: row.input.recordedFor,
+      dataOrigin: row.input.dataOrigin,
+      provenance: row.input.provenance ?? null,
+      createdAt: nowIso,
+    }));
   }
 
   async get(tenantId: string, userId: string, id: string): Promise<MetricRecord | null> {
@@ -209,6 +226,27 @@ export class SqlAnalyticsStore {
       params: [id, tenantId, userId],
     });
     return affected === 1;
+  }
+}
+
+function validateNewMetric(input: NewMetric): void {
+  if (!METRIC_KEY_PATTERN.test(input.metricKey)) {
+    throw new AnalyticsError('Metric key must be lowercase letters/digits/_./:/- (max 100).', 'invalid-input');
+  }
+  if (!Number.isFinite(input.value) || Math.abs(input.value) > METRIC_VALUE_ABS_MAX) {
+    throw new AnalyticsError('Metric value must be a finite number within bounds.', 'invalid-input');
+  }
+  if (input.recordedFor.length === 0 || input.recordedFor.length > METRIC_FOR_MAX) {
+    throw new AnalyticsError(`Recorded-for must be 1..${String(METRIC_FOR_MAX)} characters.`, 'invalid-input');
+  }
+  if (input.tenantId.length === 0 || input.userId.length === 0) {
+    throw new AnalyticsError('Analytics ownership identifiers are required.', 'invalid-input');
+  }
+  if (input.dataOrigin === 'user-supplied' && (input.provenance === undefined || input.provenance.source.trim().length === 0)) {
+    throw new AnalyticsError('User-supplied metrics must carry provenance (source).', 'invalid-input');
+  }
+  if (input.provenance?.note !== undefined && input.provenance.note.length > METRIC_NOTE_MAX) {
+    throw new AnalyticsError(`Provenance note must be at most ${String(METRIC_NOTE_MAX)} characters.`, 'invalid-input');
   }
 }
 
