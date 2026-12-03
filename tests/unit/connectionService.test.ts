@@ -216,7 +216,7 @@ describe('LinkedIn self-serve OAuth uses standard three-legged authorization cod
     const fetchImpl: typeof fetch = (_input, init) => {
       exchangeBody = new URLSearchParams(typeof init?.body === 'string' ? init.body : '');
       return Promise.resolve(new Response(JSON.stringify({
-        access_token: 'AQV-standard-oauth-test',
+        access_token: 'fake-token-standard-oauth-test',
         expires_in: 3600,
         scope: 'openid profile email w_member_social',
       }), { status: 200, headers: { 'content-type': 'application/json' } }));
