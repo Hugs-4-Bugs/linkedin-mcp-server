@@ -90,7 +90,8 @@ export function toolExecutor(
         : { published: payload.published === true, postUrn: payload.postUrn };
       return outcome;
     } catch (err) {
-      // Thrown = unexpected infrastructure error: retryable (bounded).
+      // A thrown executor error has unknown side-effect timing; classify it
+      // as ambiguous rather than risking a duplicate provider write.
       const outcome: PublishOutcome = { published: false, ambiguous: true, error: err instanceof Error ? err.message : String(err) };
       return outcome;
     }
