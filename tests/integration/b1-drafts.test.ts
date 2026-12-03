@@ -175,7 +175,7 @@ describe('keyset pagination', () => {
     await expect(store.list('signed-page-t', 'signed-page-u', { limit: 1, cursor: tampered }))
       .rejects.toMatchObject({ code: 'invalid-input' });
     // A structurally valid cursor for the same owner but with a forged tuple is still rejected.
-    const forgedPayload = Buffer.from(`signed-page-t\\u0001signed-page-u\\u00012026-11-29T10:00:00.000Z\\u0000${rows[0]?.id ?? ''}`, 'utf8').toString('base64url');
+    const forgedPayload = Buffer.from(`signed-page-t\\u0001signed-page-u\\u00012026-11-29T10:00:00.000Z\\u0001${rows[0]?.id ?? ''}`, 'utf8').toString('base64url');
     const forged = `d2:${forgedPayload}.${'A'.repeat(43)}`;
     await expect(store.list('signed-page-t', 'signed-page-u', { limit: 1, cursor: forged }))
       .rejects.toMatchObject({ code: 'invalid-input' });
