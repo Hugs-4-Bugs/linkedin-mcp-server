@@ -28,7 +28,7 @@ afterAll(async () => {
 });
 
 describe('watchdog timeout truthfulness (#41 §4.3)', () => {
-  it('a timed-out execution is terminally failed as UNCERTAIN — never re-scheduled for blind retry', async () => {
+  it('a timed-out execution is terminally ambiguous — never re-scheduled for blind retry', async () => {
     const exec2 = new SqliteExecutor(join(DIR, 't1.db'));
     await applyMigrations(exec2);
     await exec2.execute({
@@ -56,9 +56,9 @@ describe('watchdog timeout truthfulness (#41 §4.3)', () => {
       params: [],
     }))[0];
     // THE FIX: pre-fix this was 'scheduled' (retryable → blind re-submit
-    // of a possibly-accepted post). Post-fix: terminal failed with an
+    // of a possibly-accepted post). Post-fix: terminal ambiguous with an
     // explicit ambiguity note.
-    expect(String(row?.status)).toBe('failed');
+    expect(String(row?.status)).toBe('ambiguous');
     expect(String(row?.last_error)).toMatch(/outcome unknown, not retried/);
     sched.stop();
     await exec2.close();
