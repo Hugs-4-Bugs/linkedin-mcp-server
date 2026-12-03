@@ -29,6 +29,6 @@ export type DocumentStatus = 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PR
 
 export interface LinkedInDocumentsProvider {
   initialize(input: { accessToken: string; memberSub: string; mimeType: DocumentMimeType }): Promise<DocumentUploadInit>;
-  transfer(input: { uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void>;
+  transfer(input: { accessToken: string; uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void>;
   status(input: { accessToken: string; documentUrn: string }): Promise<DocumentStatus>;
 }

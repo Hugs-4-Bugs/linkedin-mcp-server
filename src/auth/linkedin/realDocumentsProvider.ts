@@ -38,9 +38,9 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
     return { uploadUrl, documentUrn };
   }
 
-  async transfer(input: { uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void> {
+  async transfer(input: { accessToken: string; uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void> {
     if (!validateUploadUrl(input.uploadUrl).allowed) throw new ProviderError('invalid-response', 'documents upload URL rejected by policy');
-    const resp = await this.request(input.uploadUrl, { method: 'PUT', redirect: 'error', headers: { 'content-type': input.mimeType }, body: input.data }, 'documents transfer');
+    const resp = await this.request(input.uploadUrl, { method: 'PUT', redirect: 'error', headers: { authorization: `Bearer ${input.accessToken}`, 'content-type': input.mimeType }, body: input.data }, 'documents transfer');
     if (resp.status >= 200 && resp.status < 300) return;
     if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents transfer refused (${String(resp.status)})`, resp.status);
     throw new ProviderError('http-status', `documents transfer returned ${String(resp.status)} (outcome unknown)`, resp.status);
