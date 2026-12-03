@@ -226,17 +226,19 @@ export class PostScheduler {
     } catch (err) {
       // Watchdog timeout is an UNCERTAIN outcome, not a cancellation:
       // the underlying execution may still complete on LinkedIn. The
-      // row is marked ambiguous and is NEVER re-executed (ADR-016: no
-      // blind retry after an uncertain provider outcome).
+      // A watchdog timeout is ambiguous because the provider may still
+      // complete the request. A non-timeout executor rejection is a
+      // pre-provider infrastructure failure (the production toolExecutor
+      // converts uncertain provider failures into explicit ambiguous results).
       const message = err instanceof Error ? err.message : String(err);
       const timedOut = err instanceof Error && err.message === 'scheduled execution timed out';
-      retryable = false;
+      retryable = !timedOut;
       outcome = {
         published: false,
-        ambiguous: true,
+        ambiguous: timedOut,
         error: timedOut
           ? 'execution timed out after the provider may have accepted the post; outcome unknown, not retried (verify manually)'
-          : `scheduled executor failed after publication began; outcome unknown, not retried: ${message}`,
+          : message,
       } satisfies PublishOutcome;
     }
     if (outcome.published) {
