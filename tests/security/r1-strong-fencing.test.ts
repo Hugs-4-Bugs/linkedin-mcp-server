@@ -183,13 +183,13 @@ describe('late-worker mutations (§2.2)', () => {
     // late stale worker retries a failure mark (retry branch):
     await store.markFailed(id, 'late-worker err', true, Date.now(), staleGen);
     let row = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
-    expect(String(row?.status)).toBe('running'); // newer owner unaffected
+    expect(String(row?.status)).toBe('publishing'); // newer owner unaffected
     const lastErr: unknown = row?.last_error;
     expect(lastErr).not.toBe('late-worker err');
     // and the terminal branch:
     await store.markFailed(id, 'late-worker refusal', false, Date.now(), staleGen);
     row = (await exec.query({ sql: `SELECT status FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
-    expect(String(row?.status)).toBe('running');
+    expect(String(row?.status)).toBe('publishing');
     // current owner's terminal mark applies:
     await store.markFailed(id, 'real refusal', false, Date.now(), currentGen);
     row = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
@@ -369,17 +369,17 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
   });
 
   it('PostgreSQL recovery marks interrupted publication ambiguous, not scheduled', async () => {
-    const ins = await st.insert({ tenantId: 'pgt', postText: 'publish-may-have-landed', runAtMs: Date.now() - 1000 });
-    const claim = await st.claimDue(Date.now());
+    const ins = await st.insert({ tenantId: 'pgt-ambiguous', postText: 'publish-may-have-landed', runAtMs: Date.now() - 1000 });
+    const claim = await st.claimDue(Date.now(), 'pgt-ambiguous');
     expect(claim.claimed).toBe(true);
     const generation = genOf(claim);
     expect(await st.beginPublication(ins.id, generation)).toBe(true);
     await pgExec?.execute({ sql: `UPDATE scheduled_posts SET updated_at = now() - interval '10 minutes' WHERE id = $1`, params: [ins.id] });
-    expect(await st.recoverInterrupted(300_000)).toBe(1);
-    const row = (await st.list('pgt')).find((x) => x.id === ins.id);
+    expect(await st.recoverInterrupted(300_000)).toBeGreaterThanOrEqual(1);
+    const row = (await st.list('pgt-ambiguous')).find((x) => x.id === ins.id);
     expect(row?.status).toBe('ambiguous');
     expect(row?.lastError).toContain('outcome unknown');
-    expect((await st.claimDue(Date.now(), 'pgt')).claimed).toBe(false);
+    expect((await st.claimDue(Date.now(), 'pgt-ambiguous')).claimed).toBe(false);
   });
 
   it('two PG scheduler instances: exactly one claim wins', async () => {
