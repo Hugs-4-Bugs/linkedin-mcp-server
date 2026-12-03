@@ -15,7 +15,6 @@ import { LINKEDIN_SCOPES } from '../../src/config/config.js';
 import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlOAuthStateStore } from '../../src/auth/linkedin/sqlStateStore.js';
-import { createHash } from 'node:crypto';
 
 const config = parseConfig({ ENVIRONMENT: 'local', OAUTH_PROVIDER: 'mock' });
 
@@ -201,8 +200,8 @@ describe('real provider (injected fetch, no network)', () => {
 });
 
 
-describe('persistent LinkedIn OAuth state (PKCE)', () => {
-  it('persists the verifier and sends S256 challenge through the SQL-backed flow', async () => {
+describe('LinkedIn self-serve OAuth uses standard three-legged authorization code flow', () => {
+  it('keeps CSRF state and exchanges the authorization code without PKCE parameters', async () => {
     const persistentConfig = parseConfig({
       ENVIRONMENT: 'local',
       OAUTH_PROVIDER: 'linkedin',
@@ -213,13 +212,11 @@ describe('persistent LinkedIn OAuth state (PKCE)', () => {
     const exec = new SqliteExecutor(':memory:');
     await applyMigrations(exec);
     const stateStore = new SqlOAuthStateStore(exec, 600_000);
-    let exchangedVerifier: string | undefined;
+    let exchangeBody = new URLSearchParams();
     const fetchImpl: typeof fetch = (_input, init) => {
-      const encodedBody = typeof init?.body === 'string' ? init.body : '';
-      const body = new URLSearchParams(encodedBody);
-      exchangedVerifier = body.get('code_verifier') ?? undefined;
+      exchangeBody = new URLSearchParams(typeof init?.body === 'string' ? init.body : '');
       return Promise.resolve(new Response(JSON.stringify({
-        access_token: 'AQV-persistent-test',
+        access_token: 'AQV-standard-oauth-test',
         expires_in: 3600,
         scope: 'openid profile email w_member_social',
       }), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -234,18 +231,20 @@ describe('persistent LinkedIn OAuth state (PKCE)', () => {
     );
 
     const start = await service.connect(LOCAL_DEV_TENANT);
-    const verifier = await stateStore.verifierOf(start.state);
-    expect(verifier).toBeDefined();
-    const verifierValue = verifier ?? '';
     const authorizeUrl = new URL(start.authorizationUrl);
-    expect(authorizeUrl.searchParams.get('code_challenge_method')).toBe('S256');
-    expect(authorizeUrl.searchParams.get('code_challenge')).toBe(
-      createHash('sha256').update(verifierValue).digest('base64url'),
-    );
+    expect(authorizeUrl.searchParams.get('response_type')).toBe('code');
+    expect(authorizeUrl.searchParams.get('state')).toBe(start.state);
+    expect(authorizeUrl.searchParams.has('code_challenge')).toBe(false);
+    expect(authorizeUrl.searchParams.has('code_challenge_method')).toBe(false);
 
     await service.handleCallback(LOCAL_DEV_TENANT, start.state, 'authorization-code');
-    expect(exchangedVerifier).toBe(verifierValue);
-    expect(await stateStore.verifierOf(start.state)).toBeUndefined();
+    expect(exchangeBody.get('grant_type')).toBe('authorization_code');
+    expect(exchangeBody.get('client_id')).toBe('test-client');
+    expect(exchangeBody.get('client_secret')).toBe('test-secret');
+    expect(exchangeBody.get('code')).toBe('authorization-code');
+    expect(exchangeBody.has('code_verifier')).toBe(false);
+    expect(exchangeBody.has('code_challenge')).toBe(false);
+    await expect(stateStore.consume(start.state, LOCAL_DEV_TENANT)).rejects.toThrow();
     await exec.close();
   });
 });
