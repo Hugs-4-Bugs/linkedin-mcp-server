@@ -341,6 +341,9 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
       ? new LinkedInRealMediaProvider()
       : new LinkedInMockMediaProvider()
     : undefined;
+  const documentsProvider = config.LINKEDIN_DOCUMENTS_ENABLED && config.OAUTH_PROVIDER === 'linkedin'
+    ? new LinkedInRealDocumentsProvider()
+    : undefined;
   const vaultKey = config.TOKEN_VAULT_KEY ?? generateVaultKey();
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
@@ -425,6 +428,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     postOps,
     drafts,
     mediaProvider,
+    documentsProvider,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: exec.kind,
     authStore,
