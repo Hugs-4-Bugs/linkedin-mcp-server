@@ -368,6 +368,20 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
     expect(row2?.status).toBe('scheduled');
   });
 
+  it('PostgreSQL recovery marks interrupted publication ambiguous, not scheduled', async () => {
+    const ins = await st.insert({ tenantId: 'pgt', postText: 'publish-may-have-landed', runAtMs: Date.now() - 1000 });
+    const claim = await st.claimDue(Date.now());
+    expect(claim.claimed).toBe(true);
+    const generation = genOf(claim);
+    expect(await st.beginPublication(ins.id, generation)).toBe(true);
+    await pgExec?.execute({ sql: `UPDATE scheduled_posts SET updated_at = now() - interval '10 minutes' WHERE id = $1`, params: [ins.id] });
+    expect(await st.recoverInterrupted(300_000)).toBe(1);
+    const row = (await st.list('pgt')).find((x) => x.id === ins.id);
+    expect(row?.status).toBe('ambiguous');
+    expect(row?.lastError).toContain('outcome unknown');
+    expect((await st.claimDue(Date.now(), 'pgt')).claimed).toBe(false);
+  });
+
   it('two PG scheduler instances: exactly one claim wins', async () => {
     const tenantId = 'pgt-concurrent-claim';
     const database = pgExec;
