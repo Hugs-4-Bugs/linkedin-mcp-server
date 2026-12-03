@@ -223,7 +223,8 @@ describe('MCP tool layer (fail-closed, never publishes)', () => {
     expect((got.structuredContent as { draft: { text: string } }).draft.text).toBe('tool-made draft');
     const upd = await updateDraftTool(c, { draftId: draft.draftId, expectedVersion: 1, text: 'edited' });
     expect((upd.structuredContent as { updated: boolean }).updated).toBe(true);
-    const del = await deleteDraftTool(c, { draftId: draft.draftId, expectedVersion: draft.version });
+    const updatedDraft = (upd.structuredContent as { draft: { version: number } }).draft;
+    const del = await deleteDraftTool(c, { draftId: draft.draftId, expectedVersion: updatedDraft.version });
     expect((del.structuredContent as { deleted: boolean }).deleted).toBe(true);
   });
 
