@@ -196,6 +196,18 @@ export function validateEncodedLength(base64Length: number): { ok: true } | { ok
   return { ok: true };
 }
 
+/** Check encoded length against the decoded byte ceiling before allocating a Buffer. */
+export function validateBase64PayloadLength(encodedLength: number, maxDecodedBytes: number): { ok: true } | { ok: false; reason: string } {
+  if (!Number.isSafeInteger(maxDecodedBytes) || maxDecodedBytes < 1) {
+    return { ok: false, reason: 'Decoded byte limit is invalid.' };
+  }
+  const maxEncodedLength = Math.ceil(maxDecodedBytes / 3) * 4;
+  if (!Number.isSafeInteger(encodedLength) || encodedLength < 4 || encodedLength > maxEncodedLength) {
+    return { ok: false, reason: `Encoded payload exceeds the ${String(maxDecodedBytes)} byte decoded limit.` };
+  }
+  return { ok: true };
+}
+
 /** Strict base64 validation before Buffer.from (which is intentionally permissive). */
 export function validateBase64Encoding(value: string): boolean {
   const padded = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
