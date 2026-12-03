@@ -283,6 +283,8 @@ For development and test workflows, use the scripts below. The server does not n
 
 ## Real LinkedIn OAuth setup
 
+**Important OAuth boundary:** LinkedIn Developer Support confirms that self-serve applications must use the standard server-side three-legged OAuth flow; Native Client OAuth/PKCE is restricted to Sales Navigator partners. This LinkedIn provider therefore sends the authorization code, exact redirect URI, client ID and server-held client secret to LinkedIn without `code_challenge` or `code_verifier`. The independent MCP OAuth 2.1 authorization server (`/oauth/authorize` and `/oauth/token`) still uses mandatory PKCE S256 for MCP clients; do not confuse those two authorization systems.
+
 Real OAuth requires a LinkedIn Developer application, the appropriate products/scopes granted by LinkedIn, and a redirect URI that matches **exactly** between the Developer Portal and server configuration.
 
 1. Create or select your LinkedIn Developer application.
@@ -465,7 +467,7 @@ Follow-up adversarial audit + remediation merged to `develop`:
 - **Autonomy tiers** are enforced at tool dispatch — unclassified tools fail closed; tier-C tools require explicit `confirm: true`.
 - **Cancel/claim race** closed (cancelled posts can no longer publish); scheduler ticks are crash-safe; execution watchdog bounds each fire.
 - **Webhook dedupe** derives from signed content (unauthenticated header no longer trusted); `engines` floor corrected to `>=22.5.0`.
-- **PKCE (S256)** in the OAuth flow; per-client rate limiting is proxy-aware via `HTTP_TRUSTED_PROXY`; username-enumeration timing equalized; publish-ledger budget-exhaustion no longer strands content as 'in-flight'.
+- **OAuth separation:** LinkedIn self-serve uses the standard confidential-client three-legged flow (`client_id` + server-held `client_secret`) with single-use CSRF `state` and no LinkedIn-side PKCE, per LinkedIn Developer Support. The separate MCP OAuth 2.1 authorization server still requires PKCE S256 for MCP clients. Per-client rate limiting is proxy-aware via `HTTP_TRUSTED_PROXY`; username-enumeration timing is equalized; publish-ledger budget exhaustion no longer strands content as 'in-flight'.
 - Full suite: **420 tests / 36 files** green on clean build; typecheck/lint/build/secret scan clean.
 
 Test command and environment: `npm ci && npm run build && npx vitest run` on Node 24.

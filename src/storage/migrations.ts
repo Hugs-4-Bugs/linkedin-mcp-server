@@ -633,18 +633,27 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
 
-  // Migration 12: persist LinkedIn OAuth PKCE verifiers with their
-  // single-use state records. This keeps PKCE enabled in SQL-backed
-  // deployments, not only the in-memory development store.
+  // Migration 12 is retained for upgrade compatibility with databases
+  // created while LinkedIn-side PKCE was mistakenly enabled. Self-serve
+  // LinkedIn OAuth is a confidential-client 3LO flow and does not use it.
   {
     id: 12,
-    name: 'persist linkedin oauth pkce verifier',
+    name: 'persist linkedin oauth pkce verifier (legacy)',
     postgres: [
       `ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS code_verifier TEXT`,
     ],
     sqlite: [
       `ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT`,
     ],
+  },
+  // Migration 13: erase legacy LinkedIn PKCE verifier material. Keep the
+  // nullable column for compatibility with databases already migrated at
+  // m12; new OAuth state rows never populate it.
+  {
+    id: 13,
+    name: 'clear obsolete linkedin oauth pkce verifier material',
+    postgres: [`UPDATE oauth_states SET code_verifier = NULL`],
+    sqlite: [`UPDATE oauth_states SET code_verifier = NULL`],
   },
 
 ];

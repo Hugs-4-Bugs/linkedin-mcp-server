@@ -3,6 +3,17 @@
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 
+## [Unreleased — 2026-12-03] — LinkedIn self-serve OAuth 3LO correction
+
+### Fixed
+- Removed LinkedIn-side PKCE parameters from the self-serve provider. LinkedIn Developer Support confirmed Native Client OAuth/PKCE is limited to Sales Navigator partners; self-serve applications must use standard confidential-client three-legged OAuth.
+- Preserved cryptographically random, tenant-bound, expiring, single-use OAuth `state` for CSRF protection. The separate MCP OAuth 2.1 authorization server continues to require PKCE S256 for MCP clients.
+- Stopped creating/persisting LinkedIn PKCE verifiers and added migration 13 to clear legacy verifier values from existing OAuth-state rows.
+- Added a persistent SQLite regression test proving the LinkedIn authorization URL and token exchange use standard 3LO without PKCE while retaining single-use state.
+
+### Validation
+- GitHub Actions CI is the acceptance gate for this change; live LinkedIn authorization still requires owner-side testing with the real Developer App credentials and an exact registered redirect URI.
+
 ## [Unreleased — 2026-12-01 (second final run)] — messaging draft lifecycle, job text search, metric period summaries
 
 ### Added

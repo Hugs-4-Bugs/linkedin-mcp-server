@@ -1,5 +1,9 @@
 # Batch 5 (issue #43) — Official LinkedIn API Feasibility Investigation
 
+## OAuth clarification from LinkedIn Developer Support (2026-12-03)
+
+LinkedIn Developer Support replied to the project's Developer Support case that **Native Client OAuth / PKCE is available only to Sales Navigator partners**. Self-serve developers must use the documented standard OAuth 2.0 three-legged authorization-code flow with LinkedIn sign-in permissions. Accordingly, this server's LinkedIn provider is a confidential server-side client: it sends `client_id` and the server-held `client_secret` during token exchange, uses a random single-use `state` for CSRF protection, and does not send LinkedIn `code_challenge` or `code_verifier` parameters. The server's separate MCP OAuth 2.1 authorization server still requires PKCE S256 for MCP clients; that PKCE protects a different protocol boundary and remains enabled.
+
 Investigation date: 2026-11-29. All evidence is from LinkedIn's OFFICIAL documentation (Microsoft Learn hosts the LinkedIn API docs; linkedin.com help/legal pages). No vendor-blog claims were relied upon. Every capability below is classified as: **Publicly documented API**, **Approval/partner-gated API**, **Closed/Unavailable to this integration**, or **Prohibited use case**.
 
 ## 1. Ordinary member inbox access (reading DMs) — ❌ NOT AVAILABLE

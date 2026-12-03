@@ -2,6 +2,7 @@
  * LinkedIn OAuth provider contract (the M2 seam between our service layer
  * and LinkedIn's real 3LO endpoints vs the mock used in tests/local).
  *
+ * LinkedIn self-serve is a confidential-client three-legged OAuth flow; Native Client OAuth/PKCE is partner-restricted and is not used here.
  * Real endpoints (verified against Microsoft Learn, M4 Phase 2 re-check:
  * "Sign In with LinkedIn using OpenID Connect", "Posts API", "UGC Post API"):
  *  - authorize: https://www.linkedin.com/oauth/v2/authorization
@@ -33,9 +34,6 @@ export interface AuthorizeUrlInput {
   redirectUri: string;
   state: string;
   scopes: readonly string[];
-  /** PKCE verifier (S256). Optional for backward compatibility; when
-   * present the authorize URL carries the derived code_challenge. */
-  codeVerifier?: string;
 }
 
 export interface TokenExchangeInput {
@@ -43,8 +41,6 @@ export interface TokenExchangeInput {
   clientSecret: string;
   redirectUri: string;
   code: string;
-  /** PKCE verifier — MUST match the challenge sent at authorize time. */
-  codeVerifier?: string;
 }
 
 export interface OAuthResult extends TokenSet {
