@@ -128,6 +128,8 @@ const ConfigSchema = z.object({
   // rather than attempting calls that would be rejected. Requires the real
   // provider (mock provider is a deterministic test seam, not a live path).
   LINKEDIN_MEDIA_ENABLED: envBoolean(false),
+  // Fail-closed Documents API gate; enabled only after LinkedIn app entitlement is approved.
+  LINKEDIN_DOCUMENTS_ENABLED: envBoolean(false),
   // Draft retention (issue #39): days a draft survives from last edit.
   // Fail-safe default 90d; the sweeper enforces it in the deployed
   // runtime (verified by the retention integration tests).

@@ -515,3 +515,8 @@ Network users of a modified AGPL-covered version are entitled to the Correspondi
 ---
 
 **LinkedIn MCP Server** — use official API access, enforce safe tool boundaries, and be explicit about what the platform actually permits.
+
+
+## LinkedIn document publishing
+
+The Documents API is exposed through `linkedin_upload_document` and `linkedin_publish_post_with_document`. It is fail-closed by default and requires `LINKEDIN_DOCUMENTS_ENABLED=true`, `OAUTH_PROVIDER=linkedin`, an active member connection and the granted `w_member_social` scope. The server never accepts an owner URN or signed upload URL from the caller. Uploads return a document URN only after LinkedIn reports `AVAILABLE`; publishing requires `confirm: true` and uses the normal duplicate ledger and daily budget. Enabling the flag does not grant LinkedIn app entitlement: verify Documents API access in the LinkedIn developer application first.

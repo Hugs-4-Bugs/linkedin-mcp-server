@@ -135,6 +135,8 @@ import { SqlDraftStore } from '../drafts/draftStore.js';
 import { UPLOAD_MEDIA_TOOL_SPEC, PUBLISH_WITH_MEDIA_TOOL_SPEC, UploadMediaInputSchema, PublishWithMediaInputSchema, uploadMediaTool, publishWithMediaTool } from '../tools/mediaTools.js';
 import { LinkedInRealMediaProvider } from '../auth/linkedin/realMediaProvider.js';
 import { LinkedInMockMediaProvider } from '../auth/linkedin/mockMediaProvider.js';
+import { LinkedInRealDocumentsProvider } from '../auth/linkedin/realDocumentsProvider.js';
+import { UPLOAD_DOCUMENT_TOOL_SPEC, PUBLISH_WITH_DOCUMENT_TOOL_SPEC, uploadDocumentTool, publishWithDocumentTool } from '../tools/documentTools.js';
 
 const log = createLogger('mcp:server');
 
@@ -166,6 +168,8 @@ export interface AppRuntime {
   drafts?: import('../drafts/draftStore.js').SqlDraftStore | undefined;
   /** Media provider (issue #40) when LINKEDIN_MEDIA_ENABLED. */
   mediaProvider?: import('../auth/linkedin/mediaProvider.js').LinkedInMediaProvider | undefined;
+  /** Documents provider is instantiated only for real OAuth plus explicit feature gate. */
+  documentsProvider?: import('../auth/linkedin/documentsProvider.js').LinkedInDocumentsProvider | undefined;
   /** Per-tenant daily publish budget (application safety limit, ADR-015). */
   publishBudgets: BucketRegistry;
   /** M5: 'postgres' | 'sqlite' | 'in-memory'. */
@@ -230,6 +234,9 @@ export function buildRuntime(config: AppConfig): AppRuntime {
       ? new LinkedInRealMediaProvider()
       : new LinkedInMockMediaProvider()
     : undefined;
+  const documentsProvider = config.LINKEDIN_DOCUMENTS_ENABLED && config.OAUTH_PROVIDER === 'linkedin'
+    ? new LinkedInRealDocumentsProvider()
+    : undefined;
   const vaultKey = config.TOKEN_VAULT_KEY ?? generateVaultKey();
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
@@ -248,6 +255,7 @@ export function buildRuntime(config: AppConfig): AppRuntime {
       duplicateWindowMs: config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
     }),
     mediaProvider,
+    documentsProvider,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: 'in-memory',
     authStore: undefined,
@@ -335,6 +343,9 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
       ? new LinkedInRealMediaProvider()
       : new LinkedInMockMediaProvider()
     : undefined;
+  const documentsProvider = config.LINKEDIN_DOCUMENTS_ENABLED && config.OAUTH_PROVIDER === 'linkedin'
+    ? new LinkedInRealDocumentsProvider()
+    : undefined;
   const vaultKey = config.TOKEN_VAULT_KEY ?? generateVaultKey();
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
@@ -419,6 +430,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     postOps,
     drafts,
     mediaProvider,
+    documentsProvider,
     publishBudgets: new BucketRegistry({ capacity: config.PUBLISH_DAILY_LIMIT, windowMs: 86_400_000 }),
     storageBackend: exec.kind,
     authStore,
@@ -514,6 +526,7 @@ function toolContext(runtime: AppRuntime): ToolContext {
     drafts: runtime.drafts,
     // Batch 2 (issue #40): media provider on the request context.
     mediaProvider: runtime.mediaProvider,
+    documentsProvider: runtime.documentsProvider,
     publishBudget: runtime.publishBudgets.for(`publish:${tenant.tenantId}`),
     publishBudgetSql: runtime.publishBudgetSql,
     scheduledPosts: runtime.scheduledPosts,
@@ -730,6 +743,29 @@ function registerPublishTools(server: McpServer, runtime: AppRuntime): void {
           publishWithMediaTool(ctx, PublishWithMediaInputSchema.parse(args ?? {})))());
     },
   );
+  // ---- Documents API (issue #75): gated upload and confirmed publish ---- //
+  server.registerTool(UPLOAD_DOCUMENT_TOOL_SPEC.name, {
+    title: UPLOAD_DOCUMENT_TOOL_SPEC.title,
+    description: UPLOAD_DOCUMENT_TOOL_SPEC.description,
+    inputSchema: UPLOAD_DOCUMENT_TOOL_SPEC.inputSchema,
+    annotations: annotationsOf(UPLOAD_DOCUMENT_TOOL_SPEC),
+  }, (args: unknown) => {
+    const ctx = toolContext(runtime);
+    return auditedRun(UPLOAD_DOCUMENT_TOOL_SPEC.name, ctx, () =>
+      withBillingGate(runtime, UPLOAD_DOCUMENT_TOOL_SPEC.name, () =>
+        uploadDocumentTool(ctx, UPLOAD_DOCUMENT_TOOL_SPEC.inputSchema.parse(args ?? {})))());
+  });
+  server.registerTool(PUBLISH_WITH_DOCUMENT_TOOL_SPEC.name, {
+    title: PUBLISH_WITH_DOCUMENT_TOOL_SPEC.title,
+    description: PUBLISH_WITH_DOCUMENT_TOOL_SPEC.description,
+    inputSchema: PUBLISH_WITH_DOCUMENT_TOOL_SPEC.inputSchema,
+    annotations: annotationsOf(PUBLISH_WITH_DOCUMENT_TOOL_SPEC),
+  }, (args: unknown) => {
+    const ctx = toolContext(runtime);
+    return auditedRun(PUBLISH_WITH_DOCUMENT_TOOL_SPEC.name, ctx, () =>
+      withBillingGate(runtime, PUBLISH_WITH_DOCUMENT_TOOL_SPEC.name, () =>
+        publishWithDocumentTool(ctx, PUBLISH_WITH_DOCUMENT_TOOL_SPEC.inputSchema.parse(args ?? {})))());
+  });
   // ---- Batch 1 (issue #39): persistent drafts + capability catalog ---- //
   server.registerTool(
     SAVE_DRAFT_TOOL_SPEC.name,
