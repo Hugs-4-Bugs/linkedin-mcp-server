@@ -263,7 +263,6 @@ describe('LinkedIn token exchange timeout', () => {
       clientSecret: 'secret',
       redirectUri: 'https://example.test/callback',
       code: 'authorization-code',
-      codeVerifier: 'a'.repeat(64),
     })).rejects.toMatchObject({ code: 'timeout' });
   });
 });
