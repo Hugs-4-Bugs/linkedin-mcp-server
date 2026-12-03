@@ -119,6 +119,34 @@ describe('generation semantics (§2.1)', () => {
     await store.cancel(id, 'p0t');
     expect(await store.isLeaseHeld(id, gen)).toBe(false);
   });
+
+  it('publication boundary and cancellation race are serialized', async () => {
+    const id = await fresh('publishing-cancel-race');
+    const claim = await store.claimDue(Date.now());
+    const gen = genOf(claim);
+    expect(await store.beginPublication(id, gen)).toBe(true);
+    // Once publication starts, cancel must not report success or revoke
+    // the worker while the external provider request may be in flight.
+    expect(await store.cancel(id, 'p0t')).toBe(false);
+    expect(await store.markPublished(id, 'urn:li:share:boundary', gen)).toBe(true);
+    const row = (await exec.query({ sql: 'SELECT status, post_urn FROM scheduled_posts WHERE id = $1', params: [id] }))[0];
+    expect(row?.status).toBe('published');
+    expect(row?.post_urn).toBe('urn:li:share:boundary');
+  });
+
+  it('crash after publication boundary becomes ambiguous and is never retried', async () => {
+    const id = await fresh('publishing-crash');
+    const claim = await store.claimDue(Date.now());
+    const gen = genOf(claim);
+    expect(await store.beginPublication(id, gen)).toBe(true);
+    await exec.execute({ sql: "UPDATE scheduled_posts SET updated_at = '2000-01-01 00:00:00' WHERE id = $1", params: [id] });
+    expect(await store.recoverInterrupted(300_000)).toBe(1);
+    const row = (await exec.query({ sql: 'SELECT status, last_error, lease_generation FROM scheduled_posts WHERE id = $1', params: [id] }))[0];
+    expect(row?.status).toBe('ambiguous');
+    expect(String(row?.last_error)).toContain('outcome unknown');
+    expect(Number(row?.lease_generation)).toBeGreaterThan(gen);
+    expect((await store.claimDue(Date.now())).claimed).toBe(false);
+  });
 });
 
 describe('late-worker mutations (§2.2)', () => {
