@@ -40,6 +40,8 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     try {
       resp = await this.fetchImpl(`${LINKEDIN_IMAGES_ENDPOINT}?action=initializeUpload`, {
         method: 'POST',
+        // Never follow redirects for an authenticated write request.
+        redirect: 'error',
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           'x-restli-protocol-version': '2.0.0',

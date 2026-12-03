@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { LinkedInMockMediaProvider } from '../../src/auth/linkedin/mockMediaProvider.js';
+import { LinkedInRealMediaProvider } from '../../src/auth/linkedin/realMediaProvider.js';
 import { LinkedInMockProvider } from '../../src/auth/linkedin/mockProvider.js';
 import { PostOperationStore } from '../../src/auth/linkedin/postOperationStore.js';
 import { uploadMediaTool, publishWithMediaTool, UploadMediaInputSchema } from '../../src/tools/mediaTools.js';
@@ -330,5 +331,24 @@ describe('text-only publish regression (mock)', () => {
       reason2 = (err as { reason?: string }).reason;
     }
     expect(reason2).toBe('recent-identical');
+  });
+});
+
+
+describe('real Images API write transport safety', () => {
+  it('initializeUpload refuses redirects and never follows a redirect target', async () => {
+    const seen: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = (async (url: string | URL, init: RequestInit) => {
+      seen.push({ url: String(url), init });
+      await Promise.resolve();
+      return new Response(null, { status: 302, headers: { location: 'https://attacker.example/collect' } });
+    }) as unknown as typeof fetch;
+    const provider = new LinkedInRealMediaProvider(fetchImpl);
+    await expect(provider.initializeMediaUpload({
+      accessToken: 'test-token', memberSub: 'member-1', mimeType: 'image/png',
+    })).rejects.toMatchObject({ code: 'invalid-response' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.init.redirect).toBe('error');
+    expect(seen[0]?.url).toContain('/rest/images?action=initializeUpload');
   });
 });
