@@ -220,16 +220,14 @@ export class PostScheduler {
       const execution = runWithTenant({ tenantId, userId: tenantId }, async () => this.opts.executor({ id, tenantId, postText }));
       // Issue #29 (watchdog): a wedged executor (hung provider call,
       // stuck socket) must not wedge the drain loop forever — bound each
-      // execution with a hard timeout. On timeout the row is retried
-      // (bounded) like any other infrastructure error.
+      // execution with a hard timeout. A timeout is ambiguous and is never
+      // retried because the provider may already have accepted the write.
       outcome = await withTimeout(execution, this.executionTimeoutMs, 'scheduled execution timed out');
     } catch (err) {
       // Watchdog timeout is an UNCERTAIN outcome, not a cancellation:
       // the underlying execution may still complete on LinkedIn. The
-      // row is terminally failed with an explicit ambiguity note and is
-      // NEVER re-executed (ADR-016: no blind retry after an uncertain
-      // provider outcome). Other infrastructure errors remain
-      // retryable (bounded) as before.
+      // row is marked ambiguous and is NEVER re-executed (ADR-016: no
+      // blind retry after an uncertain provider outcome).
       const message = err instanceof Error ? err.message : String(err);
       const timedOut = err instanceof Error && err.message === 'scheduled execution timed out';
       retryable = false;
@@ -242,10 +240,9 @@ export class PostScheduler {
       } satisfies PublishOutcome;
     }
     if (outcome.published) {
-      // Issue #24: the store guard now reports whether the row was still
-      // 'running' — a lost guard means the user cancelled mid-execution
-      // and the provider content already went out; the ROW must stay
-      // 'cancelled' (no silent overwrite) and we log the collision.
+      // The store guard requires status='publishing' and the exact lease
+      // generation. Cancellation cannot win after this boundary; a newer
+      // authoritative transition still prevents a stale worker write.
       // Issue #25: store errors after a successful publish degrade to a
       // log line, never an unhandled rejection; the post DID go out.
       // Fenced by the claim's lease timestamp: a late worker whose
