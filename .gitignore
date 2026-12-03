@@ -27,3 +27,7 @@ data/
 # Temporary/generated files
 graphify-out/
 tmp/
+
+# Local SQLite database and temporary pre-change backups
+linkedin-mcp.db
+*.before-loopback-oauth

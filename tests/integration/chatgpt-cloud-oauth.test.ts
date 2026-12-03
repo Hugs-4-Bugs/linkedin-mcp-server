@@ -263,6 +263,29 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(doc.error).toBe('invalid_redirect_uri');
   });
 
+  it('DCR allows HTTP redirect URIs only for loopback development clients', async () => {
+    const redirectUris = [
+      'http://localhost:6274/oauth/callback',
+      'http://127.0.0.1:6274/oauth/callback',
+      'http://[::1]:6274/oauth/callback',
+    ];
+
+    const response = await fetch(`${BASE}/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'local-inspector-test',
+        redirect_uris: redirectUris,
+        grant_types: ['authorization_code'],
+        scope: 'mcp',
+      }),
+    });
+
+    expect(response.status).toBe(201);
+    const doc = await response.json() as Record<string, unknown>;
+    expect(doc.redirect_uris).toEqual(redirectUris);
+  });
+
   it('authorize without a session renders the login page, no code leaks', async () => {
     const challenge = b64urlOf('challenge-challenge-challenge-challenge-challenge!'); // 43+ chars
     const resp = await fetch(`${BASE}/oauth/authorize?${new URLSearchParams({

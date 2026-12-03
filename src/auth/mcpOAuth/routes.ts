@@ -32,6 +32,28 @@ export const MCP_SCOPE = 'mcp';
 /** PKCE S256 verifier validation (RFC 7636 §4.4.1 + §4.2). */
 const CODE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
 
+/**
+ * HTTPS is required for OAuth callbacks, except local loopback callbacks
+ * used by development tools such as MCP Inspector.
+ */
+function isAllowedRedirectUri(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+
+    if (parsed.hash !== '') return false;
+    if (parsed.protocol === 'https:') return true;
+    if (parsed.protocol !== 'http:') return false;
+
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+
+    return hostname === 'localhost'
+      || hostname === '127.0.0.1'
+      || hostname === '::1';
+  } catch {
+    return false;
+  }
+}
+
 function json(res: ServerResponse, status: number, body: Record<string, unknown>, headers: Record<string, string> = {}): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
   res.end(JSON.stringify(body));
@@ -121,11 +143,15 @@ export interface McpOAuthRouteDeps {
   readonly accessTtlMs: number;
   readonly codeTtlMs: number;
   /** Resolve the session cookie -> user (reuse the console session layer). */
-  resolveSession: (cookie: string | undefined) => Promise<{ user: { id: string; tenantId: string; username: string } } | null>;
+  resolveSession: (cookie: string | undefined) => Promise<{ user: { id: string; tenantId: string; username: string; role: string } } | null>;
   /** Verify console credentials inline (the connector popup's sign-in step —
    * same store, same scrypt work, same uniform failure message). Returns null
    * on any failure; never distinguishes bad-user from bad-password. */
-  verifyCredentials: (username: string, password: string) => Promise<{ id: string; tenantId: string; username: string } | null>;
+  verifyCredentials: (username: string, password: string) => Promise<{ id: string; tenantId: string; username: string; role: string } | null>;
+  /** Create a persistent console session after successful inline sign-in. */
+  issueSession: (user: { id: string; tenantId: string; username: string; role: string }) => Promise<{ token: string; csrfToken: string; expiresAt: number }>;
+  sessionTtlSeconds: number;
+  secureCookie: boolean;
   /** Audit sink: tenant, actor, action, detail (never payloads/tokens). */
   audit: (tenantId: string, actor: string, action: string, detail?: string) => Promise<void>;
 }
@@ -195,16 +221,9 @@ export async function handleMcpOAuthRoutes(
     if (path === '/oauth/register' && req.method === 'POST') {
       const fields = await readBody(req);
       const uris = fieldList(fields, 'redirect_uris').slice(0, 20);
-      const bad = uris.find((u) => {
-        try {
-          const parsed = new URL(u);
-          return parsed.protocol !== 'https:' || parsed.hash !== '';
-        } catch {
-          return true;
-        }
-      });
+      const bad = uris.find((u) => !isAllowedRedirectUri(u));
       if (uris.length === 0 || bad !== undefined) {
-        oauthError(res, 400, 'invalid_redirect_uri', 'redirect_uris must be absolute https URLs without fragments.');
+        oauthError(res, 400, 'invalid_redirect_uri', 'redirect_uris must use HTTPS, except for localhost loopback URLs, and must not contain fragments.');
         return true;
       }
       const requestedGrants = fieldList(fields, 'grant_types');
@@ -299,13 +318,13 @@ export async function handleMcpOAuthRoutes(
       // follows in the same popup, completing the flow without ever
       // touching the JSON /auth/login route.
       const cookieHeader = req.headers.cookie;
-      let user: { id: string; tenantId: string; username: string } | null = null;
+      let user: { id: string; tenantId: string; username: string; role: string } | null = null;
       if (typeof cookieHeader === 'string') {
         const m = new RegExp(`(?:^|;\\s*)${sessionCookieName}=([^;]+)`).exec(cookieHeader);
         if (m !== null) {
           try {
             const s = await deps.resolveSession(m[1]);
-            if (s !== null) user = { id: s.user.id, tenantId: s.user.tenantId, username: s.user.username };
+            if (s !== null) user = { id: s.user.id, tenantId: s.user.tenantId, username: s.user.username, role: s.user.role };
           } catch {
             user = null;
           }
@@ -319,7 +338,16 @@ export async function handleMcpOAuthRoutes(
       if (user === null && req.method === 'POST' && submittedUser !== '' && submittedPass !== '') {
         try {
           const verified = await deps.verifyCredentials(submittedUser, submittedPass);
-          if (verified !== null) user = verified;
+          if (verified !== null) {
+            const session = await deps.issueSession(verified);
+            user = verified;
+            const secure = deps.secureCookie ? '; Secure' : '';
+            res.setHeader(
+              'set-cookie',
+              `${sessionCookieName}=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(deps.sessionTtlSeconds)}${secure}`,
+            );
+            await deps.audit(verified.tenantId, verified.username, 'mcp-oauth-login', 'session issued');
+          }
         } catch {
           user = null;
         }
@@ -328,7 +356,7 @@ export async function handleMcpOAuthRoutes(
         }
       }
       const loginError = user === null && req.method === 'POST' && submittedUser !== '';
-      const loginNeeded = user === null && (req.method === 'GET' || submittedUser !== '' || submittedPass !== '');
+      const loginNeeded = user === null;
 
       const repost = (fields: Record<string, string | null | undefined>): string =>
         `${iss}/oauth/authorize${qs({
@@ -371,7 +399,11 @@ ${resource !== null ? `<input type="hidden" name="resource" value="${escapeHtml(
       // Logged in: consent (GET shows it; POST with consent=yes issues the code).
       // (loginNeeded above returned early for every not-logged-in path, so a
       // non-null user is guaranteed here — the assertion is a type refinement.)
-      const signedIn = user as { id: string; tenantId: string; username: string };
+      if (user === null) {
+        oauthError(res, 401, 'login_required', 'Sign in is required to authorize this client.');
+        return true;
+      }
+      const signedIn = user;
       const consentGiven = fieldString(params, 'consent');
       if (req.method === 'GET' || consentGiven !== 'yes') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });

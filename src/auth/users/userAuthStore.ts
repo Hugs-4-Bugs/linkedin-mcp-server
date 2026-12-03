@@ -134,6 +134,63 @@ export class UserAuthStore {
     return { id, username, tenantId, role };
   }
 
+  /**
+   * Operator-only password reset.
+   * Updates the existing user's password and revokes active sessions.
+   * Preserves user ID, tenant ID, role and LinkedIn connections.
+   */
+  async resetPasswordForOperator(
+    username: string,
+    password: string,
+  ): Promise<{ userId: string; revokedSessions: number }> {
+    if (password.length < 10) {
+      throw new Error('password must be at least 10 characters');
+    }
+    if (password.length > 1024) {
+      throw new Error('password exceeds the maximum supported length');
+    }
+
+    return this.exec.with(async (tx) => {
+      const rows = await tx.query({
+        sql: 'SELECT id, tenant_id FROM users WHERE username = $1',
+        params: [username],
+      });
+
+      const user = rows[0];
+      if (user === undefined) {
+        throw new Error('user not found');
+      }
+
+      const userId = String(user.id);
+      const tenantId = String(user.tenant_id);
+
+      await tx.execute({
+        sql: 'UPDATE users SET password_hash = $2 WHERE id = $1',
+        params: [userId, hashPassword(password)],
+      });
+
+      const revokedSessions = await tx.execute({
+        sql: `UPDATE sessions
+              SET revoked_at = $2
+              WHERE user_id = $1 AND revoked_at IS NULL`,
+        params: [userId, new Date(this.now()).toISOString()],
+      });
+
+      await tx.execute({
+        sql: `INSERT INTO audit_log (tenant_id, actor, action, detail)
+              VALUES ($1, $2, $3, $4)`,
+        params: [
+          tenantId,
+          username,
+          'password-reset',
+          'Operator password reset; active sessions revoked',
+        ],
+      });
+
+      return { userId, revokedSessions };
+    });
+  }
+
   /** Check the current account state before honoring long-lived bearer grants. */
   async isUserActive(userId: string, tenantId: string): Promise<boolean> {
     const rows = await this.exec.query({

@@ -1,0 +1,47 @@
+import { loadConfig } from '../config/config.js';
+import { buildPersistentRuntime } from '../mcp/serverFactory.js';
+
+async function main(): Promise<void> {
+  const username = process.argv[2];
+  const password = process.env.RESET_ADMIN_PASSWORD;
+
+  if (!username || !password) {
+    throw new Error(
+      'Usage: RESET_ADMIN_PASSWORD=<password> node --env-file=.env dist/scripts/resetAdminPassword.js <username>',
+    );
+  }
+
+  if (password.length < 10 || password.length > 1024) {
+    throw new Error('Password must contain between 10 and 1024 characters');
+  }
+
+  const config = loadConfig();
+
+  if (config.DATABASE_URL === undefined) {
+    throw new Error('DATABASE_URL is required');
+  }
+
+  const runtime = await buildPersistentRuntime(config);
+
+  try {
+    if (runtime.authStore === undefined) {
+      throw new Error('Authentication store unavailable');
+    }
+
+    const result = await runtime.authStore.resetPasswordForOperator(
+      username,
+      password,
+    );
+
+    console.log(`Password successfully reset for: ${username}`);
+    console.log(`Active sessions revoked: ${String(result.revokedSessions)}`);
+    console.log('Existing user and tenant identity preserved.');
+  } finally {
+    await runtime.close();
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : 'Password reset failed');
+  process.exitCode = 1;
+});

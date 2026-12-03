@@ -209,6 +209,10 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
       body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-pw-1' }).toString(),
     });
     expect(afterLogin.status).toBe(200);
+    const setCookie = afterLogin.headers.get('set-cookie');
+    expect(setCookie).toContain('lkm_session=');
+    expect(setCookie).toContain('HttpOnly');
+    expect(setCookie).toContain('SameSite=Lax');
     const consentHtml = await afterLogin.text();
     expect(consentHtml).toContain('Authorize');
     expect(consentHtml).toContain('colduser');
@@ -227,23 +231,32 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
       state: 'cold-2',
     };
 
-    // Cold sign-in + consent in the same popup session (no cookie: both
-    // POSTs carry the credentials/consent the forms hold).
+    // Cold sign-in creates a session cookie; the browser sends it on consent.
+
     const afterLogin = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-pw-1' }).toString(),
     });
     const consentHtml = await afterLogin.text();
+    expect(afterLogin.status).toBe(200);
     expect(consentHtml).toContain('Authorize');
+
+    const setCookie = afterLogin.headers.get('set-cookie');
+    expect(setCookie).toContain('lkm_session=');
+    const cookie = setCookie?.split(';', 1)[0];
+    if (cookie === undefined || cookie.length === 0) {
+      throw new Error('OAuth login did not issue a session cookie');
+    }
 
     const consent = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        cookie,
+      },
       body: new URLSearchParams({
         ...authParams,
-        username: 'colduser',
-        password: 'cold-pw-1',
         consent: 'yes',
       }).toString(),
       redirect: 'manual',
@@ -302,6 +315,32 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     const result = call.json?.result as { content?: { text?: string }[] } | undefined;
     const text = result?.content?.[0]?.text ?? '';
     expect(text).toContain('linkedin-mcp-server');
+  });
+
+  it('adversarial: consent without a session or credentials returns login page, not 500', async () => {
+    const verifier = 'coldverifier-coldverifier-coldverifier-coldverifier-04';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+
+    const resp = await fetch(`${BASE}/oauth/authorize`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        state: 'cold-4',
+        consent: 'yes',
+      }).toString(),
+      redirect: 'manual',
+    });
+
+    expect(resp.status).toBe(200);
+    const html = await resp.text();
+    expect(html).toContain('Sign in');
+    expect(html).not.toContain('code=');
+    expect(resp.headers.get('location')).toBeNull();
   });
 
   it('adversarial: wrong inline credentials re-render login with generic error, no code', async () => {

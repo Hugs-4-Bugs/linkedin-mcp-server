@@ -773,6 +773,9 @@ async function main(): Promise<void> {
                 return null;
               }
             },
+            issueSession: async (user) => authStore.issueSession(user),
+            sessionTtlSeconds: config.SESSION_TTL_SECONDS,
+            secureCookie: config.ENVIRONMENT !== 'local',
             audit: (tenantId, actor, action, detail) => authStore.audit(tenantId, actor, action, detail),
           }, config.SESSION_COOKIE_NAME);
           if (handled) return;
