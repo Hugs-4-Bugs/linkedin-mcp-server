@@ -246,7 +246,7 @@ describe('capability catalog (fail-closed)', () => {
     const byName = Object.fromEntries(caps.map((x) => [x.capability, x.status]));
     expect(byName['text-post-publishing']).toBe('requires-connection');
     expect(['disabled', 'not-implemented']).toContain(byName['image-post-publishing']);
-    expect(byName['video-post-publishing']).toBe('not-implemented');
+    expect(byName['video-post-publishing']).toBe('disabled');
     expect(byName['job-search']).toBe('not-implemented');
     // messaging-outreach: DRAFTS are the implemented capability; this
     // b1 fixture carries no messagingDrafts store, so the truthful state
