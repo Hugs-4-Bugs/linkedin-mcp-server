@@ -75,7 +75,7 @@ been deployed yet — see `deploy/README.md` §Manual steps):
    end-to-end deployment verifier against the public origin:
    `./deploy/verify-deployment.sh https://<hostname> <user> '<password>'`
    — 16 checks covering liveness/readiness, both well-known documents,
-   DCR, the authorize→consent→PKCE token round-trip and a
+   DCR, the authorize→consent→MCP-client PKCE token round-trip and a
    bearer-authenticated MCP initialize on `/mcp`.
 6. **MCP OAuth (the connector sign-in flow): set
    `MCP_OAUTH_ISSUER=https://<hostname>`** — the externally reachable
@@ -114,7 +114,7 @@ static bearer (console API token) instead of OAuth.
 
 - Automated (CI, protocol-level, real process + real SQLite + real
   HTTP): `npx vitest run tests/integration/client-compat-chatgpt.test.ts`.
-- **Full connector OAuth flow (DCR → authorize → PKCE token → bearer
+- **Full connector OAuth flow (DCR → authorize → MCP-client PKCE token → bearer
   tools/call → refresh rotation → adversarial refusals):**
   `npx vitest run tests/integration/chatgpt-cloud-oauth.test.ts` (17
   tests, real server process).
