@@ -27,7 +27,7 @@ describe('LinkedIn Documents API provider safety', () => {
   it('never follows redirects for binary transfer', async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 302, headers: { location: 'https://attacker.example' } })));
     const provider = new LinkedInRealDocumentsProvider(fetcher);
-    await expect(provider.transfer({ uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed', data: new Uint8Array([1]), mimeType: 'application/pdf' })).rejects.toThrow();
+    await expect(provider.transfer({ accessToken: 'secret', uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed', data: new Uint8Array([1]), mimeType: 'application/pdf' })).rejects.toThrow();
     const call = fetcher.mock.calls[0];
     expect(call?.[0]).toBe('https://dms-uploads.linkedin.com/upload/signed');
     expect(call?.[1]?.redirect).toBe('error');

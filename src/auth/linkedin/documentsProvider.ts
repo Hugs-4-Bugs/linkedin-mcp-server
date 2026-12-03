@@ -2,7 +2,8 @@
 import { z } from 'zod';
 
 export const LINKEDIN_DOCUMENTS_ENDPOINT = 'https://api.linkedin.com/rest/documents';
-export const DOCUMENT_MAX_BYTES = 25 * 1024 * 1024;
+// 10 MiB source cap keeps base64 MCP payloads below the default 16 MiB HTTP body limit.
+export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const DOCUMENT_MIME_TYPES = {
   'application/pdf': 'pdf',
   'application/msword': 'doc',
