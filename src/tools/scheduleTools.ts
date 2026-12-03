@@ -52,7 +52,7 @@ export const SchedulePostInputSchema = z.object({
   { error: 'Provide exactly one of runInMinutes or runAtIso.' },
 ).refine(
   (value) => value.runAtIso === undefined || (
-    /(?:Z|[+-]\\d{2}:\\d{2})$/.test(value.runAtIso) && Number.isFinite(Date.parse(value.runAtIso))
+    /(?:Z|[+-]\d{2}:\d{2})$/.test(value.runAtIso) && Number.isFinite(Date.parse(value.runAtIso))
   ),
   { error: 'runAtIso must be a valid ISO-8601 timestamp with an explicit timezone offset.' },
 );
