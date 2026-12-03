@@ -46,6 +46,7 @@ export type UpdateDraftInput = z.infer<typeof UpdateDraftInputSchema>;
 
 export const DeleteDraftInputSchema = z.object({
   draftId: z.string().min(1),
+  expectedVersion: z.number().int().min(1),
 });
 export type DeleteDraftInput = z.infer<typeof DeleteDraftInputSchema>;
 
@@ -105,7 +106,7 @@ export const DELETE_DRAFT_TOOL_SPEC = {
   name: 'linkedin_delete_draft',
   title: 'Delete a saved draft',
   description:
-    'Permanently deletes one draft owned by the calling account. Local operation; never interacts with LinkedIn.',
+    'Permanently deletes one draft owned by the calling account. Requires expectedVersion so a stale editor cannot delete a newer edit. Local operation; never interacts with LinkedIn.',
   inputSchema: DeleteDraftInputSchema,
   policy: DRAFT_WRITE_POLICY,
 } as const;
@@ -242,7 +243,7 @@ export async function deleteDraftTool(
 ): Promise<ToolResult> {
   if (ctx.drafts === undefined) return draftUnavailable();
   try {
-    await ctx.drafts.delete(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId);
+    await ctx.drafts.delete(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId, input.expectedVersion);
     return ok({ deleted: true, draftId: input.draftId });
   } catch (err) {
     if (err instanceof DraftError) return fail(err.message, err.code);

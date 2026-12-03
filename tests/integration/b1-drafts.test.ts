@@ -77,12 +77,21 @@ describe('migration m4 + CRUD (SQLite)', () => {
     expect(got.createdAt).toBe('2026-11-28T10:00:00.000Z');
   });
 
+  it('stale delete cannot remove a draft after another session updated it', async () => {
+    const row = await store.create({ tenantId: T.tenantId, userId: T.userId, text: 'original' }, '2026-11-28T10:01:30.000Z');
+    const updated = await store.update(T.tenantId, T.userId, row.id, 1, { text: 'newer edit' }, '2026-11-28T10:02:00.000Z');
+    await expect(store.delete(T.tenantId, T.userId, row.id, 1)).rejects.toMatchObject({ code: 'version-conflict' });
+    await expect(store.get(T.tenantId, T.userId, row.id)).resolves.toMatchObject({ text: 'newer edit', version: 2 });
+    await store.delete(T.tenantId, T.userId, row.id, updated.version);
+    await expect(store.get(T.tenantId, T.userId, row.id)).rejects.toMatchObject({ code: 'not-found' });
+  });
+
   it('update bumps version; delete then get is not-found', async () => {
     const row = await store.create({ tenantId: T.tenantId, userId: T.userId, text: 'v1' }, '2026-11-28T10:01:00.000Z');
     const upd = await store.update(T.tenantId, T.userId, row.id, 1, { text: 'v2' }, '2026-11-28T10:02:00.000Z');
     expect(upd.version).toBe(2);
     expect(upd.text).toBe('v2');
-    await store.delete(T.tenantId, T.userId, row.id);
+    await store.delete(T.tenantId, T.userId, row.id, upd.version);
     await expect(store.get(T.tenantId, T.userId, row.id)).rejects.toMatchObject({ code: 'not-found' });
   });
 });
@@ -103,7 +112,7 @@ describe('tenant/user isolation (storage boundary)', () => {
     await expect(
       store.update(OTHER_USER.tenantId, OTHER_USER.userId, row.id, 1, { text: 'hijack' }, '2026-11-28T10:06:00.000Z'),
     ).rejects.toMatchObject({ code: 'not-found' });
-    await expect(store.delete(OTHER_TENANT.tenantId, OTHER_TENANT.userId, row.id)).rejects.toMatchObject({ code: 'not-found' });
+    await expect(store.delete(OTHER_TENANT.tenantId, OTHER_TENANT.userId, row.id, 1)).rejects.toMatchObject({ code: 'not-found' });
     const mine = await store.get(T.tenantId, T.userId, row.id);
     expect(mine.text).toBe('mine');
   });
@@ -214,7 +223,8 @@ describe('MCP tool layer (fail-closed, never publishes)', () => {
     expect((got.structuredContent as { draft: { text: string } }).draft.text).toBe('tool-made draft');
     const upd = await updateDraftTool(c, { draftId: draft.draftId, expectedVersion: 1, text: 'edited' });
     expect((upd.structuredContent as { updated: boolean }).updated).toBe(true);
-    const del = await deleteDraftTool(c, { draftId: draft.draftId });
+    const updatedDraft = (upd.structuredContent as { draft: { version: number } }).draft;
+    const del = await deleteDraftTool(c, { draftId: draft.draftId, expectedVersion: updatedDraft.version });
     expect((del.structuredContent as { deleted: boolean }).deleted).toBe(true);
   });
 
@@ -248,7 +258,7 @@ describe('MCP tool layer (fail-closed, never publishes)', () => {
       await listDraftsTool(c, {}),
       await getDraftTool(c, { draftId: 'any' }),
       await updateDraftTool(c, { draftId: 'any', expectedVersion: 1, text: 'x' }),
-      await deleteDraftTool(c, { draftId: 'any' }),
+      await deleteDraftTool(c, { draftId: 'any', expectedVersion: 1 }),
     ]) {
       expect(r.isError).toBe(true);
       const body = JSON.parse(r.content[0]?.text ?? '{}') as { code: string };

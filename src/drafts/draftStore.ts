@@ -296,13 +296,21 @@ export class SqlDraftStore {
     return rowOf(r);
   }
 
-  /** Ownership-checked hard delete (retention sweep handles TTL expiry). */
-  async delete(tenantId: string, userId: string, id: string): Promise<void> {
-    const n = await this.exec.execute({
-      sql: `DELETE FROM drafts WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
-      params: [id, tenantId, userId],
+  /** Ownership- and version-checked hard delete; a stale editor cannot delete a newer edit. */
+  async delete(tenantId: string, userId: string, id: string, expectedVersion: number): Promise<void> {
+    if (!DRAFT_ID_PATTERN.test(id)) throw new DraftError('Draft id is malformed.', 'invalid-input');
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      throw new DraftError('expectedVersion must be a positive integer.', 'invalid-input');
+    }
+    const affected = await this.exec.execute({
+      sql: `DELETE FROM drafts WHERE id = $1 AND tenant_id = $2 AND user_id = $3 AND version = $4`,
+      params: [id, tenantId, userId, expectedVersion],
     });
-    if (n === 0) throw new DraftError('Draft not found (or not owned by this account).', 'not-found');
+    if (affected === 0) {
+      // Distinguish foreign/missing from stale-version without leaking ownership.
+      await this.get(tenantId, userId, id);
+      throw new DraftError('Draft was modified by another session; reload before deleting.', 'version-conflict');
+    }
   }
 }
 
