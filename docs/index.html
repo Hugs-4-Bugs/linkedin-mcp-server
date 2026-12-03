@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="LinkedIn MCP Server — live source, security model, setup guides and ChatGPT/Claude connection instructions.">
+<title>LinkedIn MCP Server — Developer & Security Portal</title>
+<style>
+:root{color-scheme:dark;--bg:#080d18;--panel:#111a2b;--panel2:#0d1524;--line:#26344c;--text:#eaf0fb;--muted:#9aabc4;--blue:#70a7ff;--green:#79d8b0;--amber:#ffd18a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 80% -10%,#19345a 0,transparent 60%),var(--bg);color:var(--text);font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}.wrap{max-width:1180px;margin:auto;padding:28px 22px 80px}
+nav{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid var(--line);padding:8px 0 22px}.brand{font-weight:750;letter-spacing:.02em}.navlinks{display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.hero{padding:64px 0 42px;max-width:850px}.eyebrow{color:var(--green);font-size:12px;font-weight:700;letter-spacing:.15em;text-transform:uppercase}.hero h1{font-size:clamp(38px,6vw,68px);line-height:1.03;letter-spacing:-.045em;margin:16px 0}.hero p{color:var(--muted);font-size:18px;max-width:760px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}.btn{display:inline-block;border:1px solid var(--line);border-radius:9px;padding:11px 16px;font-weight:650}.primary{background:#397ce5;color:white;border-color:#397ce5}
+.grid{display:grid;grid-template-columns:repeat(12,1fr);gap:16px;margin:22px 0}.card{background:linear-gradient(145deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:14px;padding:22px;min-width:0}.span4{grid-column:span 4}.span6{grid-column:span 6}.span8{grid-column:span 8}.span12{grid-column:span 12}
+h2{font-size:26px;letter-spacing:-.025em;margin:48px 0 12px}h3{font-size:17px;margin:0 0 8px}.muted{color:var(--muted)}.small{font-size:13px}.pill{display:inline-block;padding:3px 9px;border-radius:99px;background:#142a27;color:var(--green);font-size:11px;font-weight:700}.warning{color:var(--amber)}code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}code{background:#080f1b;padding:2px 5px;border-radius:5px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#070c15;border:1px solid var(--line);padding:14px;border-radius:9px;color:#c7d7f0;font-size:13px}
+input{width:min(100%,520px);background:#080f1b;border:1px solid var(--line);color:var(--text);border-radius:8px;padding:11px;font:inherit}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.list{padding-left:20px;color:var(--muted)}.list li{margin:7px 0}
+#files{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px;margin-top:15px}.file{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:#0a1220;overflow-wrap:anywhere}.file b{font-size:13px}.file small{display:block;color:var(--muted)}
+#sourceStatus{color:var(--muted)}.tag{color:var(--muted);font-size:12px}
+footer{border-top:1px solid var(--line);margin-top:60px;padding-top:22px;color:var(--muted);font-size:13px}
+@media(max-width:760px){.span4,.span6,.span8{grid-column:span 12}.hero{padding-top:44px}.navlinks{display:none}}
+</style></head>
+<body><div class="wrap">
+<nav><div class="brand">LINKEDIN MCP <span class="pill">SOURCE TRANSPARENT</span></div><div class="navlinks"><a href="#overview">Overview</a><a href="#setup">Setup</a><a href="#clients">AI clients</a><a href="#security">Security</a><a href="#source">Source code</a></div></nav>
+<header class="hero" id="overview"><div class="eyebrow">Open source · AGPL-3.0-or-later · TypeScript</div><h1>Connect LinkedIn.<br>Keep control.</h1><p>A security-first Model Context Protocol server for official LinkedIn API capabilities. Explore the implementation, understand the security boundaries, configure your own deployment, and connect compatible AI clients.</p><div class="actions"><a class="btn primary" href="#setup">Get started</a><a class="btn" href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server" target="_blank" rel="noreferrer">View GitHub repository ↗</a><a class="btn" href="#source">Browse live source</a></div></header>
+<section class="grid">
+<div class="card span4"><div class="eyebrow">Transport</div><h3>stdio + Streamable HTTP</h3><p class="muted small">Shared server factory and tool catalog. Remote deployments require HTTPS and authentication.</p></div>
+<div class="card span4"><div class="eyebrow">Identity</div><h3>LinkedIn OAuth 2.0</h3><p class="muted small">Tenant-bound, expiring, single-use OAuth state and encrypted token vault.</p></div>
+<div class="card span4"><div class="eyebrow">Persistence</div><h3>SQLite + PostgreSQL</h3><p class="muted small">Local development and persistent multi-tenant deployment modes.</p></div>
+</section>
+<h2 id="setup">Run it yourself</h2><div class="grid">
+<div class="card span6"><h3>1 · Clone and build</h3><pre>git clone https://github.com/Hugs-4-Bugs/linkedin-mcp-server.git
+cd linkedin-mcp-server
+npm ci
+npm run build
+npm test</pre><p class="muted small">Requires Node.js 22.5.0 or later. Use <code>npm run start:stdio</code> for local stdio or <code>npm run start:http</code> for local HTTP.</p></div>
+<div class="card span6"><h3>2 · Configure LinkedIn OAuth</h3><ol class="list"><li>Create a LinkedIn Developer app and enable eligible products.</li><li>Add the exact callback URL in the LinkedIn app settings.</li><li>Set <code>OAUTH_PROVIDER=linkedin</code>, <code>LINKEDIN_CLIENT_ID</code>, <code>LINKEDIN_CLIENT_SECRET</code> and <code>LINKEDIN_REDIRECT_URI</code>.</li><li>Set a strong base64 32-byte <code>TOKEN_VAULT_KEY</code> for persistent deployment.</li><li>Open the app console and complete the connect flow.</li></ol></div>
+<div class="card span12"><h3>Local OAuth callback example</h3><pre>ENVIRONMENT=local OAUTH_PROVIDER=linkedin \
+LINKEDIN_CLIENT_ID="..." LINKEDIN_CLIENT_SECRET="..." \
+LINKEDIN_REDIRECT_URI="http://127.0.0.1:3333/linkedin/callback" \
+npm run start:http</pre><p class="muted small">The callback URL must match exactly in LinkedIn Developer Portal. Local HTTP is loopback-only; do not expose it to the public internet.</p></div>
+</div>
+<h2 id="clients">Connect an AI client</h2><div class="grid">
+<div class="card span6"><span class="pill">ChatGPT Cloud</span><h3 style="margin-top:12px">Remote MCP connection</h3><ol class="list"><li>Deploy the HTTP server on a public HTTPS origin.</li><li>Configure PostgreSQL, remote authentication, token vault key and <code>MCP_OAUTH_ISSUER</code> to the canonical public issuer URL.</li><li>Verify OAuth discovery at <code>/.well-known/oauth-protected-resource</code> and <code>/.well-known/oauth-authorization-server</code>.</li><li>In ChatGPT, add a custom connector using your HTTPS MCP endpoint (typically <code>/mcp</code>) and complete the OAuth authorization prompt.</li></ol><p class="muted small warning">ChatGPT availability and custom connector controls depend on the account/workspace plan and current product support. This portal cannot create the connector on your behalf.</p></div>
+<div class="card span6"><span class="pill">Claude</span><h3 style="margin-top:12px">Remote or local MCP</h3><ol class="list"><li>For remote use, deploy the same authenticated HTTPS Streamable HTTP endpoint.</li><li>Add the server through Claude's supported custom connector / remote MCP settings.</li><li>For local development, configure Claude Desktop with the built server's stdio command and environment variables.</li><li>Review and approve tool permissions before invoking write-capable publishing tools.</li></ol><p class="muted small">Exact client setup screens vary by Claude product and release. See the versioned integration guide in the repository.</p></div>
+<div class="card span12"><h3>Open your server console</h3><p class="muted small">Enter the public base URL of your own deployed server. This only creates a navigation link; it does not send credentials to this documentation site.</p><div class="row"><input id="serverUrl" type="url" placeholder="https://your-mcp-server.example.com" aria-label="Your deployed server URL"><a class="btn primary" id="consoleLink" href="#" rel="noreferrer">Open server console ↗</a></div><p class="tag">The console route is <code>/admin</code>. Never paste API keys, OAuth secrets or access tokens into this page.</p></div>
+</div>
+<h2 id="security">Security & trust boundaries</h2><div class="grid">
+<div class="card span8"><h3>Implemented security controls</h3><ul class="list"><li>OAuth state is random, expiring, single-use and tenant-bound.</li><li>LinkedIn tokens are encrypted using AES-256-GCM before persistent storage.</li><li>Remote tenant identity comes from validated sessions/API tokens, not caller-supplied tool arguments.</li><li>Tool policy enforces required scopes, effect classification and confirmation gates.</li><li>HTTP body limits, rate limits, security headers, CSRF protections and redacted structured logs.</li><li>Publishing has explicit confirmation, duplicate-window checks, daily safety budget and operation ledger.</li><li>Security regression tests, dependency audit and secret scanning are part of repository verification.</li></ul></div>
+<div class="card span4"><h3>Security review status</h3><p class="warning">This is an implementation transparency page, not a certification.</p><p class="muted small">A passing CI run does not equal an independent penetration test, SOC 2 report, vendor approval or security certification. Review the threat model, current advisories and deployment configuration independently.</p><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/security" target="_blank" rel="noreferrer">GitHub Security ↗</a></div>
+</div>
+<div class="card"><h3>What the server does not claim</h3><p class="muted">LinkedIn controls product eligibility, granted scopes, app approval and API availability. This integration does not scrape LinkedIn, use browser cookies, bypass access controls, or promise ordinary-member inbox messaging, live job search, automatic job applications, or restricted analytics. Message tools are local drafts only; job tools track user-provided records and application preparation.</p></div>
+<h2 id="source">Live GitHub source explorer</h2><p class="muted">This list is loaded from GitHub's public repository API at page runtime. Each file opens the exact current <code>develop</code> branch source. GitHub API availability and unauthenticated rate limits apply.</p>
+<div class="card"><div class="row"><strong>Branch: develop</strong><span id="sourceStatus">Loading repository tree…</span><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/tree/develop" target="_blank" rel="noreferrer">Open full tree ↗</a></div><div class="row" style="margin-top:14px"><input id="filter" placeholder="Filter files (e.g. oauth, config, tests)" aria-label="Filter source files"></div><div id="files"></div></div>
+<h2>Documentation index</h2><div class="grid">
+<div class="card span4"><h3>Architecture & APIs</h3><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/blob/develop/README.md#architecture">Architecture overview ↗</a><br><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/tree/develop/src">Source modules ↗</a></div>
+<div class="card span4"><h3>Security & privacy</h3><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/blob/develop/03_SECURITY/SECURITY_POLICY.md">Security policy ↗</a><br><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/blob/develop/03_SECURITY/DATA_PRIVACY.md">Data privacy ↗</a></div>
+<div class="card span4"><h3>Operations & governance</h3><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/blob/develop/CONTRIBUTING.md">Contributing ↗</a><br><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/blob/develop/CHANGELOG.md">Changelog ↗</a><br><a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server/blob/develop/LICENSE">AGPL-3.0-or-later ↗</a></div>
+</div>
+<footer>LinkedIn MCP Server · AGPL-3.0-or-later · Source of truth: <a href="https://github.com/Hugs-4-Bugs/linkedin-mcp-server">GitHub repository</a>. LinkedIn is a trademark of LinkedIn Corporation; this is an independent community project and is not endorsed by LinkedIn.</footer>
+</div>
+<script>
+const repo='Hugs-4-Bugs/linkedin-mcp-server',branch='develop';
+const urlInput=document.getElementById('serverUrl'),consoleLink=document.getElementById('consoleLink');
+urlInput.value=sessionStorage.getItem('mcp-server-url')||'';
+function updateConsole(){try{const u=new URL(urlInput.value);if(!['https:','http:'].includes(u.protocol))throw Error();consoleLink.href=u.origin+'/admin';consoleLink.style.opacity='1';sessionStorage.setItem('mcp-server-url',u.origin)}catch{consoleLink.href='#';consoleLink.style.opacity='.45'}}
+urlInput.addEventListener('input',updateConsole);updateConsole();
+let allFiles=[];
+const filesEl=document.getElementById('files'),statusEl=document.getElementById('sourceStatus'),filter=document.getElementById('filter');
+function render(){const q=filter.value.trim().toLowerCase();const items=allFiles.filter(x=>x.path.toLowerCase().includes(q)).slice(0,300);filesEl.innerHTML=items.map(x=>'<a class="file" target="_blank" rel="noreferrer" href="https://github.com/'+repo+'/blob/'+branch+'/'+x.path+'"><b>'+x.path.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</b><small>'+x.type+' · '+(x.size||0)+' bytes · view on GitHub ↗</small></a>').join('');}
+filter.addEventListener('input',render);
+fetch('https://api.github.com/repos/'+repo+'/git/trees/'+branch+'?recursive=1',{headers:{Accept:'application/vnd.github+json'}}).then(async r=>{if(!r.ok)throw Error('GitHub API returned '+r.status);return r.json()}).then(data=>{allFiles=(data.tree||[]).filter(x=>x.type==='blob'&&!x.path.startsWith('node_modules/'));statusEl.textContent=allFiles.length+' source and project files loaded · '+new Date().toLocaleTimeString();render()}).catch(e=>{statusEl.textContent='Live tree unavailable: '+e.message+'. Use the full GitHub tree link.'});
+</script></body></html>

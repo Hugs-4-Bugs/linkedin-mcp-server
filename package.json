@@ -5,15 +5,15 @@
   "description": "LinkedIn MCP server for Claude and ChatGPT (self-serve compliant MVP)",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5.0"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "lint": "eslint .",
-    "audit": "npm audit --omit=dev",
+    "lint": "eslint src tests eslint.config.ts vitest.config.ts",
+    "audit": "npm audit",
     "verify": "npm run typecheck && npm run lint && npm run build && npm run test && npm run audit",
     "start:stdio": "node dist/mcp/transport/stdio-entry.js",
     "start:http": "node dist/mcp/transport/http-entry.js",
@@ -46,5 +46,11 @@
   "bugs": {
     "url": "https://github.com/Hugs-4-Bugs/linkedin-mcp-server/issues"
   },
-  "homepage": "https://github.com/Hugs-4-Bugs/linkedin-mcp-server#readme"
+  "homepage": "https://github.com/Hugs-4-Bugs/linkedin-mcp-server#readme",
+  "allowScripts": {
+    "@embedded-postgres/darwin-arm64@19.0.0-beta.20": true,
+    "esbuild@0.28.2": true,
+    "fsevents@2.3.3": true,
+    "@embedded-postgres/linux-x64@19.0.0-beta.20": true
+  }
 }

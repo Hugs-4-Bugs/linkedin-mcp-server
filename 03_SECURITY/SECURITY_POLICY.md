@@ -22,6 +22,7 @@ Security reports relevant to this project include, but are not limited to:
 - Cross-tenant access or data exposure.
 - MCP tool authorization, validation or unintended side effects.
 - Prompt injection, SSRF, abuse and denial-of-service weaknesses.
+- Out-of-scope by design (Run 2 batches #42/#43): external research fetching is allowlist-gated and SSRF-guarded at the CONNECTION BOUNDARY — the hostname is resolved via node:dns before any connection, every returned address is classified (loopback/private/link-local/unique-local/multicast/reserved/unspecified/IPv4-mapped/zone-id all refused; mixed answer sets fail closed), and the outbound request is pinned to the validated literal address so no second unvalidated DNS resolution can occur (DNS rebinding/TOCTOU closed); redirects are refused, responses are bounded. Regression tests: tests/security/research-ssrf.test.ts. No LinkedIn scraping, unofficial endpoints, browser automation or cookie-based auth exists anywhere in the codebase; messaging sending is not implemented because no official API is available to this integration. Reports claiming otherwise (e.g. a tool that sends messages) indicate a fork, not this project.
 - Sensitive data exposure through logs, metrics or administrative interfaces.
 - Deployment, dependency or configuration vulnerabilities.
 

@@ -1,0 +1,106 @@
+import { describe, expect, it } from 'vitest';
+import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
+import { applyMigrations } from '../../src/storage/migrations.js';
+import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
+
+describe('UserAuthStore account erasure', () => {
+  it('deletes tenant-owned records across newer product tables atomically', async () => {
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const auth = new UserAuthStore(exec);
+    const user = await auth.createUser('erase-me', 'test-password');
+    const other = await auth.createUser('keep-me', 'test-password');
+    const session = await auth.issueSession(user);
+
+    await exec.execute({
+      sql: 'INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at) VALUES ($1, $2, $3, $4)',
+      params: ['scheduled-1', user.tenantId, 'post', new Date().toISOString()],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO jobs (id, tenant_id, user_id, title, source_url, dedup_hash) VALUES ($1, $2, $3, $4, $5, $6)',
+      params: ['job-1', user.tenantId, user.id, 'Engineer', 'https://example.test/job', 'hash-1'],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO job_documents (id, tenant_id, user_id, job_id, label) VALUES ($1, $2, $3, $4, $5)',
+      params: ['doc-1', user.tenantId, user.id, 'job-1', 'resume'],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO drafts (id, tenant_id, user_id, text, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      params: ['draft-1', user.tenantId, user.id, 'private draft', new Date().toISOString(), new Date().toISOString()],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO messaging_drafts (id, tenant_id, user_id, recipient_hint, body) VALUES ($1, $2, $3, $4, $5)',
+      params: ['message-1', user.tenantId, user.id, 'recipient', 'private message'],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO analytics_metrics (id, tenant_id, user_id, metric_key, value, recorded_for) VALUES ($1, $2, $3, $4, $5, $6)',
+      params: ['metric-1', user.tenantId, user.id, 'views', 10, '2026-12-01'],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO mcp_oauth_codes (code_hash, client_id, tenant_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      params: ['code-hash', 'client', user.tenantId, user.id, 'https://client.test/cb', 'mcp', 'challenge', 'S256', new Date(Date.now() + 60_000).toISOString()],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO mcp_oauth_tokens (id, kind, token_hash, tenant_id, user_id, client_id, scope, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      params: ['oauth-token', 'access', 'token-hash', user.tenantId, user.id, 'client', 'mcp', new Date(Date.now() + 60_000).toISOString()],
+    });
+
+    await expect(auth.deleteUser(user.id)).resolves.toBe(1);
+    await expect(auth.resolveSession(session.token)).rejects.toThrow();
+    const checks = [
+      ['scheduled_posts', 'tenant_id', user.tenantId],
+      ['jobs', 'tenant_id', user.tenantId],
+      ['job_documents', 'tenant_id', user.tenantId],
+      ['drafts', 'tenant_id', user.tenantId],
+      ['messaging_drafts', 'tenant_id', user.tenantId],
+      ['analytics_metrics', 'tenant_id', user.tenantId],
+      ['mcp_oauth_codes', 'tenant_id', user.tenantId],
+      ['mcp_oauth_tokens', 'tenant_id', user.tenantId],
+    ] as const;
+    for (const [table, column, tenantId] of checks) {
+      const rows = await exec.query({
+        sql: `SELECT COUNT(*) AS count FROM ${table} WHERE ${column} = $1`,
+        params: [tenantId],
+      });
+      expect(Number(rows[0]?.count), table).toBe(0);
+    }
+
+    // Deleting one user must not erase another tenant's account.
+    await expect(auth.verifyCredential('keep-me', 'test-password')).resolves.toMatchObject({
+      id: other.id,
+      tenantId: other.tenantId,
+    });
+    await exec.close();
+  });
+});
+
+
+describe('UserAuthStore account state', () => {
+  it('does not treat disabled or deleted users as active', async () => {
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const auth = new UserAuthStore(exec);
+    const user = await auth.createUser('state-user', 'test-password');
+    await expect(auth.isUserActive(user.id, user.tenantId)).resolves.toBe(true);
+    await exec.execute({
+      sql: 'UPDATE users SET disabled_at = $1 WHERE id = $2',
+      params: [new Date().toISOString(), user.id],
+    });
+    await expect(auth.isUserActive(user.id, user.tenantId)).resolves.toBe(false);
+    await auth.deleteUser(user.id);
+    await expect(auth.isUserActive(user.id, user.tenantId)).resolves.toBe(false);
+    await exec.close();
+  });
+});
+
+
+describe('password hash input bounds', () => {
+  it('rejects malformed or excessive stored scrypt parameters without deriving a hash', async () => {
+    const { hashPassword, verifyPassword } = await import('../../src/auth/users/userAuthStore.js');
+    const valid = hashPassword('bounded-password');
+    expect(verifyPassword('bounded-password', valid)).toBe(true);
+    expect(verifyPassword('bounded-password', valid.replace('scrypt$16384$8$1$', 'scrypt$999999999$8$1$'))).toBe(false);
+    expect(verifyPassword('x'.repeat(1025), valid)).toBe(false);
+    expect(() => hashPassword('x'.repeat(1025))).toThrow(/maximum supported length/);
+  });
+});

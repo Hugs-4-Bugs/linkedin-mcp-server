@@ -26,6 +26,40 @@ export interface Migration {
 }
 
 export const MIGRATIONS: readonly Migration[] = [
+
+  // m4 (issue #39 / Batch 1): persistent, tenant+user-owned drafts with
+  // optimistic versioning. Keyset pagination needs the (updated_at, id)
+  // index; retention sweeps delete by updated_at (ADR-010 TTL class).
+  {
+    id: 4,
+    name: 'persistent drafts',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        title TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_drafts_owner_page ON drafts(tenant_id, user_id, updated_at DESC, id DESC)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        title TEXT,
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_drafts_owner_page ON drafts(tenant_id, user_id, updated_at DESC, id DESC)`,
+    ],
+  },
   {
     id: 1,
     name: 'core tables',
@@ -272,6 +306,347 @@ export const MIGRATIONS: readonly Migration[] = [
       `CREATE INDEX IF NOT EXISTS idx_usage_counters_tenant ON usage_counters(tenant_id)`,
     ],
   },
+  {
+    // M10-followup (master assignment steps 12/16): durable post
+    // scheduling. scheduled_posts is the durable queue: one row per
+    // scheduled publication, claimed atomically for execution so
+    // concurrent workers cannot double-publish (the claim sets
+    // status='running' + attempt bookkeeping in ONE conditional UPDATE —
+    // exactly one worker's UPDATE affects the row). State machine:
+    // scheduled -> running -> (published | failed | cancelled).
+    id: 3,
+    name: 'scheduled posts',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS scheduled_posts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        post_text TEXT NOT NULL,
+        run_at TIMESTAMPTZ NOT NULL,
+        status TEXT NOT NULL DEFAULT 'scheduled',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        post_urn TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      // Claim index: the scheduler polls due rows; partial index keeps it
+      // tiny (only outstanding work) on both dialects.
+      `CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(tenant_id, run_at) WHERE status = 'scheduled'`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS scheduled_posts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        post_text TEXT NOT NULL,
+        run_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'scheduled',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT,
+        post_urn TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_scheduled_posts_due ON scheduled_posts(tenant_id, run_at) WHERE status = 'scheduled'`,
+    ],
+  },
+  {
+    // m5 (issue #44 P0 — strong lease fencing): a monotonic integer
+    // generation per scheduled_post. Every authoritative transition
+    // (claim, cancel, recovery) bumps it; state mutations must present
+    // the generation they hold, so a superseded worker — even one whose
+    // SQLite second-precision updated_at token would have compared equal
+    // within the same clock second — can never write. Backfill: existing
+    // rows get generation 0; the first claim bumps to 1.
+    id: 5,
+    name: 'lease generations (strong fencing)',
+    postgres: [
+      `ALTER TABLE scheduled_posts ADD COLUMN IF NOT EXISTS lease_generation INTEGER NOT NULL DEFAULT 0`,
+    ],
+    sqlite: [
+      // SQLite has no ADD COLUMN IF NOT EXISTS before 3.35; guarded by
+      // a PRAGMA check executed once in applyMigrations (see helper).
+      `ALTER TABLE scheduled_posts ADD COLUMN lease_generation INTEGER NOT NULL DEFAULT 0`,
+    ],
+  },
+  {
+    // m6 (issue #42 / Batch 4): user-owned job tracking. One row per
+    // saved job record, tenant+user-owned like drafts; status stages,
+    // append-only notes (JSON), follow-up deadline, research provenance
+    // (JSON), dedup hash over (tenant,user,normalized source URL) with
+    // a UNIQUE index so duplicate saves become typed conflicts; user
+    // documents (resume, cover-letter, checklist...) in a child table.
+    id: 6,
+    name: 'job tracking',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        company TEXT,
+        source_url TEXT NOT NULL,
+        source_provider TEXT NOT NULL DEFAULT 'user-supplied',
+        status TEXT NOT NULL DEFAULT 'saved',
+        stage_notes TEXT NOT NULL DEFAULT '[]',
+        follow_up_at TIMESTAMPTZ,
+        research_provenance TEXT NOT NULL DEFAULT '{}',
+        dedup_hash TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_dedup ON jobs(tenant_id, user_id, dedup_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_jobs_tenant_user ON jobs(tenant_id, user_id, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS job_documents (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'note',
+        label TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_job_documents_job ON job_documents(tenant_id, user_id, job_id)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        company TEXT,
+        source_url TEXT NOT NULL,
+        source_provider TEXT NOT NULL DEFAULT 'user-supplied',
+        status TEXT NOT NULL DEFAULT 'saved',
+        stage_notes TEXT NOT NULL DEFAULT '[]',
+        follow_up_at TEXT,
+        research_provenance TEXT NOT NULL DEFAULT '{}',
+        dedup_hash TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_dedup ON jobs(tenant_id, user_id, dedup_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_jobs_tenant_user ON jobs(tenant_id, user_id, updated_at)`,
+      `CREATE TABLE IF NOT EXISTS job_documents (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        job_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'note',
+        label TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_job_documents_job ON job_documents(tenant_id, user_id, job_id)`,
+    ],
+  },
+  {
+    // m7 (issue #43 / Batch 5): analytics metric records with provenance.
+    // User-supplied/imported metrics are user-owned rows; each row carries
+    // its data origin ('user-supplied' | 'calculated') and provenance JSON
+    // (source, imported-at, source-URL). Live API metrics are NOT stored
+    // here (LinkedIn's data-storage rules cap member social-activity data
+    // at 48h; durable rows are user-supplied by design).
+    id: 7,
+    name: 'analytics metrics',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS analytics_metrics (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        metric_key TEXT NOT NULL,
+        value NUMERIC NOT NULL,
+        recorded_for TEXT NOT NULL,
+        data_origin TEXT NOT NULL DEFAULT 'user-supplied',
+        provenance TEXT NOT NULL DEFAULT '{}',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_analytics_owner ON analytics_metrics(tenant_id, user_id, created_at)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS analytics_metrics (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        metric_key TEXT NOT NULL,
+        value REAL NOT NULL,
+        recorded_for TEXT NOT NULL,
+        data_origin TEXT NOT NULL DEFAULT 'user-supplied',
+        provenance TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_analytics_owner ON analytics_metrics(tenant_id, user_id, created_at)`,
+    ],
+  },
+  {
+    // m8 (issue #43 / Batch 5): local message DRAFTS (compose/review/
+    // handoff only — never sent anywhere: no messaging API exists).
+    id: 8,
+    name: 'messaging drafts',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS messaging_drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        recipient_hint TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_owner ON messaging_drafts(tenant_id, user_id, created_at)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS messaging_drafts (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        recipient_hint TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_owner ON messaging_drafts(tenant_id, user_id, created_at)`,
+    ],
+  },
+
+  // m9 (issues #52/#10 — ChatGPT Cloud connector): OAuth 2.1 authorization
+  // server state for remote MCP clients. Clients are registered via RFC 7591
+  // dynamic client registration; grants bind one user's consent to one
+  // client; codes are single-use PKCE challenges; tokens are stored as
+  // SHA-256 digests (lookup keys, same trust model as sessions) with
+  // rotation detection on refresh reuse.
+  {
+    id: 9,
+    name: 'mcp oauth authorization server',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        client_secret_hash TEXT,
+        client_name TEXT,
+        redirect_uris TEXT NOT NULL,
+        grant_types TEXT NOT NULL DEFAULT 'authorization_code,refresh_token',
+        scopes TEXT NOT NULL DEFAULT 'mcp',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        resource TEXT,
+        code_challenge TEXT NOT NULL,
+        code_challenge_method TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        consumed_at TIMESTAMPTZ
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL,
+        revoked_at TIMESTAMPTZ,
+        replaced_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_hash ON mcp_oauth_tokens(token_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_owner ON mcp_oauth_tokens(tenant_id, user_id, kind)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_codes_expiry ON mcp_oauth_codes(expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_expiry ON mcp_oauth_tokens(expires_at)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+        client_id TEXT PRIMARY KEY,
+        client_secret_hash TEXT,
+        client_name TEXT,
+        redirect_uris TEXT NOT NULL,
+        grant_types TEXT NOT NULL DEFAULT 'authorization_code,refresh_token',
+        scopes TEXT NOT NULL DEFAULT 'mcp',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_codes (
+        code_hash TEXT PRIMARY KEY,
+        client_id TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        redirect_uri TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        resource TEXT,
+        code_challenge TEXT NOT NULL,
+        code_challenge_method TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        consumed_at TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS mcp_oauth_tokens (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        revoked_at TEXT,
+        replaced_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_hash ON mcp_oauth_tokens(token_hash)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_owner ON mcp_oauth_tokens(tenant_id, user_id, kind)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_codes_expiry ON mcp_oauth_codes(expires_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_expiry ON mcp_oauth_tokens(expires_at)`,
+    ],
+  },
+  // Migration 10 (issue #43 — messaging draft lifecycle): drafts gain a
+  // monotonic version and an updated_at, so edits are versioned history
+  // rather than destructive overwrites; plus an index for keyset-style
+  // listing. SQLite ALTER TABLE ADD COLUMN is idempotency-guarded by the
+  // runner's 'duplicate column' skip.
+  {
+    id: 10,
+    name: 'messaging draft versioning',
+    postgres: [
+      `ALTER TABLE messaging_drafts ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE messaging_drafts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_version ON messaging_drafts(tenant_id, user_id, id, version)`,
+    ],
+    sqlite: [
+      `ALTER TABLE messaging_drafts ADD COLUMN version INTEGER NOT NULL DEFAULT 1`,
+      `ALTER TABLE messaging_drafts ADD COLUMN updated_at TEXT NOT NULL DEFAULT (datetime('now'))`,
+      `CREATE INDEX IF NOT EXISTS idx_messaging_drafts_version ON messaging_drafts(tenant_id, user_id, id, version)`,
+    ],
+  },
+
+  // Migration 11: isolate OAuth tokens by grant/session family.
+  {
+    id: 11,
+    name: 'mcp oauth grant family isolation',
+    postgres: [
+      `ALTER TABLE mcp_oauth_tokens ADD COLUMN IF NOT EXISTS family_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_family ON mcp_oauth_tokens(family_id)`,
+    ],
+    sqlite: [
+      `ALTER TABLE mcp_oauth_tokens ADD COLUMN family_id TEXT`,
+      `CREATE INDEX IF NOT EXISTS idx_mcp_oauth_tokens_family ON mcp_oauth_tokens(family_id)`,
+    ],
+  },
+
+  // Migration 12: persist LinkedIn OAuth PKCE verifiers with their
+  // single-use state records. This keeps PKCE enabled in SQL-backed
+  // deployments, not only the in-memory development store.
+  {
+    id: 12,
+    name: 'persist linkedin oauth pkce verifier',
+    postgres: [
+      `ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS code_verifier TEXT`,
+    ],
+    sqlite: [
+      `ALTER TABLE oauth_states ADD COLUMN code_verifier TEXT`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations idempotently. */
@@ -303,7 +678,17 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
     const stmts = (exec.kind === 'postgres' ? m.postgres : m.sqlite).map((sql) => ({ sql }));
     await exec.with(async (tx) => {
       for (const st of stmts) {
-        await tx.execute(st);
+        try {
+          await tx.execute(st);
+        } catch (err) {
+          // Idempotency guard: SQLite's ALTER TABLE ADD COLUMN has no
+          // IF NOT EXISTS (pre-3.35); a re-run after a partial apply
+          // reports 'duplicate column name'. The migration's effect
+          // already exists — skip that statement, not the migration.
+          const msg = err instanceof Error ? err.message : String(err);
+          if ((m.id === 5 || m.id === 10 || m.id === 11 || m.id === 12) && msg.includes('duplicate column')) continue;
+          throw err;
+        }
       }
       await tx.execute({
         sql: 'INSERT INTO schema_migrations (id, name) VALUES ($1, $2)',

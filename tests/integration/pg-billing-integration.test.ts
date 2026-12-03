@@ -13,44 +13,31 @@
  *  - transaction correctness: an applyEvent rollback leaves NO rows
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import EmbeddedPostgres from 'embedded-postgres';
+import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlBillingStore } from '../../src/billing/billingStore.js';
 import type { PaymentProviderEvent } from '../../src/billing/providerEvents.js';
 import { BillingEnforcement, EntitlementRequiredError } from '../../src/billing/enforcement.js';
 
-const PG_PORT = 5441 + (process.env.VITEST_POOL_ID ? Number(process.env.VITEST_POOL_ID) : 0);
-const DATA_DIR = mkdtempSync(join(tmpdir(), 'lkm-pg-billing-'));
+// Dynamic free port + failure-safe lifecycle (see helpers/pgFixture.ts):
+// same latent collision/lifecycle defect fixed here as in pg-drafts.
 const DB_NAME = 'lkm_billing_test';
 
-let pg: InstanceType<typeof EmbeddedPostgres>;
-let exec: PostgresExecutor;
+let pgf: PgFixture;
+let exec: PostgresExecutor | undefined;
 
 beforeAll(async () => {
-  pg = new EmbeddedPostgres({
-    databaseDir: join(DATA_DIR, 'db'),
-    user: 'lkm',
-    password: 'lkm-test',
-    port: PG_PORT,
-    persistent: true, // survive stop/start for the restart test
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase(DB_NAME);
-  exec = new PostgresExecutor({
-    url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
-    max: 4,
-  });
+  pgf = await startPg({ prefix: 'lkm-pg-billing-' }); // persistent: survives stop/start for the restart test
+  await pgf.pg.createDatabase(DB_NAME);
+  exec = new PostgresExecutor({ url: pgf.url(DB_NAME), max: 4 });
   await applyMigrations(exec);
 }, 120_000);
 
 afterAll(async () => {
-  await exec.close().catch(() => undefined);
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  await exec?.close().catch(() => undefined);
+  await pgf.stop();
+  pgf.cleanup();
 });
 
 const NOW = 1_700_000_000_000;
@@ -104,6 +91,31 @@ describe('webhook event persistence + dedupe (real PG)', () => {
     const store = new SqlBillingStore(exec);
     expect(await store.subscriptionOf('tenant-a')).toBeDefined(); // from earlier test
     expect(await store.subscriptionOf('tenant-c')).toBeUndefined();
+  });
+
+  it('concurrent first webhooks serialize on a newly materialized subscription row', async () => {
+    const store = new SqlBillingStore(exec);
+    const tenant = 'tenant-first-webhook-race';
+    const outcomes = await Promise.all([
+      store.applyEvent(event('evt_first_pending_a', 'subscription.pending', tenant), NOW),
+      store.applyEvent(event('evt_first_pending_b', 'subscription.pending', tenant), NOW + 1_000),
+    ]);
+    expect(outcomes).toEqual(['applied', 'applied']);
+    const events = await exec.query({
+      sql: 'SELECT COUNT(*)::int AS n FROM webhook_events WHERE tenant_id = $1',
+      params: [tenant],
+    });
+    expect(Number(events[0]?.n)).toBe(2);
+    const sub = await store.subscriptionOf(tenant);
+    const ent = await store.entitlementOf(tenant, NOW + 2_000);
+    expect(sub?.entitlementStatus).toBe('past_due');
+    expect(sub?.graceEndsAt).not.toBeNull();
+    expect(ent?.entitlementStatus).toBe(sub?.entitlementStatus);
+    const rows = await exec.query({
+      sql: 'SELECT COUNT(*)::int AS n FROM subscriptions WHERE tenant_id = $1',
+      params: [tenant],
+    });
+    expect(Number(rows[0]?.n)).toBe(1);
   });
 
   it('lifecycle: cancelled webhook revokes the entitlement in SQL', async () => {
@@ -195,12 +207,9 @@ describe('restart survival on real PG', () => {
     await store.take('tenant-restart', 'tool-calls', 10, 30 * 86_400_000, NOW);
 
     await exec.close();
-    await pg.stop();
-    await pg.start();
-    exec = new PostgresExecutor({
-      url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
-      max: 4,
-    });
+    // Same data dir + port, fresh process (fixture-owned restart).
+    await pgf.restart();
+    exec = new PostgresExecutor({ url: pgf.url(DB_NAME), max: 4 });
     await applyMigrations(exec);
 
     const store2 = new SqlBillingStore(exec);

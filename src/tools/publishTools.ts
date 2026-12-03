@@ -256,6 +256,10 @@ export async function publishPostTool(
     // SQL budget: single transaction-checked take.
     const sqlBudget = ctx.publishBudgetSql;
     if (sqlBudget !== undefined && !(await sqlBudget.take(ctx.tenant.tenantId))) {
+      // Issue #32: exit the ledger row on refusal — an 'in-flight' row
+      // that survives here is never pruned (prune clears ended rows
+      // only) and the content would be refused as duplicate-forever.
+      await ctx.postOps.exit(ctx.tenant.tenantId, hash, 'failure');
       return errorResult(
         'Daily publication budget exhausted for this account; try again tomorrow.',
         'rate-limited',
@@ -272,6 +276,8 @@ export async function publishPostTool(
       throw err;
     }
     if (!ctx.publishBudget.take()) {
+      // Issue #32: same leak as the SQL branch — exit the ledger row.
+      memOps.exit(ctx.tenant.tenantId, hash, 'failure');
       return errorResult(
         'Daily publication budget exhausted for this account; try again tomorrow.',
         'rate-limited',
@@ -309,9 +315,10 @@ export async function publishPostTool(
   } catch (err) {
     if (err instanceof ProviderError) {
       // Classify the outcome for the operation ledger BEFORE returning:
-      // 4xx = definite refusal (safe to retry by the user later);
-      // timeout/network/5xx = ambiguous (may have been accepted).
-      const ambiguous = err.code === 'timeout' || err.code === 'network' || (err.code === 'http-status' && (err.status ?? 0) >= 500);
+      // 4xx refusal = definite failure; timeout/network/5xx and an invalid
+      // success response (e.g. 201 without its required post URN) are
+      // ambiguous because LinkedIn may already have created the post.
+      const ambiguous = err.code === 'timeout' || err.code === 'network' || err.code === 'invalid-response' || (err.code === 'http-status' && (err.status ?? 0) >= 500);
       if (isSqlOps(ctx.postOps)) {
         await ctx.postOps.exit(ctx.tenant.tenantId, hash, ambiguous ? 'ambiguous' : 'failure');
       } else {

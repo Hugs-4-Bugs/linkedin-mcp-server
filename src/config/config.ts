@@ -101,6 +101,10 @@ const ConfigSchema = z.object({
   MAX_BODY_MIB: z.coerce.number().min(1).max(16).default(1),
   // Per-IP request rate limit (requests per minute, default 120).
   HTTP_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().min(10).max(6000).default(120),
+  /** Issue #32: only when this is set (e.g. '172.18.0.2') will the
+   * server trust X-Forwarded-For from THAT exact peer for rate-limit
+   * identity. Unset = socket address only (safe default; no spoofing). */
+  HTTP_TRUSTED_PROXY: z.string().regex(/^[0-9a-fA-F.:]+$/).optional(),
   // UI cookie name (session).
   SESSION_COOKIE_NAME: z.string().min(1).default('lkm_session'),
   // --- M9 hosted billing (issues #13/#14) ---
@@ -118,6 +122,44 @@ const ConfigSchema = z.object({
   BILLING_PLAN_LIMITS: z.string().default('{"pro":500,"team":5000}'),
   // Entitlement read-cache TTL seconds (bounded staleness; purge-on-write).
   BILLING_CACHE_TTL_SECONDS: z.coerce.number().int().min(5).max(600).default(60),
+  // --- Batch 2 (issue #40): official media publishing gate ---
+  // Fail-closed: media tools operate ONLY when explicitly enabled. Absent
+  // LinkedIn app media-upload access, the capability reports not-available
+  // rather than attempting calls that would be rejected. Requires the real
+  // provider (mock provider is a deterministic test seam, not a live path).
+  LINKEDIN_MEDIA_ENABLED: envBoolean(false),
+  // Draft retention (issue #39): days a draft survives from last edit.
+  // Fail-safe default 90d; the sweeper enforces it in the deployed
+  // runtime (verified by the retention integration tests).
+  DRAFT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  // --- Batch 4 (issue #42): external research adapters ---
+  // Master gate + origin allowlist. Fail-closed: research fetching is OFF
+  // until the owner enables it AND lists permitted public origins.
+  RESEARCH_ENABLED: envBoolean(false),
+  // Comma-separated https host suffixes the public-web adapter may
+  // fetch (e.g. 'docs.example.org,www.example.org'). Empty = adapter
+  // stays disabled with a truthful reason.
+  RESEARCH_ALLOWED_ORIGINS: z.string().default(''),
+  // Run 2 closure (#43 privacy): retention horizons for the local
+  // user-content records — same semantics/configurability as drafts.
+  MESSAGING_DRAFT_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  METRIC_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  // --- ChatGPT Cloud MCP connector (issues #52/#10): the server acts as an
+  // OAuth 2.1 authorization server for remote MCP clients (RFC 9728 protected
+  // resource + MCP authorization spec). The issuer URL is the externally
+  // reachable origin (scheme + host + optional port) behind the TLS proxy;
+  // the well-known documents, authorization/token/registration endpoints and
+  // issued tokens' `iss` are all derived from it. Fail-closed in remote
+  // mode: without an issuer there is nothing to advertise, so the OAuth
+  // routes report not-configured instead of guessing an internal address.
+  MCP_OAUTH_ISSUER: z.url().optional(),
+  // Access-token lifetime (seconds). MCP clients refresh transparently, so
+  // this can be short; refresh tokens carry the session TTL instead.
+  MCP_OAUTH_ACCESS_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
+  // Dynamic client registration (RFC 7591) for connector clients. Enabled
+  // whenever an issuer is set — ChatGPT registers itself once per connection
+  // and there is no practical static-client channel for it.
+  MCP_OAUTH_DCR_ENABLED: envBoolean(true),
 });
 
 export type AppConfig = z.infer<typeof ConfigSchema>;
@@ -174,6 +216,16 @@ export function parseConfig(raw: Record<string, string | undefined>): AppConfig 
   if (cfg.AUTH_MODE === 'mock' && cfg.ENVIRONMENT !== 'local') {
     throw new ConfigError([
       { path: ['AUTH_MODE'], message: 'mock authentication is local-only (fail-fast)' },
+    ] as never);
+  }
+  // --- ChatGPT Cloud MCP OAuth (issues #52/#10) ---
+  // The MCP authorization-server surface only exists when an issuer URL is
+  // configured. Remote environments that set it MUST run real persistence:
+  // OAuth clients, consents and tokens are durable state; an in-memory AS
+  // would lose registrations on restart and silently break connectors.
+  if (cfg.MCP_OAUTH_ISSUER !== undefined && cfg.DATABASE_URL === undefined && cfg.ENVIRONMENT !== 'local') {
+    throw new ConfigError([
+      { path: ['MCP_OAUTH_ISSUER'], message: 'MCP OAuth requires persistent storage (DATABASE_URL, fail-closed)' },
     ] as never);
   }
   // --- M9 billing fail-closed cross-field rules (issues #13/#14) ---

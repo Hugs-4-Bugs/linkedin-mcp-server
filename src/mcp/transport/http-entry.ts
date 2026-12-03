@@ -28,6 +28,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { LinkedInMockProvider } from '../../auth/linkedin/mockProvider.js';
 import { CallbackError, RateLimitError } from '../../auth/linkedin/connectionService.js';
 import { AuthError, type UserAuthStore } from '../../auth/users/userAuthStore.js';
+import { handleMcpOAuthRoutes, wwwAuthenticateForResource } from '../../auth/mcpOAuth/routes.js';
 import { runWithTenant } from '../../identity/requestTenant.js';
 import { ADMIN_PAGE_HTML } from './adminPage.js';
 import { TokenBucket } from '../../usage/tokenBucket.js';
@@ -107,8 +108,13 @@ async function handleBillingWebhook(
   req.on('error', () => {
     failed = true;
   });
+  // Issue #32: after req.destroy() ('too large') the 'end' event never
+  // fires — also resolve on 'close' (emitted for destroyed sockets) and
+  // 'error' so the handler cannot hang open on its closure.
   await new Promise<void>((resolve) => {
     req.on('end', resolve);
+    req.on('close', resolve);
+    req.on('error', resolve);
   });
   if (failed as boolean) {
     jsonError(res, 413, 'payload too large');
@@ -214,16 +220,44 @@ async function isRuntimeReady(runtime: AppRuntime): Promise<{ ok: true } | { ok:
 interface AuthParts {
   authStore: UserAuthStore | undefined;
   authMode: 'session' | 'mock';
+  /** Session cookie name (config.SESSION_COOKIE_NAME — issue #32). */
+  sessionCookieName: string;
+  /** ChatGPT Cloud connector (issues #52/#10): the MCP OAuth 2.1 AS store,
+   * present only when MCP_OAUTH_ISSUER is configured with persistence.
+   * Bearer tokens issued by /oauth/token authenticate /mcp through it. */
+  mcpOAuth: import('../../auth/mcpOAuth/store.js').SqlMcpOAuthStore | undefined;
+}
+
+/** Authenticated request credential: the server-authoritative tenant the
+ * request will run under (never client-supplied), plus the credential kind:
+ * console session, static bearer API token, or a ChatGPT-connector MCP
+ * OAuth token (issues #52/#10). */
+interface AuthCredential {
+  tenantId: string;
+  via: 'session' | 'bearer' | 'mcp-oauth';
+  csrf?: string;
 }
 
 /** Extract + validate the request credential; returns null when unauthenticated. */
 async function authenticate(
   req: IncomingMessage,
   parts: AuthParts,
-): Promise<{ tenantId: string; via: 'session' | 'bearer'; csrf?: string } | null> {
+): Promise<AuthCredential | null> {
   if (parts.authStore === undefined) return null; // in-memory mode: open local
   const bearer = bearerToken(req);
   if (bearer !== undefined) {
+    // ChatGPT Cloud connector tokens (mcp-t_ prefix) resolve through the
+    // MCP OAuth AS store; other bearers stay on the API-token path. The
+    // token's tenant is authoritative — never a client-supplied tenant.
+    if (parts.mcpOAuth !== undefined && bearer.startsWith('mcp-t_')) {
+      try {
+        const token = await parts.mcpOAuth.resolveAccessToken(bearer);
+        if (!(await parts.authStore.isUserActive(token.userId, token.tenantId))) return null;
+        return { tenantId: token.tenantId, via: 'mcp-oauth' };
+      } catch {
+        return null;
+      }
+    }
     try {
       const user = await parts.authStore.resolveApiToken(bearer);
       return { tenantId: user.tenantId, via: 'bearer' };
@@ -231,7 +265,7 @@ async function authenticate(
       return null;
     }
   }
-  const cookie = cookieValue(req, 'lkm_session');
+  const cookie = cookieValue(req, parts.sessionCookieName);
   if (cookie !== undefined) {
     try {
       const session = await parts.authStore.resolveSession(cookie);
@@ -294,38 +328,37 @@ async function handleOAuthRoutes(
   const state = url.searchParams.get('state') ?? '';
   const code = url.searchParams.get('code') ?? '';
   const errorParam = url.searchParams.get('error');
+  // This endpoint is an OAuth browser redirect URI, not a JSON API.
+  // LinkedIn controls the redirect request's Accept header, so it is not a
+  // reliable signal for deciding whether to render JSON or return the user
+  // to the console. Always finish the browser flow in the application UI.
+  const dashboardRedirect = (result: 'connected' | 'error'): void => {
+    res.writeHead(303, {
+      location: '/admin?linkedin=' + result,
+      'cache-control': 'no-store',
+    });
+    res.end();
+  };
   if (errorParam !== null) {
     log.info('oauth callback error param', { errorParam });
-    res.writeHead(400, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'LinkedIn returned an authorization error', detail: errorParam }));
+    dashboardRedirect('error');
     return true;
   }
   if (state === '' || code === '') {
-    jsonError(res, 400, 'missing state or code');
+    dashboardRedirect('error');
     return true;
   }
-  // Redirect-safety: callback only ever 200s/400s — it never redirects to a
-  // caller-controlled target, so no open-redirect surface exists here.
   try {
     const status = await runtime.connection.handleCallback(tenantCtx, state, code);
     log.info('oauth callback accepted', { scopes: status.scopes.join(' '), tenant: tenantCtx.tenantId });
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(
-      JSON.stringify({
-        connected: true,
-        expiresAt: status.expiresAt,
-        scopes: status.scopes,
-        memberId: status.memberId,
-      }),
-    );
+    dashboardRedirect('connected');
   } catch (err) {
     if (err instanceof CallbackError) {
-      const status = err.code === 'state' ? 400 : 502;
-      res.writeHead(status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
+      log.warn('oauth callback rejected', { code: err.code, tenant: tenantCtx.tenantId });
+      dashboardRedirect('error');
     } else {
       log.error('callback failed', { error: err instanceof Error ? err.message : String(err) });
-      jsonError(res, 500, 'callback handling failed');
+      dashboardRedirect('error');
     }
   }
   return true;
@@ -373,16 +406,22 @@ function readJsonBody(req: IncomingMessage, limit: number): Promise<Record<strin
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on('data', (c: Buffer) => {
+      if (tooLarge) return; // Drain without retaining attacker-controlled bytes.
       size += c.length;
       if (size > limit) {
-        reject(new Error('payload too large'));
-        req.removeAllListeners('data');
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        reject(new Error('payload too large'));
+        return;
+      }
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>);
       } catch {
@@ -405,9 +444,10 @@ async function handleAuthAndUiRoutes(
   req: IncomingMessage,
   res: ServerResponse,
   runtime: AppRuntime,
-  auth: { tenantId: string; via: 'session' | 'bearer'; csrf?: string } | null,
+  auth: AuthCredential | null,
   authStore: UserAuthStore | undefined,
   nonce: string,
+  sessionCookieName: string,
 ): Promise<boolean> {
   const path = routePath(req.url);
   const isUi = path === '/admin' || path === '/admin/';
@@ -499,7 +539,7 @@ async function handleAuthAndUiRoutes(
       const secure = runtime.config.ENVIRONMENT === 'local' ? '' : '; Secure';
       res.writeHead(200, {
         'content-type': 'application/json',
-        'set-cookie': `lkm_session=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(Math.floor(runtime.config.SESSION_TTL_SECONDS))}${secure}`,
+        'set-cookie': `${runtime.config.SESSION_COOKIE_NAME}=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(Math.floor(runtime.config.SESSION_TTL_SECONDS))}${secure}`,
       });
       res.end(JSON.stringify({
         authenticated: true,
@@ -524,7 +564,7 @@ async function handleAuthAndUiRoutes(
     return true;
   }
   if (path === '/auth/logout' && req.method === 'POST') {
-    const cookie = cookieValue(req, 'lkm_session');
+    const cookie = cookieValue(req, sessionCookieName);
     if (cookie === undefined || auth === null) {
       jsonError(res, 401, 'authentication required');
       return true;
@@ -540,7 +580,7 @@ async function handleAuthAndUiRoutes(
     if (auth.tenantId) await authStore.audit(auth.tenantId, 'user', 'logout', 'session revoked');
     res.writeHead(200, {
       'content-type': 'application/json',
-      'set-cookie': 'lkm_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0',
+      'set-cookie': `${runtime.config.SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
     });
     res.end(JSON.stringify({ authenticated: false }));
     return true;
@@ -579,11 +619,11 @@ function setupBodyBridge(
   let size = 0;
   let oversized = false;
   req.on('data', (c: Buffer) => {
+    if (oversized) return; // Drain the stream without retaining further bytes.
     size += c.length;
     if (size > maxBodyBytes(config)) {
       oversized = true;
       chunks.length = 0;
-      req.removeAllListeners('data');
       jsonError(res, 413, 'payload too large');
       return;
     }
@@ -632,9 +672,39 @@ async function main(): Promise<void> {
   const authParts: AuthParts = {
     authStore: runtime.authStore,
     authMode: config.AUTH_MODE,
+    sessionCookieName: config.SESSION_COOKIE_NAME,
+    mcpOAuth: runtime.mcpOAuth,
   };
-  // Per-IP rate limiter (in-process fixed window).
+  // ChatGPT Cloud connector (issues #52/#10): the MCP OAuth 2.1
+  // authorization-server routes (RFC 8414/9728 metadata, RFC 7591 DCR,
+  // authorize + token + revoke). Mounted before the /mcp auth gate so
+  // discovery/DCR/token exchanges work pre-authentication; the authorize
+  // round-trip itself rides the existing console session. No issuer
+  // configured -> the whole surface is absent (fail-closed, no guessed
+  // internal URLs advertised to the public internet).
+  const mcpOAuthIssuer = config.MCP_OAUTH_ISSUER;
+  // Per-client rate limiter (in-process fixed window). Issue #32:
+  // - When HTTP_TRUSTED_PROXY is set and the socket peer IS that proxy,
+  //   the client identity comes from X-Forwarded-For (the FIRST value —
+  //   closest to the client; later values are untrusted appends). This
+  //   keeps the shipped Caddy deployment from collapsing ALL clients
+  //   into ONE shared bucket (one noisy tenant used to rate-limit the
+  //   whole deployment).
+  // - Without the knob, the socket address is used — XFF is IGNORED, so
+  //   no client can spoof its identity by sending the header directly.
+  // - The bucket Map is periodically EVICTED (idle buckets dropped) so
+  //   unique client IPs cannot grow it without bound.
   const ipBuckets = new Map<string, TokenBucket>();
+  const clientIpOf = (req: IncomingMessage): string => {
+    const peer = req.socket.remoteAddress ?? 'unknown';
+    if (config.HTTP_TRUSTED_PROXY !== undefined && peer === config.HTTP_TRUSTED_PROXY) {
+      const xff = req.headers['x-forwarded-for'];
+      const first = Array.isArray(xff) ? xff[0] : xff;
+      const client = first?.split(',')[0]?.trim();
+      if (client !== undefined && client.length > 0) return client;
+    }
+    return peer;
+  };
   const rateLimit = (ip: string): boolean => {
     let b = ipBuckets.get(ip);
     if (b === undefined) {
@@ -643,6 +713,15 @@ async function main(): Promise<void> {
     }
     return b.take();
   };
+  // Evict idle buckets every 10 minutes (a bucket whose window has fully
+  // elapsed holds no live hits; recreating it later is free).
+  const eviction = setInterval(() => {
+    const cutoff = Date.now() - 60_000;
+    for (const [ip, b] of ipBuckets) {
+      if (b.lastTake() < cutoff) ipBuckets.delete(ip);
+    }
+  }, 600_000);
+  eviction.unref();
 
   const server = createServer((req, res) => {
     const nonce = randomBytes(16).toString('base64');
@@ -655,7 +734,7 @@ async function main(): Promise<void> {
       if (res.writableEnded) metrics.httpEnd(routeClass, res.statusCode);
       else metrics.httpAborted();
     });
-    const ip = req.socket.remoteAddress ?? 'unknown';
+    const ip = clientIpOf(req);
     if (!rateLimit(ip)) {
       jsonError(res, 429, 'rate limit exceeded');
       return;
@@ -663,9 +742,47 @@ async function main(): Promise<void> {
     void (async () => {
       try {
         const auth = await authenticate(req, authParts);
+        // ChatGPT Cloud connector (issues #52/#10): MCP OAuth AS routes
+        // (metadata / DCR / authorize / token / revoke). Before the auth
+        // gate: discovery and token exchange are pre-auth by design;
+        // authorize itself resolves the console session internally.
+        if (mcpOAuthIssuer !== undefined && runtime.mcpOAuth !== undefined && runtime.authStore !== undefined) {
+          const mcpOAuthStore = runtime.mcpOAuth;
+          const authStore = runtime.authStore;
+          const handled = await handleMcpOAuthRoutes(req, res, {
+            store: mcpOAuthStore,
+            issuer: mcpOAuthIssuer,
+            accessTtlMs: config.MCP_OAUTH_ACCESS_TTL_SECONDS * 1000,
+            codeTtlMs: 5 * 60_000, // RFC 6749: recommend <= 10min; 5 is tighter
+            resolveSession: async (cookie) => {
+              try {
+                if (cookie === undefined) return null;
+                return await authStore.resolveSession(cookie);
+              } catch {
+                return null;
+              }
+            },
+            // Inline sign-in inside the connector popup (fresh browser
+            // context, no console cookie): same credential store, same
+            // uniform failure — never distinguishes bad-user from
+            // bad-password.
+            verifyCredentials: async (username, password) => {
+              try {
+                return await authStore.verifyCredential(username, password);
+              } catch {
+                return null;
+              }
+            },
+            issueSession: async (user) => authStore.issueSession(user),
+            sessionTtlSeconds: config.SESSION_TTL_SECONDS,
+            secureCookie: config.ENVIRONMENT !== 'local',
+            audit: (tenantId, actor, action, detail) => authStore.audit(tenantId, actor, action, detail),
+          }, config.SESSION_COOKIE_NAME);
+          if (handled) return;
+        }
         // Remote mode: /mcp and OAuth routes require authentication.
         const authRequired = runtime.authStore !== undefined;
-        if (await handleAuthAndUiRoutes(req, res, runtime, auth, runtime.authStore, nonce)) return;
+        if (await handleAuthAndUiRoutes(req, res, runtime, auth, runtime.authStore, nonce, authParts.sessionCookieName)) return;
         if (await handleOAuthRoutes(req, res, runtime, auth)) return;
         if (handleMockAuthorize(req, res, runtime)) return;
         // M9 issue #13: provider webhook route (mounted ONLY when billing is
@@ -692,6 +809,17 @@ async function main(): Promise<void> {
           return;
         }
         if (authRequired && auth === null) {
+          // RFC 9728: point the connector at the protected-resource
+          // document so it can discover the AS and start OAuth. Without an
+          // issuer the plain 401 stands (nothing to advertise).
+          if (mcpOAuthIssuer !== undefined) {
+            res.writeHead(401, {
+              'content-type': 'application/json',
+              'www-authenticate': wwwAuthenticateForResource(mcpOAuthIssuer),
+            });
+            res.end(JSON.stringify({ error: 'authentication required' }));
+            return;
+          }
           jsonError(res, 401, 'authentication required');
           return;
         }

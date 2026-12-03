@@ -47,8 +47,10 @@ const COUNTER = 'tool-calls';
 export interface BillingApiParts {
   runtime: AppRuntime;
   config: AppConfig;
-  /** Authenticated tenant from the session middleware (never client-set). */
-  auth: { tenantId: string } | null;
+  /** Authenticated tenant from the session middleware (never client-set).
+   * `via` distinguishes console sessions from bearer/MCP-OAuth tokens —
+   * billing management accepts SESSIONS only (issue #32). */
+  auth: { tenantId: string; via: 'session' | 'bearer' | 'mcp-oauth' } | null;
   authStore: import('../../auth/users/userAuthStore.js').UserAuthStore | undefined;
 }
 
@@ -74,16 +76,22 @@ function readBody(req: IncomingMessage, limit: number): Promise<Record<string, u
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
+    let tooLarge = false;
     req.on('data', (c: Buffer) => {
+      if (tooLarge) return; // Drain without retaining attacker-controlled bytes.
       size += c.length;
       if (size > limit) {
-        reject(new Error('payload too large'));
-        req.removeAllListeners('data');
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(c);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        reject(new Error('payload too large'));
+        return;
+      }
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as Record<string, unknown>);
       } catch {
@@ -164,10 +172,12 @@ export async function handleBillingApiRoutes(
     return false;
   }
 
-  // All billing API routes require an authenticated session (never the
-  // bearer API-token path: billing management is a console browser flow).
-  if (parts.auth === null) {
-    jsonErr(res, 401, 'authentication required');
+  // All billing API routes require an authenticated SESSION — never the
+  // bearer API-token path (issue #32: billing management is a console
+  // browser flow; the previous `auth !== null` check let bearer tokens
+  // read the GET summary despite the comment claiming otherwise).
+  if (parts.auth?.via !== 'session') {
+    jsonErr(res, 401, 'session authentication required');
     return true;
   }
   const tenantId = parts.auth.tenantId; // server-authoritative

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg)](LICENSE)
-[![Node.js](https://img.shields.io/badge/Node.js-20%2B-green.svg)](https://nodejs.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-green.svg)](https://nodejs.org/)
 
 A security-first, TypeScript Model Context Protocol (MCP) server that connects an AI client to **official LinkedIn API capabilities** for account connection, profile access, and guarded post publishing. It supports local/self-hosted operation and a separately gated hosted billing mode.
 
@@ -34,7 +34,7 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Area | Current implementation |
 |---|---|
 | MCP transports | stdio and Streamable HTTP |
-| LinkedIn OAuth | OAuth 2.0 authorization-code flow (3-legged OAuth) |
+| LinkedIn OAuth | Standard OAuth 2.0 three-legged authorization-code flow (no PKCE for current self-serve access; CSRF state retained) |
 | OAuth state | Random, expiring, single-use, tenant-bound state |
 | Connection lifecycle | Connect, status, disconnect |
 | Profile | Authenticated member OIDC userinfo, strict validation/field allowlist |
@@ -47,7 +47,15 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Remote auth | SQL-backed session/API-token auth, tenant context, CSRF protections |
 | Security | Redacting structured logs, policy authorization, bounded request bodies, rate limits, security headers, retention sweeper, audit events |
 | Ops | Liveness/readiness endpoints, Prometheus-style metrics, runbook |
+| Durable scheduling | SQL-backed scheduled posts with monotonic lease-generation fencing and atomic non-cancellable publication boundary; interrupted in-flight writes become ambiguous and are never blindly retried (SQLite/PostgreSQL) |
+| Drafts | Persistent, versioned, user-owned drafts with keyset pagination and retention |
+| Media publishing | Official LinkedIn images API pipeline, config-gated fail-closed (requires LinkedIn app media access) |
+| External research (Batch 4) | Modular adapters: permitted public web fetch (SSRF-guarded, allowlisted origins, no redirects) + user-supplied records with provenance; config-gated, OFF by default |
+| Job tracking (Batch 4) | Persistent user-owned job records: dedup by source URL, status stages, append-only notes, follow-up deadlines, prep documents, export, hard delete |
+| Messaging (Batch 5) | TRUTHFUL capability gates: no LinkedIn messaging API exists for this integration — status reports that; local message drafts (compose/review/handoff) only; NO sending tools |
+| Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
 | Hosted billing | Optional Razorpay TEST-mode integration; disabled by default |
+| MCP OAuth (ChatGPT Cloud) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); active when `MCP_OAUTH_ISSUER` is set; connector-validated end-to-end in CI |
 | Client targets | MCP-compatible clients; client-specific compatibility must be validated against current client support |
 
 ## Architecture
@@ -175,6 +183,22 @@ The current catalog includes:
 | `linkedin_draft_post` | Creates/validates a draft for publishing | Non-publishing |
 | `linkedin_preview_post` | Previews content and relevant publishing checks | Non-publishing |
 | `linkedin_publish_post` | Publishes a post through the authorized LinkedIn API | Explicit confirmation and safety checks |
+| `linkedin_upload_media` / `linkedin_publish_post_with_media` | Official images-API media upload + publish (config-gated) | Media upload is account-library write; media publish requires confirmation |
+| `linkedin_save_draft` / `linkedin_list_drafts` / `linkedin_get_draft` / `linkedin_update_draft` / `linkedin_delete_draft` | Persistent user-owned drafts with optimistic versioning | Local user content |
+| `linkedin_schedule_post` / `linkedin_list_scheduled_posts` / `linkedin_cancel_scheduled_post` | Durable scheduled publication queue with lease-generation fencing | Schedule/cancel require confirmation |
+| `research_status` | Truthful research adapter capability report | Read |
+| `research_fetch` | Fetch ONE user-supplied https URL on configured origins (SSRF-guarded, no redirects, bounded) | Read of permitted public pages |
+| `research_save` | Register a user-supplied research record with provenance | Local write |
+| `job_create` / `job_list` / `job_get` / `job_set_status` / `job_add_note` / `job_follow_up` | User-owned job tracking (deduplicated by source URL; `job_list` supports optional case-insensitive title/company text search over STORED records — not live LinkedIn search) | Local user data |
+| `job_document_add` / `job_document_list` / `job_document_delete` | Prep documents (resume, cover-letter, checklist…) attached to a job | Local user data |
+| `job_delete` / `job_export` | Hard delete / full JSON export of the owner's jobs | Local user data |
+| `job_application_checklist` | Application PREPARATION checklist (no automated submission exists) | Read |
+| `linkedin_messaging_status` | Truthful messaging capability state (no API available) | Read |
+| `linkedin_message_draft_save` / `linkedin_message_draft_list` / `linkedin_message_draft_get` / `linkedin_message_draft_update` / `linkedin_message_draft_delete` | Full local outreach/message DRAFT lifecycle — versioned edits with optimistic concurrency, keyset pagination (never sent by this system) | Local write |
+| `linkedin_analytics_status` | Truthful analytics capability state | Read |
+| `linkedin_metric_record` / `linkedin_metric_list` / `linkedin_metric_delete` | User-supplied metrics with provenance | Local user data |
+| `linkedin_metric_aggregate` | Sum of recorded metrics, labeled calculated | Read |
+| `linkedin_metric_summary` | Period summary vs the equally-sized previous window with delta, labeled calculated | Read |
 | `status` | MCP server status | Read |
 
 Tool availability and scope requirements are enforced in code. The server cannot grant additional LinkedIn permissions. Organization/page publishing or other capabilities must not be assumed unless the relevant API access is available and implemented.
@@ -206,7 +230,7 @@ The runtime supports:
 - **SQLite:** local persistent development/testing mode.
 - **PostgreSQL:** persistent deployment mode.
 
-Persistence is behind shared executor/store abstractions and migrations. Persistent mode covers the authentication and connection-related stores, OAuth state, token vault, publishing-operation ledger/budgets and billing/usage stores when enabled.
+Persistence is behind shared executor/store abstractions and migrations. Persistent mode covers the authentication and connection-related stores, OAuth state, token vault, publishing-operation ledger/budgets and billing/usage stores when enabled. Run 2 adds: drafts (m4), scheduled posts with lease generations (m3/m5), jobs + job documents (m6), analytics metrics (m7) and messaging drafts (m8) — all tenant+user-owned, all applied idempotently at startup on both dialects. Job/research/messaging/metrics tools report `not-available` truthfully in in-memory mode rather than silently no-op.
 
 | Mode | Persistence | Tenant/auth behavior | Typical use |
 |---|---|---|---|
@@ -233,7 +257,7 @@ See the billing architecture documentation for details.
 
 ## Requirements
 
-- Node.js **20 or later** (the project development environment and CI may use a newer version).
+- Node.js **22.5.0 or later** (`node:sqlite` is required at startup; CI uses Node 24).
 - npm.
 - Optional database: SQLite for local persistence or PostgreSQL for persistent/remote deployment.
 - LinkedIn Developer application credentials for real OAuth integration; mock mode does not require LinkedIn credentials.
@@ -290,7 +314,7 @@ The callback route is implemented at `GET /linkedin/callback`. A local HTTP MCP 
 
 ### OAuth scope and access caveats
 
-The server requests its configured self-serve scope set (currently `openid`, `profile`, `email`, `w_member_social`). Actual granted access is determined by LinkedIn and the token response. Scope reporting is transparent about what cannot be independently introspected. Do not infer access to messaging, invitations, analytics, organization data, search or other restricted APIs.
+The server requests its configured self-serve scope set (currently `openid`, `profile`, `email`, `w_member_social`). Actual granted access is determined by LinkedIn and the token response. Scope reporting is transparent about what cannot be independently introspected. These scopes do **not** grant LinkedIn inbox access: this server cannot read received DMs, list conversations, reply to an incoming DM, or send a new DM. A user may paste message text into an AI client to create a local reply draft, then manually send it in LinkedIn. Do not infer access to invitations, analytics, organization data, member search or other restricted APIs.
 
 ## HTTP routes
 
@@ -304,6 +328,9 @@ The HTTP transport is not the same thing as the MCP tool endpoint. Relevant rout
 | `/mock/linkedin/authorize` | Mock provider consent simulation | Only when mock provider is active |
 | `/admin` | Self-contained operator console | Authentication/session boundary applies remotely |
 | `/auth/login`, `/auth/logout`, `/auth/state` | Remote auth lifecycle | Session and CSRF controls |
+| `/.well-known/oauth-protected-resource` | RFC 9728 resource metadata for MCP clients | Only mounted when `MCP_OAUTH_ISSUER` is set |
+| `/.well-known/oauth-authorization-server` | RFC 8414 AS metadata for MCP clients | Only mounted when `MCP_OAUTH_ISSUER` is set |
+| `/oauth/register`, `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` | MCP OAuth 2.1 authorization server (ChatGPT Cloud connector) | DCR + authorization code + PKCE S256 + refresh rotation + revocation; only when `MCP_OAUTH_ISSUER` is set |
 | `/healthz` | Liveness | Lightweight |
 | `/ready` | Readiness | Persistent mode probes the database |
 | `/metrics` | Prometheus text metrics | Bounded labels; avoids tenant identifiers |
@@ -341,6 +368,12 @@ Environment variables are parsed centrally and validated at startup. The exact s
 | `RAZORPAY_WEBHOOK_SECRET` | Billing webhook verification secret |
 | `BILLING_PLAN_LIMITS` | JSON mapping of plan IDs to usage allowances |
 | `BILLING_CACHE_TTL_SECONDS` | Entitlement cache TTL |
+| `LINKEDIN_MEDIA_ENABLED` | Batch 2: enables the official images-API media pipeline (default `false`, fail-closed) |
+| `DRAFT_RETENTION_DAYS` | Draft retention horizon (sweeper-enforced) |
+| `RESEARCH_ENABLED` | Batch 4: master gate for research adapters (default `false`, fail-closed) |
+| `RESEARCH_ALLOWED_ORIGINS` | Comma-separated https host suffixes the public-web adapter may fetch; empty keeps the adapter disabled with a truthful reason |
+| `MESSAGING_DRAFT_RETENTION_DAYS` | Retention horizon for local messaging drafts (default 90) |
+| `METRIC_RETENTION_DAYS` | Retention horizon for user-supplied analytics metrics (default 90) |
 
 Production config rejects mock providers/auth, requires persistent storage and a vault key. Billing activation additionally requires persistent storage and the webhook secret. See the source schema for validation rules and current defaults. Never commit a populated `.env`.
 
@@ -424,6 +457,29 @@ The source tree and tests are the definitive description of implementation. This
 - Client compatibility is version-dependent; test each client and document its limitations.
 - This software is provided without warranty under its license.
 
+## Recent engineering program (verified 2026-11-28)
+
+Follow-up adversarial audit + remediation merged to `develop`:
+
+- **P0**: scheduled posts now pass the same billing entitlement/quota gate as manual publishes (scheduler previously bypassed it entirely).
+- **Autonomy tiers** are enforced at tool dispatch — unclassified tools fail closed; tier-C tools require explicit `confirm: true`.
+- **Cancel/claim race** closed (cancelled posts can no longer publish); scheduler ticks are crash-safe; execution watchdog bounds each fire.
+- **Webhook dedupe** derives from signed content (unauthenticated header no longer trusted); `engines` floor corrected to `>=22.5.0`.
+- **LinkedIn OAuth:** standard three-legged authorization-code flow with single-use tenant-bound CSRF state; no LinkedIn PKCE parameters for current self-serve access. **MCP client OAuth:** the separate ChatGPT/remote-MCP authorization server uses OAuth 2.1 with PKCE S256. Per-client rate limiting is proxy-aware via `HTTP_TRUSTED_PROXY`; username-enumeration timing equalized; publish-ledger budget-exhaustion no longer strands content as 'in-flight'.
+- Full suite: **420 tests / 36 files** green on clean build; typecheck/lint/build/secret scan clean.
+
+Test command and environment: `npm ci && npm run build && npx vitest run` on Node 24.
+
+## Contributing
+
+Contributions are welcome, including small documentation fixes, focused tests, reproducible bug fixes and developer-experience improvements. Start with [CONTRIBUTING.md](CONTRIBUTING.md): find or propose a bounded issue, comment before starting to avoid duplicate work, and open an early draft PR if you would like feedback before completing every check. Public contributions should use pull requests; task-specific maintainer/agent instructions are not contributor policy.
+
+For security vulnerabilities, use the private reporting process in [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md), not a public issue.
+
+## Documentation portal
+
+A public, static developer and security-transparency portal is maintained in [`docs/index.html`](docs/index.html). It explains local setup, LinkedIn OAuth configuration, ChatGPT Cloud and Claude connection prerequisites, security controls and capability boundaries. Its source explorer queries the public GitHub API at page load and links to files on the `develop` branch. The portal is informational: it does not collect OAuth secrets, certify the implementation, or bypass the server's authentication requirements. The GitHub Actions workflow in `.github/workflows/docs-pages.yml` publishes it to GitHub Pages when Pages is enabled for this repository.
+
 ## Documentation and governance
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, test gates and DCO sign-off.
@@ -434,6 +490,9 @@ The source tree and tests are the definitive description of implementation. This
 - [CHANGELOG.md](CHANGELOG.md) — release history.
 - [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release controls, where present.
 - [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) — retention and data handling.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md) — ChatGPT connector integration: verified protocol-level behaviors and owner-side live checklist.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md) — Claude integration (remote HTTP + stdio): verified behaviors and owner-side live checklist.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md) — per-client compatibility matrix with evidence links.
 
 Contribution policy and code of conduct are maintained in their own documents; this README summarizes the project rather than duplicating every governance requirement.
 

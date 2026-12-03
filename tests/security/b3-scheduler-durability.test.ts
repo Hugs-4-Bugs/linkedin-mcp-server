@@ -1,0 +1,184 @@
+/**
+ * Batch 3 (issue #41) — scheduler durability semantics.
+ * Truthful timeout (no blind retry after uncertain outcome) +
+ * lease-guarded recovery (fresh running rows never stolen).
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
+import { applyMigrations } from '../../src/storage/migrations.js';
+import { PostScheduler } from '../../src/scheduling/postScheduler.js';
+import type { PublishOutcome } from '../../src/scheduling/postScheduler.js';
+import { SqlScheduledPostStore } from '../../src/scheduling/scheduledPostStore.js';
+import type { SqlExecutor } from '../../src/storage/sqlExecutor.js';
+
+const DIR = mkdtempSync(join(tmpdir(), 'lkm-b3-'));
+let exec: SqliteExecutor;
+
+beforeAll(async () => {
+  exec = new SqliteExecutor(join(DIR, 'sched.db'));
+  await applyMigrations(exec);
+});
+
+afterAll(async () => {
+  await exec.close();
+  rmSync(DIR, { recursive: true, force: true });
+});
+
+describe('watchdog timeout truthfulness (#41 §4.3)', () => {
+  it('a timed-out execution is terminally ambiguous — never re-scheduled for blind retry', async () => {
+    const exec2 = new SqliteExecutor(join(DIR, 't1.db'));
+    await applyMigrations(exec2);
+    await exec2.execute({
+      sql: `INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at, status, attempts) VALUES ('a', 't', 'x', '2000-01-01T00:00:00.000Z', 'scheduled', 0)`,
+      params: [],
+    });
+    let fired = false;
+    const sched = new PostScheduler({ exec: exec2 }, {
+      pollMs: 86_400_000,
+      maxAttempts: 3,
+      now: () => Date.now(),
+      executionTimeoutMs: 20,
+      executor: (): Promise<PublishOutcome> => new Promise((resolve) => {
+        fired = true;
+        // Never resolves within the watchdog: outcome UNCERTAIN.
+        setTimeout(() => {
+          resolve({ published: true, postUrn: 'urn:li:share:1' });
+        }, 5_000);
+      }),
+    });
+    await sched.drain();
+    expect(fired).toBe(true);
+    const row = (await exec2.query({
+      sql: `SELECT status, last_error FROM scheduled_posts WHERE id = 'a'`,
+      params: [],
+    }))[0];
+    // THE FIX: pre-fix this was 'scheduled' (retryable → blind re-submit
+    // of a possibly-accepted post). Post-fix: terminal ambiguous with an
+    // explicit ambiguity note.
+    expect(String(row?.status)).toBe('ambiguous');
+    expect(String(row?.last_error)).toMatch(/outcome unknown, not retried/);
+    sched.stop();
+    await exec2.close();
+  });
+
+  it('an ordinary infra error REMAINS bounded-retryable (status back to scheduled, backoff applied)', async () => {
+    const exec2 = new SqliteExecutor(join(DIR, 't2.db'));
+    await applyMigrations(exec2);
+    await exec2.execute({
+      sql: `INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at, status, attempts) VALUES ('b', 't', 'y', '2000-01-01T00:00:00.000Z', 'scheduled', 0)`,
+      params: [],
+    });
+    const sched = new PostScheduler({ exec: exec2 }, {
+      pollMs: 86_400_000,
+      maxAttempts: 3,
+      now: () => Date.now(),
+      executionTimeoutMs: 5_000,
+      executor: (): Promise<PublishOutcome> => Promise.reject(new Error('db glitch')),
+    });
+    await sched.drain();
+    const row = (await exec2.query({
+      sql: `SELECT status, last_error FROM scheduled_posts WHERE id = 'b'`,
+      params: [],
+    }))[0];
+    expect(String(row?.status)).toBe('scheduled');
+    expect(String(row?.last_error)).toBe('db glitch');
+    sched.stop();
+    await exec2.close();
+  });
+});
+
+describe('lease-guarded recovery (#41 §4.4)', () => {
+  it('a FRESH running row (another live worker) is NOT stolen by recover()', async () => {
+    await exec.execute({
+      sql: `INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at, status, attempts, updated_at)
+            VALUES ('fresh', 't', 'z', '2000-01-01T00:00:00.000Z', 'running', 1, datetime('now'))`,
+      params: [],
+    });
+    const n = await (new PostScheduler({ exec }, {
+      pollMs: 86_400_000, maxAttempts: 3, now: () => Date.now(),
+      executor: (): Promise<PublishOutcome> => Promise.resolve({ published: false, error: 'n/a' }),
+    })).recover();
+    expect(n).toBe(0); // fresh row untouched
+    const row = (await exec.query({ sql: `SELECT status FROM scheduled_posts WHERE id='fresh'`, params: [] }))[0];
+    expect(String(row?.status)).toBe('running');
+    await exec.execute({ sql: `DELETE FROM scheduled_posts WHERE id='fresh'`, params: [] });
+  });
+
+  it('a STALE running row (crashed worker) IS reclaimed', async () => {
+    await exec.execute({
+      sql: `INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at, status, attempts, updated_at)
+            VALUES ('stale', 't', 'w', '2000-01-01T00:00:00.000Z', 'running', 1, '2000-01-01T00:00:00.000Z')`,
+      params: [],
+    });
+    const n = await (new PostScheduler({ exec }, {
+      pollMs: 86_400_000, maxAttempts: 3, now: () => Date.now(),
+      executor: (): Promise<PublishOutcome> => Promise.resolve({ published: false, error: 'n/a' }),
+    })).recover();
+    expect(n).toBe(1);
+    const row = (await exec.query({ sql: `SELECT status FROM scheduled_posts WHERE id='stale'`, params: [] }))[0];
+    expect(String(row?.status)).toBe('scheduled');
+    await exec.execute({ sql: `DELETE FROM scheduled_posts WHERE id='stale'`, params: [] });
+  });
+});
+
+
+describe('atomic claim generation capture (#44 P0)', () => {
+  it('does not adopt a newer worker lease when recovery/reclaim races the claim response', async () => {
+    const id = 'claim-returning-race';
+    await exec.execute({
+      sql: `INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at, status, attempts, lease_generation)
+            VALUES ($1, 't', 'race', $2, 'scheduled', 0, 0)`,
+      params: [id, new Date(Date.now() - 60_000).toISOString()],
+    });
+
+    let injected = false;
+    const racingExecutor: SqlExecutor = {
+      kind: 'sqlite',
+      query: async (statement) => {
+        const rows = await exec.query(statement);
+        if (statement.sql.includes('RETURNING lease_generation') && !injected) {
+          injected = true;
+          // Simulate a lease expiring/recovering and a second worker claiming
+          // the row after this statement returned its generation, but before
+          // the first caller resumes from its await.
+          await exec.execute({
+            sql: `UPDATE scheduled_posts SET status = 'scheduled',
+                    lease_generation = lease_generation + 1
+                  WHERE id = $1 AND status = 'running'`,
+            params: [id],
+          });
+          await exec.execute({
+            sql: `UPDATE scheduled_posts SET status = 'running', attempts = attempts + 1,
+                    lease_generation = lease_generation + 1
+                  WHERE id = $1 AND status = 'scheduled'`,
+            params: [id],
+          });
+        }
+        return rows;
+      },
+      execute: (statement) => exec.execute(statement),
+      with: <T>(body: (tx: SqlExecutor) => Promise<T>) => exec.with(body),
+      close: () => Promise.resolve(),
+    };
+    const store = new SqlScheduledPostStore(racingExecutor, { maxAttempts: 3 });
+    const claim = await store.claimDue(Date.now());
+    expect(injected).toBe(true);
+    expect(claim.claimed).toBe(true);
+    const claimedPost = claim.post;
+    if (claimedPost === undefined) throw new Error('expected claimed post');
+    expect(claimedPost.leaseGeneration).toBe(1);
+    // The old claimant receives only its own generation and the mandatory
+    // pre-flight fence rejects it; it cannot adopt generation 3.
+    await expect(store.isLeaseHeld(id, claimedPost.leaseGeneration)).resolves.toBe(false);
+    const current = (await exec.query({
+      sql: 'SELECT lease_generation, status FROM scheduled_posts WHERE id = $1',
+      params: [id],
+    }))[0];
+    expect(Number(current?.lease_generation)).toBe(3);
+    expect(String(current?.status)).toBe('running');
+    await exec.execute({ sql: 'DELETE FROM scheduled_posts WHERE id = $1', params: [id] });
+  });
+});

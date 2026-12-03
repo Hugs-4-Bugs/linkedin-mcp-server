@@ -138,4 +138,32 @@ describe('profile + scope tools over the compiled HTTP entry (mock 3LO)', () => 
     expect(scopes.connectionState).toBe('disconnected');
     expect(scopes.unverified).toBe(true);
   });
+
+  it('browser OAuth callback returns to the console after successful consent', async () => {
+    const connectResp = await fetch(`${BASE}/linkedin/connect`, { redirect: 'manual' });
+    expect(connectResp.status).toBe(303);
+    const authorizeUrl = connectResp.headers.get('location') ?? '';
+    const state = new URL(authorizeUrl).searchParams.get('state') ?? '';
+    const mockResp = await fetch(
+      `${BASE}/mock/linkedin/authorize?state=${state}&redirect_uri=${encodeURIComponent(`${BASE}/linkedin/callback`)}`,
+      { redirect: 'manual' },
+    );
+    const callbackUrl = mockResp.headers.get('location') ?? '';
+    // OAuth providers may send */* or application/json on the redirect;
+    // callback must still return a human browser to the console dashboard.
+    const cb = await fetch(callbackUrl, { headers: { accept: 'application/json' }, redirect: 'manual' });
+    expect(cb.status).toBe(303);
+    expect(cb.headers.get('location')).toBe('/admin?linkedin=connected');
+    const page = await fetch(`${BASE}/admin`);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain('AI Clients');
+    expect(html).toContain('Connect AI clients');
+    expect(html).toContain('Copy endpoint for ChatGPT');
+    expect(html).toContain('Copy endpoint for Claude');
+    expect(html).toContain('client-linkedin-callback');
+    expect(html).toContain('LINKEDIN_REDIRECT_URI');
+    expect(html).toContain('Persistence readiness');
+    expect(html).toContain('metadataValid');
+  });
 });

@@ -12,6 +12,9 @@ import { ProviderError } from '../../src/auth/linkedin/provider.js';
 import { InMemoryTokenVault, generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 import { LOCAL_DEV_TENANT } from '../../src/identity/tenant.js';
 import { LINKEDIN_SCOPES } from '../../src/config/config.js';
+import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
+import { applyMigrations } from '../../src/storage/migrations.js';
+import { SqlOAuthStateStore } from '../../src/auth/linkedin/sqlStateStore.js';
 
 const config = parseConfig({ ENVIRONMENT: 'local', OAUTH_PROVIDER: 'mock' });
 
@@ -193,5 +196,73 @@ describe('real provider (injected fetch, no network)', () => {
     await expect(p2.exchangeCode({ ...creds, code: 'c' })).rejects.toMatchObject({
       code: 'invalid-response',
     });
+  });
+});
+
+
+describe('LinkedIn self-serve OAuth uses standard three-legged authorization code flow', () => {
+  it('keeps CSRF state and exchanges the authorization code without PKCE parameters', async () => {
+    const persistentConfig = parseConfig({
+      ENVIRONMENT: 'local',
+      OAUTH_PROVIDER: 'linkedin',
+      LINKEDIN_CLIENT_ID: 'test-client',
+      LINKEDIN_CLIENT_SECRET: 'test-secret',
+      LINKEDIN_REDIRECT_URI: 'https://app.example.test/linkedin/callback',
+    });
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const stateStore = new SqlOAuthStateStore(exec, 600_000);
+    let exchangeBody = new URLSearchParams();
+    const fetchImpl: typeof fetch = (_input, init) => {
+      exchangeBody = new URLSearchParams(typeof init?.body === 'string' ? init.body : '');
+      return Promise.resolve(new Response(JSON.stringify({
+        access_token: 'fake-token-standard-oauth-test',
+        expires_in: 3600,
+        scope: 'openid profile email w_member_social',
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    };
+    const provider = new LinkedInRealProvider(fetchImpl);
+    const service = new LinkedInConnectionService(
+      persistentConfig,
+      provider,
+      new InMemoryTokenVault(generateVaultKey()),
+      () => Date.now(),
+      stateStore,
+    );
+
+    const start = await service.connect(LOCAL_DEV_TENANT);
+    const authorizeUrl = new URL(start.authorizationUrl);
+    expect(authorizeUrl.searchParams.get('response_type')).toBe('code');
+    expect(authorizeUrl.searchParams.get('state')).toBe(start.state);
+    expect(authorizeUrl.searchParams.has('code_challenge')).toBe(false);
+    expect(authorizeUrl.searchParams.has('code_challenge_method')).toBe(false);
+
+    await service.handleCallback(LOCAL_DEV_TENANT, start.state, 'authorization-code');
+    expect(exchangeBody.get('grant_type')).toBe('authorization_code');
+    expect(exchangeBody.get('client_id')).toBe('test-client');
+    expect(exchangeBody.get('client_secret')).toBe('test-secret');
+    expect(exchangeBody.get('code')).toBe('authorization-code');
+    expect(exchangeBody.has('code_verifier')).toBe(false);
+    expect(exchangeBody.has('code_challenge')).toBe(false);
+    await expect(stateStore.consume(start.state, LOCAL_DEV_TENANT)).rejects.toThrow();
+    await exec.close();
+  });
+});
+
+
+describe('LinkedIn token exchange timeout', () => {
+  it('aborts a stalled token endpoint and reports a typed timeout', async () => {
+    const fetchImpl: typeof fetch = (_input, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    });
+    const provider = new LinkedInRealProvider(fetchImpl, 10_000, 30_000, 5);
+    await expect(provider.exchangeCode({
+      clientId: 'client',
+      clientSecret: 'secret',
+      redirectUri: 'https://example.test/callback',
+      code: 'authorization-code',
+    })).rejects.toMatchObject({ code: 'timeout' });
   });
 });

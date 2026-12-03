@@ -4,8 +4,10 @@
  * (DatabaseSync) — zero new dependencies, one file per environment.
  *
  * The same schema and SQL as Postgres (placeholders are translated from
- * `$1..n` to `?`). Transactions serialize on a single connection with an
- * async mutex (SQLite single-writer model), matching the executor contract.
+ * `$1..n` to `?N`). Every operation is serialized on the single
+ * connection. Transaction callbacks receive a transaction-scoped executor
+ * so unrelated requests cannot accidentally execute inside another
+ * request's open transaction.
  */
 import { DatabaseSync } from 'node:sqlite';
 import { createLogger } from '../observability/logger.js';
@@ -13,18 +15,70 @@ import type { SqlExecutor, SqlResult, SqlStatement } from './sqlExecutor.js';
 
 const log = createLogger('storage:sqlite');
 
-/** Convert $1/$2/... placeholders to SQLite `?`. */
-function toSqlite(sql: string): string {
-  // $N -> ?N (numbered). Numbered placeholders bind by NAME, not position,
-  // so statements whose placeholder order differs from param-array order
-  // (e.g. SET x = $2 WHERE y = $1) stay correct in both dialects.
-  return sql.replace(/\$(\d+)/g, '?$1');
+/** Convert $1/$2/... placeholders to SQLite numbered placeholders. */
+function translate(st: SqlStatement): { sql: string; params: unknown[] } {
+  return {
+    sql: st.sql.replace(/\$(\d+)/g, '?$1'),
+    params: st.params ? [...st.params] : [],
+  };
+}
+
+function queryOn(db: DatabaseSync, st: SqlStatement): SqlResult {
+  const { sql, params } = translate(st);
+  return db.prepare(sql).all(...(params as never[]));
+}
+
+function executeOn(db: DatabaseSync, st: SqlStatement): number {
+  const { sql, params } = translate(st);
+  const info = db.prepare(sql).run(...(params as never[]));
+  return Number(info.changes);
+}
+
+/** Executor bound to the connection while the parent transaction owns it. */
+class SqliteTransaction implements SqlExecutor {
+  readonly kind = 'sqlite' as const;
+  private savepointId = 0;
+
+  constructor(private readonly db: DatabaseSync) {}
+
+  query(st: SqlStatement): Promise<SqlResult> {
+    return Promise.resolve(queryOn(this.db, st));
+  }
+
+  execute(st: SqlStatement): Promise<number> {
+    return Promise.resolve(executeOn(this.db, st));
+  }
+
+  async with<T>(body: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+    const savepoint = `nested_${String(++this.savepointId)}`;
+    this.db.exec(`SAVEPOINT ${savepoint}`);
+    try {
+      const result = await body(this);
+      this.db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+      return result;
+    } catch (err) {
+      try {
+        this.db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+        this.db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+      } catch (rollbackErr) {
+        log.error('nested rollback failed', {
+          error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+        });
+      }
+      throw err;
+    }
+  }
+
+  close(): Promise<void> {
+    // The outer executor owns the shared DatabaseSync connection.
+    return Promise.resolve();
+  }
 }
 
 export class SqliteExecutor implements SqlExecutor {
   readonly kind = 'sqlite' as const;
   private readonly db: DatabaseSync;
-  private txLock: Promise<unknown> = Promise.resolve();
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(filePath: ':memory:' | (string & {})) {
     this.db = new DatabaseSync(filePath);
@@ -33,50 +87,52 @@ export class SqliteExecutor implements SqlExecutor {
     this.db.exec('PRAGMA busy_timeout = 5000;');
   }
 
-  private translate(st: SqlStatement): { sql: string; params: unknown[] } {
-    return { sql: toSqlite(st.sql), params: st.params ? [...st.params] : [] };
-  }
-
-  query(st: SqlStatement): Promise<SqlResult> {
-    const { sql, params } = this.translate(st);
-    const rows = this.db.prepare(sql).all(...(params as never[])) as Record<string, unknown>[];
-    return Promise.resolve(rows as unknown as SqlResult);
-  }
-
-  execute(st: SqlStatement): Promise<number> {
-    const { sql, params } = this.translate(st);
-    const info = this.db.prepare(sql).run(...(params as never[]));
-    return Promise.resolve(Number(info.changes));
-  }
-
-  async with<T>(body: (tx: SqlExecutor) => Promise<T>): Promise<T> {
-    // Serialize transactions on this connection (single-writer).
-    const prev = this.txLock;
-    let release: (() => void) | undefined;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    this.txLock = gate;
-    await prev;
-    this.db.exec('BEGIN');
+  /**
+   * Serialize ALL connection access, not just transaction starts. This is
+   * essential because DatabaseSync has one connection and transaction
+   * callbacks may await; an unrelated query must not join that transaction.
+   */
+  private async exclusive<T>(body: () => T | Promise<T>): Promise<T> {
+    const previous = this.queue;
+    let release!: () => void;
+    this.queue = new Promise<void>((resolve) => { release = resolve; });
+    await previous;
     try {
-      const out = await body(this);
-      this.db.exec('COMMIT');
-      return out;
-    } catch (err) {
-      try {
-        this.db.exec('ROLLBACK');
-      } catch (rollbackErr) {
-        log.error('rollback failed', { message: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr) });
-      }
-      throw err;
+      return await body();
     } finally {
-      release?.();
+      release();
     }
   }
 
+  query(st: SqlStatement): Promise<SqlResult> {
+    return this.exclusive(() => queryOn(this.db, st));
+  }
+
+  execute(st: SqlStatement): Promise<number> {
+    return this.exclusive(() => executeOn(this.db, st));
+  }
+
+  async with<T>(body: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      this.db.exec('BEGIN');
+      try {
+        const result = await body(new SqliteTransaction(this.db));
+        this.db.exec('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          this.db.exec('ROLLBACK');
+        } catch (rollbackErr) {
+          log.error('rollback failed', {
+            error: rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr),
+          });
+        }
+        throw err;
+      }
+    });
+  }
+
   close(): Promise<void> {
-    this.db.close();
-    return Promise.resolve();
+    return this.exclusive(() => { this.db.close(); });
   }
 }

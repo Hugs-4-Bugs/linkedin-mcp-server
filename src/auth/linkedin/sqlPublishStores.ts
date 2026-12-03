@@ -20,6 +20,34 @@ export class SqlPostOperationStore {
     private readonly now: () => number = () => Date.now(),
   ) {}
 
+  /**
+   * F2 (#34): recover ledger rows stranded 'in-flight' by a crash or a
+   * killed worker between enter() and exit(). Such rows have no
+   * ended_at, so prune()/retention NEVER clear them — the content would
+   * be refused as duplicate-in-flight forever (even when the provider
+   * never received it). At startup, any 'in-flight' row predating the
+   * boot time is by definition not owned by a live execution: mark it
+   * 'ambiguous' with ended_at now. Resubmission then follows the
+   * existing ambiguous semantics (suspect-window refusal, then free),
+   * matching ADR-016's conservative posture without the permanence.
+   */
+  async recoverInFlight(bootMs: number): Promise<number> {
+    const rows = await this.exec.query({
+      sql: `SELECT tenant_id, content_hash FROM publish_operations
+            WHERE state = 'in-flight' AND started_at < $1`,
+      params: [new Date(bootMs).toISOString()],
+    });
+    for (const r of rows) {
+      await this.exec.execute({
+        sql: `UPDATE publish_operations
+              SET state = 'ambiguous', ended_at = $1
+              WHERE tenant_id = $2 AND content_hash = $3 AND state = 'in-flight'`,
+        params: [new Date(this.now()).toISOString(), String(r.tenant_id), String(r.content_hash)],
+      });
+    }
+    return rows.length;
+  }
+
   /** Prune rows whose window elapsed (bounded table). */
   async prune(): Promise<void> {
     await this.exec.execute({

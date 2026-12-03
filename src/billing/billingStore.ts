@@ -131,10 +131,29 @@ export class SqlBillingStore implements BillingStore {
       if (claimed === 0) {
         return 'duplicate' as const;
       }
-      const rows = await tx.query({
-        sql: `SELECT tenant_id, subscription_id, plan_id, provider_status,
+      // Materialize a placeholder row BEFORE SELECT ... FOR UPDATE.
+      // A row lock cannot lock a row that does not exist: concurrent first
+      // webhooks for a new tenant could both read "no subscription" and
+      // overwrite one another in the upsert below. ON CONFLICT serializes
+      // the first insert; every contender then locks the existing row.
+      await tx.execute({
+        sql: `INSERT INTO subscriptions (tenant_id, subscription_id, plan_id, provider_status,
+                entitlement_status, grace_ends_at, updated_at)
+              VALUES ($1, $2, $3, $4, 'trial', NULL, $5)
+              ON CONFLICT (tenant_id) DO NOTHING`,
+        params: [event.tenantId, event.subscriptionId, event.planId, event.providerStatus, new Date(now).toISOString()],
+      });
+      // Lock the now-guaranteed row for the read-modify-write. SQLite
+      // serializes writers on its single connection.
+      const subSelect = this.exec.kind === 'postgres'
+        ? `SELECT tenant_id, subscription_id, plan_id, provider_status,
                      entitlement_status, grace_ends_at, updated_at
-              FROM subscriptions WHERE tenant_id = $1`,
+              FROM subscriptions WHERE tenant_id = $1 FOR UPDATE`
+        : `SELECT tenant_id, subscription_id, plan_id, provider_status,
+                     entitlement_status, grace_ends_at, updated_at
+              FROM subscriptions WHERE tenant_id = $1`;
+      const rows = await tx.query({
+        sql: subSelect,
         params: [event.tenantId],
       });
       const current = rows[0] === undefined ? undefined : rowToRecord(rows[0]);

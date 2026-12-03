@@ -18,6 +18,12 @@ Do not intentionally collect unrelated personal information. LinkedIn-derived co
 | Audit records | Default retention is 90 days. Audit records are intended to contain actor/action identifiers rather than LinkedIn content. |
 | Publish budget records | Orphaned budget records are deleted after the default 24-hour window. |
 | Billing records | Billing lifecycle and webhook replay-protection records are excluded from the RetentionSweeper deletion classes. |
+| Drafts | User-owned; deleted by the retention sweeper after the configured DRAFT_RETENTION_DAYS horizon (default 90 days) from last edit. |
+| Scheduled posts | Durable queue rows; terminal states (published/failed/cancelled) persist for operator inspection; cancelled by disconnect cascade. |
+| Jobs + job documents | User-owned job-tracking data (issue #42). Hard-deleted with the job on user delete; exportable by the owner. Not swept by retention: they are the user's own records, removed only by the user's delete/export actions. |
+| Research records / fetched pages | Only bounded title+excerpt + provenance are retained (issue #42); fetch is SSRF-guarded, allowlisted and fail-closed by config. |
+| Messaging drafts | User-owned local drafts (issue #43); never transmitted anywhere by this system. Swept after the configured MESSAGING_DRAFT_RETENTION_DAYS horizon (default 90d) from creation. |
+| Analytics metrics | User-supplied/imported metric records with provenance (issue #43); the system does NOT durably cache live LinkedIn analytics (LinkedIn's Marketing API terms cap member social-activity storage at 48h). User deletion is primary; the retention sweeper bounds storage past the configured METRIC_RETENTION_DAYS horizon (default 90d) from import. |
 
 These defaults are based on the application's RetentionPolicy and configuration. Environment overrides may change applicable retention settings.
 

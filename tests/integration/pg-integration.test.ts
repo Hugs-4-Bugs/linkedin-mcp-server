@@ -15,10 +15,7 @@
  * survival on the SAME database (stop server, start a new one).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import EmbeddedPostgres from 'embedded-postgres';
+import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlTokenVault } from '../../src/auth/linkedin/sqlTokenVault.js';
@@ -28,40 +25,31 @@ import {
   SqlPublishBudget,
 } from '../../src/auth/linkedin/sqlPublishStores.js';
 import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
+import { SqlMcpOAuthStore } from '../../src/auth/mcpOAuth/store.js';
 import { LOCAL_DEV_TENANT, type TenantContext } from '../../src/identity/tenant.js';
 import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 
 const OTHER: TenantContext = { tenantId: 'tenant-other', userId: 'tenant-other' };
 const KEY = generateVaultKey();
-const PG_PORT = 5433 + (process.env.VITEST_POOL_ID ? Number(process.env.VITEST_POOL_ID) : 0);
-const DATA_DIR = mkdtempSync(join(tmpdir(), 'lkm-pg-'));
+// Dynamic free port + failure-safe lifecycle (see helpers/pgFixture.ts):
+// same latent collision/lifecycle defect fixed here as in pg-drafts.
 const DB_NAME = 'lkm_test';
 
-let pg: InstanceType<typeof EmbeddedPostgres>;
-let exec: PostgresExecutor;
+let pgf: PgFixture;
+let exec: PostgresExecutor | undefined;
 
 beforeAll(async () => {
-  pg = new EmbeddedPostgres({
-    databaseDir: join(DATA_DIR, 'db'),
-    user: 'lkm',
-    password: 'lkm-test',
-    port: PG_PORT,
-    persistent: true, // keep the data dir across stop/start (restart tests)
-  });
-  await pg.initialise();
-  await pg.start();
-  await pg.createDatabase(DB_NAME);
-  exec = new PostgresExecutor({
-    url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
-    max: 4,
-  });
+  pgf = await startPg({ prefix: 'lkm-pg-' }); // persistent: keep the data dir across stop/start (restart tests)
+  await pgf.pg.createDatabase(DB_NAME);
+  exec = new PostgresExecutor({ url: pgf.url(DB_NAME), max: 4 });
   await applyMigrations(exec);
 }, 120_000);
 
 afterAll(async () => {
   // the restart test stops the servers; ensure exec pool is closed too
-  await exec.close().catch(() => undefined);
-  rmSync(DATA_DIR, { recursive: true, force: true });
+  await exec?.close().catch(() => undefined);
+  await pgf.stop();
+  pgf.cleanup();
 });
 
 describe('migrations on real PostgreSQL', () => {
@@ -88,6 +76,36 @@ describe('PostgresExecutor semantics', () => {
     expect(n).toBe(1);
     const got = await exec.query({ sql: 'SELECT tenant_id FROM oauth_states WHERE state = $1', params: ['exec-probe-state'] });
     expect(String(got[0]?.tenant_id)).toBe('tenant-exec');
+  });
+  it('statement_timeout actually applies to NON-transactional queries (SET LOCAL regression)', async () => {
+    // Regression for the 'SET LOCAL can only be used in transaction blocks'
+    // warnings: plain query() previously emitted SET LOCAL outside a
+    // transaction, which PostgreSQL IGNORES — the timeout never applied.
+    // Now set session-level at pool connect; a slow statement must abort.
+    const slow = new PostgresExecutor({
+      url: pgf.url(DB_NAME),
+      statementTimeoutMs: 500,
+    });
+    try {
+      await expect(
+        slow.query({ sql: "SELECT pg_sleep(3) AS slept" }),
+      ).rejects.toThrow(/statement timeout|canceling|timeout/i);
+    } finally {
+      await slow.close();
+    }
+  });
+  it('statement_timeout applies inside with() transactions (SET LOCAL path)', async () => {
+    const slow = new PostgresExecutor({
+      url: pgf.url(DB_NAME),
+      statementTimeoutMs: 500,
+    });
+    try {
+      await expect(
+        slow.with(async (tx) => { await tx.query({ sql: 'SELECT pg_sleep(3) AS slept' }); }),
+      ).rejects.toThrow(/statement timeout|canceling|timeout/i);
+    } finally {
+      await slow.close();
+    }
   });
   it('with() commits on success and rolls back on throw', async () => {
     await exec.with(async (tx) => {
@@ -228,6 +246,95 @@ describe('SQL publish ledger + budget on PostgreSQL', () => {
   });
 });
 
+
+describe('MCP OAuth refresh rotation on real PostgreSQL', () => {
+  it('concurrent refresh replay commits family revocation and invalidates every issued token', async () => {
+    const store = new SqlMcpOAuthStore(exec);
+    const { clientId } = await store.registerClient({
+      clientName: 'PostgreSQL refresh concurrency test',
+      redirectUris: ['https://client.example/callback'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+      scopes: ['openid', 'profile'],
+    });
+
+    const original = await store.issueToken({
+      kind: 'refresh',
+      tenantId: 'pg-oauth-tenant',
+      userId: 'pg-oauth-user',
+      clientId,
+      scope: 'openid profile',
+      ttlMs: 60_000,
+    });
+
+    const rotateAndIssue = async () => store.withTransaction(async (tx) => {
+      const family = await tx.rotateRefreshToken(original.token, clientId);
+      if (!family.ok) return { ok: false as const };
+
+      const access = await tx.issueToken({
+        kind: 'access',
+        tenantId: family.tenantId,
+        userId: family.userId,
+        clientId,
+        scope: family.scope,
+        ttlMs: 60_000,
+        familyId: family.familyId,
+      });
+      const refresh = await tx.issueToken({
+        kind: 'refresh',
+        tenantId: family.tenantId,
+        userId: family.userId,
+        clientId,
+        scope: family.scope,
+        ttlMs: 60_000,
+        familyId: family.familyId,
+      });
+
+      return {
+        ok: true as const,
+        familyId: family.familyId,
+        accessToken: access.token,
+        refreshToken: refresh.token,
+      };
+    });
+
+    const results = await Promise.all([rotateAndIssue(), rotateAndIssue()]);
+    const winners = results.filter((result) => result.ok);
+    const replays = results.filter((result) => !result.ok);
+
+    expect(winners).toHaveLength(1);
+    expect(replays).toHaveLength(1);
+
+    const winner = winners[0];
+    // The losing replay must commit revocation of the original token and
+    // every descendant, including the pair issued by the winning transaction.
+    const familyRows = await exec.query({
+      sql: `SELECT id, kind, revoked_at
+            FROM mcp_oauth_tokens
+            WHERE id = $1 OR family_id = $1
+            ORDER BY kind, id`,
+      params: [winner.familyId],
+    });
+
+    expect(familyRows).toHaveLength(3);
+    expect(familyRows.every((row) => row.revoked_at !== null)).toBe(true);
+    expect(familyRows.map((row) => row.kind).sort()).toEqual([
+      'access',
+      'refresh',
+      'refresh',
+    ]);
+
+    await expect(store.resolveAccessToken(winner.accessToken))
+      .rejects.toMatchObject({ kind: 'invalid-grant' });
+
+    const originalRows = await exec.query({
+      sql: `SELECT revoked_at FROM mcp_oauth_tokens WHERE id = $1`,
+      params: [winner.familyId],
+    });
+    expect(originalRows).toHaveLength(1);
+    expect(originalRows[0]?.revoked_at).not.toBeNull();
+  });
+});
+
 describe('user auth store on PostgreSQL', () => {
   it('full lifecycle: create → verify → session → resolve → revoke; uniform errors; digests only', async () => {
     const store = new UserAuthStore(exec, 3_600_000);
@@ -272,10 +379,13 @@ describe('M7 retention on real PostgreSQL (issue #16)', () => {
     const { RetentionSweeper } = await import('../../src/storage/retention.js');
     const sw = new RetentionSweeper(exec);
     // expired oauth_state
+    const sweepNow = Date.now();
+    const expiredState = 'pg-sweep-state';
+
     await exec.execute({
       sql: `INSERT INTO oauth_states (state, tenant_id, redirect_uri, expires_at)
             VALUES ($1, $2, 'pending', $3)`,
-      params: ['pg-sweep-state', sweepTenant, new Date(Date.now() - 60_000).toISOString()],
+      params: [expiredState, sweepTenant, new Date(sweepNow - 60_000).toISOString()],
     });
     // ended publish op past the horizon
     await exec.execute({
@@ -292,12 +402,19 @@ describe('M7 retention on real PostgreSQL (issue #16)', () => {
       sql: 'UPDATE audit_log SET created_at = $1 WHERE tenant_id = $2 AND actor = $3',
       params: [new Date(Date.now() - (90 * 86_400_000 + 3_600_000)).toISOString(), sweepTenant, 'probe'],
     });
-    const r = await sw.sweep();
-    expect(r.deleted.oauth_states).toBe(1);
+    const r = await sw.sweep(sweepNow);
+    expect(r.deleted.oauth_states).toBeGreaterThanOrEqual(1);
     expect(r.deleted.publish_operations).toBe(1);
     expect(r.deleted.audit_log).toBe(1);
-    // idempotent second sweep
-    const r2 = await sw.sweep();
+
+    const expiredStateAfterSweep = await exec.query({
+      sql: 'SELECT state FROM oauth_states WHERE state = $1',
+      params: [expiredState],
+    });
+    expect(expiredStateAfterSweep).toHaveLength(0);
+
+    // Idempotence: the state inserted by this test is already gone.
+    const r2 = await sw.sweep(sweepNow);
     expect(r2.deleted.oauth_states).toBe(0);
   });
 
@@ -341,17 +458,12 @@ describe('restart survival on PostgreSQL (stop server, start new one)', () => {
     // can reject with non-Error values — tolerate and press on: what
     // matters is that a fresh server on the same cluster sees the data.
     await exec.close();
-    await pg.stop().catch(() => undefined);
-    const pg2 = new EmbeddedPostgres({
-      databaseDir: join(DATA_DIR, 'db'),
-      user: 'lkm',
-      password: 'lkm-test',
-      port: PG_PORT,
-      persistent: true,
-    });
-    await pg2.start();
+    await pgf.stop();
+    // Restart on the SAME data dir + port the fixture owns (crash/restart
+    // simulation) via the fixture's restart() — keeps teardown coherent.
+    const pg2 = await pgf.restart();
     const exec2 = new PostgresExecutor({
-      url: `postgres://lkm:lkm-test@127.0.0.1:${String(PG_PORT)}/${DB_NAME}`,
+      url: pgf.url(DB_NAME),
     });
     // migrations already applied → no-op on the restarted server
     expect(await applyMigrations(exec2)).toEqual([]);

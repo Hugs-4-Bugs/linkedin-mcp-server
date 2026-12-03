@@ -29,16 +29,62 @@
 export type MetricOutcome = 'ok' | 'error';
 export type RouteClass = '/mcp' | '/auth' | '/admin' | '/healthz' | '/ready' | '/metrics' | '/webhooks' | '/api/billing' | '/linkedin' | 'other';
 
-/** Fixed tool-name allowlist: the registered catalog (bounded labels). */
+/**
+ * Fixed tool-name allowlist: the registered catalog (bounded labels).
+ * Audit defect fix (2026-11-28): four names previously omitted the
+ * linkedin_ prefix used by the REGISTERED tool names, so those tools
+ * silently collapsed into the 'other' bucket. Names must now match the
+ * registered catalog exactly; the ops tests enforce the parity.
+ */
 export const METERED_TOOLS: readonly string[] = [
   'linkedin_connect',
   'linkedin_status',
   'linkedin_disconnect',
-  'get_my_profile',
-  'list_granted_scopes',
-  'draft_post',
-  'preview_post',
-  'publish_post',
+  'linkedin_get_my_profile',
+  'linkedin_list_granted_scopes',
+  'linkedin_draft_post',
+  'linkedin_save_draft',
+  'linkedin_list_drafts',
+  'linkedin_get_draft',
+  'linkedin_update_draft',
+  'linkedin_delete_draft',
+  'linkedin_capabilities',
+  'linkedin_upload_media',
+  'linkedin_publish_post_with_media',
+  'linkedin_preview_post',
+  'linkedin_publish_post',
+  'linkedin_schedule_post',
+  'linkedin_list_scheduled_posts',
+  'linkedin_cancel_scheduled_post',
+  // Batch 4 (issue #42): research + job tools.
+  'research_status',
+  'research_fetch',
+  'research_save',
+  'job_create',
+  'job_list',
+  'job_get',
+  'job_set_status',
+  'job_add_note',
+  'job_follow_up',
+  'job_document_add',
+  'job_document_list',
+  'job_document_delete',
+  'job_delete',
+  'job_export',
+  'job_application_checklist',
+  // Batch 5 (issue #43).
+  'linkedin_messaging_status',
+  'linkedin_message_draft_save',
+  'linkedin_message_draft_list',
+  'linkedin_message_draft_get',
+  'linkedin_message_draft_update',
+  'linkedin_message_draft_delete',
+  'linkedin_analytics_status',
+  'linkedin_metric_record',
+  'linkedin_metric_list',
+  'linkedin_metric_delete',
+  'linkedin_metric_aggregate',
+  'linkedin_metric_summary',
   'status',
 ] as const;
 

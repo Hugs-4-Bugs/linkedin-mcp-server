@@ -19,8 +19,19 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { createLogger } from '../../observability/logger.js';
 import type { SqlExecutor } from '../../storage/sqlExecutor.js';
 import { asString } from '../../storage/sqlExecutor.js';
+import { tenantKey } from '../../identity/tenant.js';
 
 const log = createLogger('auth:users');
+
+/** Fixed-cost target for username misses (issue #32 timing oracle).
+ * Lazily computed: hashPassword reads SCRYPT_* constants declared below
+ * this point, so a module-level call would hit the TDZ. */
+let dummyHashCache: string | undefined;
+function dummyHash(): string {
+  dummyHashCache ??= hashPassword('timing-equalizer');
+  return dummyHashCache;
+}
+
 
 export const SESSION_TTL_MS_DEFAULT = 8 * 3600 * 1000; // 8h
 export const SCRYPT_N = 16_384, SCRYPT_R = 8, SCRYPT_P = 1;
@@ -34,6 +45,7 @@ function tokenDigest(token: string): string {
 }
 
 export function hashPassword(password: string): string {
+  if (password.length > 1024) throw new Error('password exceeds the maximum supported length');
   const salt = randomBytes(16);
   const hash = scryptSync(password, salt, 64, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P });
   return `scrypt$${String(SCRYPT_N)}$${String(SCRYPT_R)}$${String(SCRYPT_P)}$${salt.toString('base64')}$${hash.toString('base64')}`;
@@ -45,10 +57,21 @@ export function verifyPassword(password: string, stored: string): boolean {
   const N = Number(parts[1]), r = Number(parts[2]), p = Number(parts[3]);
   const saltB64 = parts[4];
   const hashB64 = parts[5];
-  if (saltB64 === undefined || hashB64 === undefined) return false;
+  // The stored parameters are not trusted input. Only accept the exact
+  // parameters emitted by hashPassword, fixed-size salt/hash and bounded
+  // candidate passwords; malformed rows fail closed without expensive work.
+  if (
+    password.length > 1024
+    || N !== SCRYPT_N
+    || r !== SCRYPT_R
+    || p !== SCRYPT_P
+    || saltB64 === undefined
+    || hashB64 === undefined
+  ) return false;
   const salt = Buffer.from(saltB64, 'base64');
   const expected = Buffer.from(hashB64, 'base64');
-  const actual = scryptSync(password, salt, expected.length, { N, r, p });
+  if (salt.length !== 16 || expected.length !== 64) return false;
+  const actual = scryptSync(password, salt, 64, { N, r, p });
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
@@ -111,6 +134,72 @@ export class UserAuthStore {
     return { id, username, tenantId, role };
   }
 
+  /**
+   * Operator-only password reset.
+   * Updates the existing user's password and revokes active sessions.
+   * Preserves user ID, tenant ID, role and LinkedIn connections.
+   */
+  async resetPasswordForOperator(
+    username: string,
+    password: string,
+  ): Promise<{ userId: string; revokedSessions: number }> {
+    if (password.length < 10) {
+      throw new Error('password must be at least 10 characters');
+    }
+    if (password.length > 1024) {
+      throw new Error('password exceeds the maximum supported length');
+    }
+
+    return this.exec.with(async (tx) => {
+      const rows = await tx.query({
+        sql: 'SELECT id, tenant_id FROM users WHERE username = $1',
+        params: [username],
+      });
+
+      const user = rows[0];
+      if (user === undefined) {
+        throw new Error('user not found');
+      }
+
+      const userId = String(user.id);
+      const tenantId = String(user.tenant_id);
+
+      await tx.execute({
+        sql: 'UPDATE users SET password_hash = $2 WHERE id = $1',
+        params: [userId, hashPassword(password)],
+      });
+
+      const revokedSessions = await tx.execute({
+        sql: `UPDATE sessions
+              SET revoked_at = $2
+              WHERE user_id = $1 AND revoked_at IS NULL`,
+        params: [userId, new Date(this.now()).toISOString()],
+      });
+
+      await tx.execute({
+        sql: `INSERT INTO audit_log (tenant_id, actor, action, detail)
+              VALUES ($1, $2, $3, $4)`,
+        params: [
+          tenantId,
+          username,
+          'password-reset',
+          'Operator password reset; active sessions revoked',
+        ],
+      });
+
+      return { userId, revokedSessions };
+    });
+  }
+
+  /** Check the current account state before honoring long-lived bearer grants. */
+  async isUserActive(userId: string, tenantId: string): Promise<boolean> {
+    const rows = await this.exec.query({
+      sql: 'SELECT id FROM users WHERE id = $1 AND tenant_id = $2 AND disabled_at IS NULL',
+      params: [userId, tenantId],
+    });
+    return rows.length === 1;
+  }
+
   /** Verify credentials -> user (no session yet). Generic failure message. */
   async verifyCredential(username: string, password: string): Promise<AuthUser> {
     const rows = await this.exec.query({
@@ -118,9 +207,17 @@ export class UserAuthStore {
       params: [username],
     });
     const row = rows[0];
-    // Uniform failure: never reveal whether the username exists.
+    // Uniform failure: never reveal whether the username exists — and
+    // (issue #32) equal WORK on both paths: verify against a dummy hash
+    // when the row is missing so scrypt cost is identical, closing the
+    // username-enumeration timing oracle.
     const ok = row !== undefined && verifyPassword(password, String(row.password_hash));
-    if (!ok) throw new AuthError('invalid-credentials', 'Invalid username or password.');
+    if (!ok) {
+      // Miss path: still pay the identical scrypt cost (issue #32) so the
+      // response time cannot enumerate valid usernames.
+      verifyPassword(password, dummyHash());
+      throw new AuthError('invalid-credentials', 'Invalid username or password.');
+    }
     if (row.disabled_at !== null && row.disabled_at !== undefined) {
       throw new AuthError('user-disabled', 'This account is disabled.');
     }
@@ -221,11 +318,20 @@ export class UserAuthStore {
     if (row.revoked_at !== null && row.revoked_at !== undefined) {
       throw new AuthError('session-revoked', 'API token revoked.');
     }
-    // Fire-and-forget last_used update; failures ignored deliberately.
-    void this.exec.execute({
-      sql: 'UPDATE api_tokens SET last_used_at = $2 WHERE token_hash = $1',
-      params: [tokenDigest(token), new Date(this.now()).toISOString()],
-    });
+    // Fire-and-forget last_used update; failures ignored deliberately —
+    // and CATCH it (issue #32): a bare `void` promise still raises an
+    // unhandled rejection that fatally terminates the process (Node 24
+    // default) on any transient DB error during a bearer-token request.
+    void this.exec
+      .execute({
+        sql: 'UPDATE api_tokens SET last_used_at = $2 WHERE token_hash = $1',
+        params: [tokenDigest(token), new Date(this.now()).toISOString()],
+      })
+      .catch((err: unknown) => {
+        log.warn('api_tokens last_used update failed (ignored)', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     return {
       id: `api-token:${asString(row.tenant_id) ?? 'unknown'}`,
       username: 'api-token',
@@ -269,14 +375,38 @@ export class UserAuthStore {
       });
       const user = rows[0];
       if (user === undefined) return 0;
-      const tenantId = asString(user.tenant_id);
+      const tenantId = String(user.tenant_id);
+      if (tenantId.length === 0 || tenantId === 'null' || tenantId === 'undefined') {
+        throw new Error('user tenant identity is corrupt');
+      }
+      const ownerKey = tenantKey({ tenantId, userId });
+
+      // Delete child/tenant-owned records explicitly. Most product tables
+      // are tenant+user scoped but intentionally do not have cascading FKs;
+      // account erasure must cover every persisted data class, not only the
+      // original M5 tables.
+      await tx.execute({ sql: 'DELETE FROM job_documents WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM jobs WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM scheduled_posts WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM messaging_drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM analytics_metrics WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM oauth_states WHERE tenant_id = $1', params: [ownerKey] });
+      await tx.execute({ sql: 'DELETE FROM mcp_oauth_codes WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM mcp_oauth_tokens WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+
+      // Hosted billing records and usage are tenant-owned as well.
+      await tx.execute({ sql: 'DELETE FROM webhook_events WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM subscriptions WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM entitlements WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM usage_counters WHERE tenant_id = $1', params: [tenantId] });
 
       await tx.execute({ sql: 'DELETE FROM linkedin_tokens WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM publish_operations WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM publish_budgets WHERE tenant_id = $1', params: [tenantId] });
-      await tx.execute({ sql: 'DELETE FROM audit_log WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM api_tokens WHERE tenant_id = $1', params: [tenantId] });
-      // sessions + any remaining tenant rows go via the users FK cascade.
+      await tx.execute({ sql: 'DELETE FROM audit_log WHERE tenant_id = $1', params: [tenantId] });
+      // Sessions cascade through the users FK; the user row goes last.
       const n = await tx.execute({ sql: 'DELETE FROM users WHERE id = $1', params: [userId] });
       log.info('account removed', { userId, tenants: 1, rows: n });
       return n > 0 ? 1 : 0;

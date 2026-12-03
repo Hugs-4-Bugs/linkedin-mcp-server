@@ -3,7 +3,12 @@ import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['dist/', 'node_modules/', 'coverage/', 'graphify-out/', 'blueprint-extract/', 'scripts/**/*.mjs']),
+    // Lint SCOPE note: package.json's lint script pins the CLI to the repo
+  // code roots (`eslint src tests eslint.config.ts vitest.config.ts`).
+  // A `files` block here alone does NOT stop the crawler from discovering
+  // foreign on-disk files (e.g. gitignored workspace tooling) — a dev
+  // checkout with extra directories would red-lint with zero repo changes.
+  globalIgnores(['dist/', 'node_modules/', 'coverage/', 'graphify-out/', 'blueprint-extract/', 'scripts/**/*.mjs', 'skills/']),
   eslint.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   ...tseslint.configs.stylisticTypeChecked,

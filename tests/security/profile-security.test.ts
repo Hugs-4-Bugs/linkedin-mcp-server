@@ -58,7 +58,78 @@ function firstJson(r: { content: { type: 'text'; text: string }[] }): Record<str
 }
 
 describe('get_my_profile: security matrix (owner §5)', () => {
-  it('happy path: connected tenant gets the mock fixture profile', async () => {
+  it('resolves and persists memberSub when the OAuth identity is pending', async () => {
+    const rig = makeRig();
+    await connect(rig);
+
+    const storedBefore = await rig.vault.get(LOCAL_DEV_TENANT);
+    if (!storedBefore) throw new Error('Expected stored tokens after connect');
+
+    await rig.vault.put(LOCAL_DEV_TENANT, {
+      ...storedBefore,
+      memberSub: 'pending',
+    });
+
+    const r = await getMyProfileTool(rig.ctxFor(LOCAL_DEV_TENANT));
+    expect(r.isError).toBeFalsy();
+    expect(firstJson(r).memberId).toBe('mock-member-1');
+
+    const storedAfter = await rig.vault.get(LOCAL_DEV_TENANT);
+    expect(storedAfter?.memberSub).toBe('mock-member-1');
+  });
+
+
+  it('rejects a verified LinkedIn identity that differs from the stored identity', async () => {
+    const rig = makeRig();
+    await connect(rig);
+
+    const storedBefore = await rig.vault.get(LOCAL_DEV_TENANT);
+    if (!storedBefore) throw new Error('Expected stored tokens after connect');
+
+    await rig.vault.put(LOCAL_DEV_TENANT, {
+      ...storedBefore,
+      memberSub: 'different-member-identity',
+    });
+
+    const r = await getMyProfileTool(rig.ctxFor(LOCAL_DEV_TENANT));
+    expect(r.isError).toBe(true);
+    expect(firstJson(r).code).toBe('identity-mismatch');
+
+    const storedAfter = await rig.vault.get(LOCAL_DEV_TENANT);
+    expect(storedAfter?.memberSub).toBe('different-member-identity');
+  });
+
+  it('returns a safe error when verified identity cannot be persisted', async () => {
+    const rig = makeRig();
+    await connect(rig);
+
+    const storedBefore = await rig.vault.get(LOCAL_DEV_TENANT);
+    if (!storedBefore) throw new Error('Expected stored tokens after connect');
+    await rig.vault.put(LOCAL_DEV_TENANT, {
+      ...storedBefore,
+      memberSub: 'pending',
+    });
+
+    const baseCtx = rig.ctxFor(LOCAL_DEV_TENANT);
+    const failingVault = {
+      get: baseCtx.vault.get.bind(baseCtx.vault),
+      delete: baseCtx.vault.delete.bind(baseCtx.vault),
+      put: () => {
+        throw new Error('PERSISTENCE-FAILURE-CANARY');
+      },
+    };
+
+    const r = await getMyProfileTool({
+      ...baseCtx,
+      vault: failingVault,
+    });
+
+    expect(r.isError).toBe(true);
+    expect(firstJson(r).code).toBe('identity-persistence');
+    expect(JSON.stringify(r)).not.toContain('PERSISTENCE-FAILURE-CANARY');
+  });
+
+  it('happy path: connected tenant gets the mock fixture profile and persists resolved identity', async () => {
     const rig = makeRig();
     await connect(rig);
     const r = await getMyProfileTool(rig.ctxFor(LOCAL_DEV_TENANT));
@@ -67,6 +138,9 @@ describe('get_my_profile: security matrix (owner §5)', () => {
     expect(body.memberId).toBe('mock-member-1');
     expect(body.name).toContain('mock-member-1');
     expect(body.email).toBe('mock-member-1@example.invalid');
+
+    const stored = await rig.vault.get(LOCAL_DEV_TENANT);
+    expect(stored?.memberSub).toBe('mock-member-1');
   });
 
   it('disconnected profile access → structured not-connected error, no provider call', async () => {

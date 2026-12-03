@@ -134,10 +134,10 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
   beforeAll(async () => {
     const exec = new SqliteExecutor(DB_PATH);
     await applyMigrations(exec);
-    await new UserAuthStore(exec, 3_600_000).createUser('gptuser', 'gpt-pass-12345');
+    await new UserAuthStore(exec, 3_600_000).createUser('gptuser', 'chatgpt-compat-test-pw');
     await exec.close();
     child = await startServer();
-    cookie = await login('gptuser', 'gpt-pass-12345');
+    cookie = await login('gptuser', 'chatgpt-compat-test-pw');
     expect(cookie).not.toBe('');
   });
 
@@ -231,7 +231,7 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
       'mcp-session-id': 'deadbeef-0000-0000-0000-000000000000',
     });
     expect([200, 400, 404]).toContain(r.status);
-    expect(JSON.stringify(r.json ?? {})).not.toContain('gpt-pass');
+    expect(JSON.stringify(r.json ?? {})).not.toContain('chatgpt-compat-test-pw');
     expect(JSON.stringify(r.json ?? {})).not.toContain('lkm_session');
   });
 
@@ -259,7 +259,7 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
     const loginResp = await fetch(`${BASE}/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ username: 'gptuser', password: 'gpt-pass-12345' }),
+      body: JSON.stringify({ username: 'gptuser', password: 'chatgpt-compat-test-pw' }),
     });
     const setCookie = loginResp.headers.get('set-cookie') ?? '';
     const cookie2 = /lkm_session=([^;]+)/.exec(setCookie)?.[1] ?? '';

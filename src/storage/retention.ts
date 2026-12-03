@@ -39,6 +39,20 @@ export interface RetentionPolicy {
   apiTokenRevokedGraceMs: number;
   /** Publish-budget orphan horizon — the daily window (default 24h). */
   budgetWindowMs: number;
+  /** Terminal scheduled-post retention (default 90d). Outstanding rows
+   * (scheduled/running) are never swept — only terminal history. */
+  scheduledPostRetentionMs: number;
+  /** Draft retention (issue #39): user content, default 90d from last
+   * edit (updated_at). Sweeping ONLY by age — drafts are never deleted
+   * by any publish/ledger flow. */
+  draftRetentionMs: number;
+  /** Messaging-draft retention (issue #43, Run 2 closure): local user
+   * content — same privacy semantics as drafts; days since creation. */
+  messagingDraftRetentionMs: number;
+  /** Analytics-metric retention (issue #43, Run 2 closure): days since
+   * import for user-supplied rows. User deletion stays primary; this
+   * bounds storage for abandoned metrics. */
+  metricRetentionMs: number;
 }
 
 export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
@@ -48,6 +62,13 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   auditRetentionMs: 90 * 86_400_000,
   apiTokenRevokedGraceMs: 86_400_000,
   budgetWindowMs: 86_400_000,
+  /** Issue #28: terminal scheduled_posts (published/failed/cancelled)
+   * kept for 90 days for audit/debugging, then swept. Outstanding rows
+   * (scheduled/running) are NEVER touched by retention. */
+  scheduledPostRetentionMs: 90 * 86_400_000,
+  draftRetentionMs: 90 * 86_400_000,
+  messagingDraftRetentionMs: 90 * 86_400_000,
+  metricRetentionMs: 90 * 86_400_000,
 };
 
 export interface SweepReport {
@@ -113,6 +134,40 @@ export class RetentionSweeper {
     deleted.publish_budgets = await this.exec.execute({
       sql: 'DELETE FROM publish_budgets WHERE updated_at < $1',
       params: [new Date(now - this.policy.budgetWindowMs).toISOString()],
+    });
+
+    // scheduled_posts (issue #28): TERMINAL rows only — published,
+    // failed or cancelled older than the retention horizon. Outstanding
+    // work (scheduled/running) is never deleted by retention.
+    // drafts (issue #39): user content past retention from last edit.
+    deleted.drafts = await this.exec.execute({
+      sql: `DELETE FROM drafts WHERE updated_at < $1`,
+      params: [new Date(now - this.policy.draftRetentionMs).toISOString()],
+    });
+
+    // messaging_drafts (issue #43, Run 2 closure): local user content —
+    // same privacy semantics as drafts. There is no updated_at: drafts
+    // are immutable one-shot records, so retention runs on created_at.
+    if (this.policy.messagingDraftRetentionMs > 0) {
+      deleted.messaging_drafts = await this.exec.execute({
+        sql: `DELETE FROM messaging_drafts WHERE created_at < $1`,
+        params: [new Date(now - this.policy.messagingDraftRetentionMs).toISOString()],
+      });
+    }
+
+    // analytics_metrics (issue #43, Run 2 closure): user-supplied rows
+    // past the horizon. User-managed deletion stays primary (the tool);
+    // this bounds storage for abandoned metrics.
+    if (this.policy.metricRetentionMs > 0) {
+      deleted.analytics_metrics = await this.exec.execute({
+        sql: `DELETE FROM analytics_metrics WHERE created_at < $1`,
+        params: [new Date(now - this.policy.metricRetentionMs).toISOString()],
+      });
+    }
+
+    deleted.scheduled_posts = await this.exec.execute({
+      sql: `DELETE FROM scheduled_posts WHERE status IN ('published', 'failed', 'cancelled') AND updated_at < $1`,
+      params: [new Date(now - this.policy.scheduledPostRetentionMs).toISOString()],
     });
 
     const total = Object.values(deleted).reduce((a, b) => a + b, 0);

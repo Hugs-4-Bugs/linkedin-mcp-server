@@ -26,6 +26,7 @@ import {
 } from './publishResult.js';
 
 /** Default provider call timeout (ms). 401/403 from userinfo = revocation. */
+export const TOKEN_EXCHANGE_TIMEOUT_MS = 10_000;
 export const USERINFO_TIMEOUT_MS = 10_000;
 /** Default publication timeout (ms). Writes get a longer budget than reads. */
 export const PUBLISH_TIMEOUT_MS = 30_000;
@@ -41,6 +42,7 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
     private readonly fetchImpl: typeof fetch = globalThis.fetch,
     private readonly userinfoTimeoutMs: number = USERINFO_TIMEOUT_MS,
     private readonly publishTimeoutMs: number = PUBLISH_TIMEOUT_MS,
+    private readonly tokenExchangeTimeoutMs: number = TOKEN_EXCHANGE_TIMEOUT_MS,
   ) {}
 
   buildAuthorizeUrl(input: AuthorizeUrlInput): string {
@@ -55,9 +57,14 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
 
   async exchangeCode(input: TokenExchangeInput): Promise<OAuthResult> {
     let resp: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, this.tokenExchangeTimeoutMs);
     try {
       resp = await this.fetchImpl(LINKEDIN_TOKEN_ENDPOINT, {
         method: 'POST',
+        redirect: 'error',
         headers: {
           'content-type': 'application/x-www-form-urlencoded',
           accept: 'application/json',
@@ -69,12 +76,18 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
           client_id: input.clientId,
           client_secret: input.clientSecret,
         }).toString(),
+        signal: controller.signal,
       });
     } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ProviderError('timeout', 'token endpoint timed out');
+      }
       throw new ProviderError(
         'network',
-        `token endpoint unreachable: ${err instanceof Error ? err.message : String(err)}`,
+        'token endpoint unreachable',
       );
+    } finally {
+      clearTimeout(timer);
     }
     if (resp.status !== 200) {
       // never include response body (may echo the code)
@@ -167,6 +180,69 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
    * (duplicate-post risk; ADR-016). 4xx is a definite refusal; 5xx, timeout
    * and network failure after send are ambiguous outcomes.
    */
+  /**
+   * Batch 2 (issue #40): publish a post referencing an uploaded image.
+   * Payload exactly per the documented Posts API content.media shape;
+   * verified-outcome discipline identical to publishPost (201+x-restli-id
+   * = confirmed; 4xx = refusal; timeout/5xx = ambiguous).
+   */
+  async publishPostWithMedia(input: {
+    accessToken: string;
+    memberSub: string;
+    text: string;
+    mediaUrn: string;
+    altText?: string | undefined;
+  }): Promise<PublishResult> {
+    const media: Record<string, unknown> = { id: input.mediaUrn };
+    if (input.altText !== undefined) media.altText = input.altText;
+    const body = JSON.stringify({
+      author: `urn:li:person:${input.memberSub}`,
+      commentary: input.text,
+      visibility: 'PUBLIC',
+      distribution: {
+        feedDistribution: 'MAIN_FEED',
+        targetEntities: [],
+        thirdPartyDistributionChannels: [],
+      },
+      content: { media },
+      lifecycleState: 'PUBLISHED',
+      isReshareDisabledByAuthor: false,
+    });
+    let resp: Response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      controller.abort();
+    }, this.publishTimeoutMs);
+    try {
+      resp = await this.fetchImpl(LINKEDIN_POSTS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${input.accessToken}`,
+          'x-restli-protocol-version': '2.0.0',
+          'linkedin-version': LINKEDIN_API_VERSION,
+          'content-type': 'application/json',
+        },
+        body,
+        signal: controller.signal,
+      });
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ProviderError('timeout', 'posts endpoint timed out (outcome unknown)');
+      }
+      throw new ProviderError('network', 'posts endpoint unreachable');
+    } finally {
+      clearTimeout(timer);
+    }
+    const postUrn = resp.headers.get('x-restli-id') ?? undefined;
+    if (resp.status === 201) {
+      return validatePublishResult({ confirmed: true, postUrn, status: 201 });
+    }
+    if (resp.status >= 400 && resp.status < 500) {
+      throw new ProviderError('write-rejected', `posts endpoint refused the write (${String(resp.status)})`, resp.status);
+    }
+    throw new ProviderError('http-status', `posts endpoint returned ${String(resp.status)} (outcome unknown)`, resp.status);
+  }
+
   async publishPost(input: PublishInput): Promise<PublishResult> {
     // Request body exactly per the documented schema for a text-only post.
     const body = JSON.stringify({
