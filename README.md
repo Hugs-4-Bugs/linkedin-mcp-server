@@ -314,7 +314,7 @@ The callback route is implemented at `GET /linkedin/callback`. A local HTTP MCP 
 
 ### OAuth scope and access caveats
 
-The server requests its configured self-serve scope set (currently `openid`, `profile`, `email`, `w_member_social`). Actual granted access is determined by LinkedIn and the token response. Scope reporting is transparent about what cannot be independently introspected. Do not infer access to messaging, invitations, analytics, organization data, search or other restricted APIs.
+The server requests its configured self-serve scope set (currently `openid`, `profile`, `email`, `w_member_social`). Actual granted access is determined by LinkedIn and the token response. Scope reporting is transparent about what cannot be independently introspected. These scopes do **not** grant LinkedIn inbox access: this server cannot read received DMs, list conversations, reply to an incoming DM, or send a new DM. A user may paste message text into an AI client to create a local reply draft, then manually send it in LinkedIn. Do not infer access to invitations, analytics, organization data, member search or other restricted APIs.
 
 ## HTTP routes
 
