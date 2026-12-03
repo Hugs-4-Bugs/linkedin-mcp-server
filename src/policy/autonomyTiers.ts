@@ -133,6 +133,7 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   linkedin_message_draft_delete: 'B',
   linkedin_analytics_status: 'A',
   linkedin_metric_record: 'B',
+  linkedin_metric_import: 'B',
   linkedin_metric_list: 'A',
   linkedin_metric_delete: 'B',
   linkedin_metric_aggregate: 'A',
