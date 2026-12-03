@@ -97,6 +97,7 @@ describe('generation semantics (§2.1)', () => {
     expect(second.claimed).toBe(true);
     const newGen = genOf(second);
     expect(newGen).toBeGreaterThan(staleGen);
+    expect(await store.beginPublication(id, newGen)).toBe(true);
     // The STALE worker (staleGen) tries to mutate — discarded:
     const latePub = await store.markPublished(id, 'urn:li:share:stale', staleGen);
     expect(latePub).toBe(false);
@@ -125,17 +126,19 @@ describe('late-worker mutations (§2.2)', () => {
     const id = await fresh('late-pub');
     const first = await store.claimDue(Date.now());
     const staleGen = genOf(first);
+    expect(await store.beginPublication(id, staleGen)).toBe(true);
     // worker 1 fails retryable -> row back to 'scheduled' (gen bumped)
     await store.markFailed(id, 'net err', true, Date.now(), staleGen);
     // a NEW worker claims the retry:
     await exec.execute({ sql: `UPDATE scheduled_posts SET run_at = '2000-01-01 00:00:00' WHERE id = $1`, params: [id] });
     const second = await store.claimDue(Date.now());
     expect(second.claimed).toBe(true);
+    const cur = genOf(second);
+    expect(await store.beginPublication(id, cur)).toBe(true);
     // LATE worker 1 (crashed mid-flight, came back) tries to publish-mark:
     const late = await store.markPublished(id, 'urn:li:share:late', staleGen);
     expect(late).toBe(false);
     // current owner finishes:
-    const cur = genOf(second);
     expect(await store.markPublished(id, 'urn:li:share:cur', cur)).toBe(true);
   });
 
@@ -143,9 +146,12 @@ describe('late-worker mutations (§2.2)', () => {
     const id = await fresh('late-fail');
     const first = await store.claimDue(Date.now());
     const staleGen = genOf(first);
+    expect(await store.beginPublication(id, staleGen)).toBe(true);
     await store.markFailed(id, 'boom', true, Date.now(), staleGen); // reschedules
     await exec.execute({ sql: `UPDATE scheduled_posts SET run_at = '2000-01-01 00:00:00' WHERE id = $1`, params: [id] });
     const second = await store.claimDue(Date.now());
+    const currentGen = genOf(second);
+    expect(await store.beginPublication(id, currentGen)).toBe(true);
     // late stale worker retries a failure mark (retry branch):
     await store.markFailed(id, 'late-worker err', true, Date.now(), staleGen);
     let row = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
@@ -157,7 +163,7 @@ describe('late-worker mutations (§2.2)', () => {
     row = (await exec.query({ sql: `SELECT status FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row?.status)).toBe('running');
     // current owner's terminal mark applies:
-    await store.markFailed(id, 'real refusal', false, Date.now(), genOf(second));
+    await store.markFailed(id, 'real refusal', false, Date.now(), currentGen);
     row = (await exec.query({ sql: `SELECT status, last_error FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row?.status)).toBe('failed');
     expect(String(row?.last_error)).toBe('real refusal');
@@ -170,6 +176,7 @@ describe('cancellation races (§2.1/§2.4)', () => {
     const c = await store.claimDue(Date.now());
     const gen = genOf(c);
     await store.cancel(id, 'p0t'); // bumps generation, invalidates authority
+    expect(await store.beginPublication(id, gen)).toBe(false);
     expect(await store.markPublished(id, 'urn:li:x', gen)).toBe(false);
     const row = (await exec.query({ sql: `SELECT status, post_urn FROM scheduled_posts WHERE id = $1`, params: [id] }))[0];
     expect(String(row?.status)).toBe('cancelled');
@@ -183,7 +190,7 @@ describe('cancellation races (§2.1/§2.4)', () => {
     const gen = genOf(c);
     await store.cancel(id, 'p0t');
     // This is exactly what executeOne does BEFORE invoking the executor:
-    const held = await store.isLeaseHeld(id, gen);
+    const held = await store.beginPublication(id, gen);
     expect(held).toBe(false); // -> scheduler skips the LinkedIn call
     // The doc'd limit: if the cancel had landed DURING the provider call,
     // the DB guards still keep STATE correct (verified above).
@@ -304,12 +311,14 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
     // cancel invalidates:
     await st.cancel(ins.id, 'pgt');
     expect(await st.isLeaseHeld(ins.id, gen1)).toBe(false);
+    expect(await st.beginPublication(ins.id, gen1)).toBe(false);
     expect(await st.markPublished(ins.id, 'urn:li:pg-late', gen1)).toBe(false);
     // re-schedule + new claim gets a HIGHER generation:
     await pgExec?.execute({ sql: `UPDATE scheduled_posts SET run_at = now() - interval '1 hour', status = 'scheduled' WHERE id = $1`, params: [ins.id] });
     const second = await st.claimDue(Date.now());
     expect(second.claimed).toBe(true);
     expect(genOf(second)).toBeGreaterThan(gen1);
+    expect(await st.beginPublication(ins.id, genOf(second))).toBe(true);
     expect(await st.markPublished(ins.id, 'urn:li:pg-new', genOf(second))).toBe(true);
     const rows = await st.list('pgt'); // typed store read (no raw pgExec narrowing needed)
     const row = rows.find((x) => x.id === ins.id);
