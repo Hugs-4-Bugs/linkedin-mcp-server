@@ -81,6 +81,15 @@ describe('drafts on PostgreSQL (migration m4 + store semantics)', () => {
     expect(final.version).toBe(2);
   });
 
+  it('delete uses the same optimistic version guard as update', async () => {
+    const row = await store.create({ tenantId: T.tenantId, userId: T.userId, text: 'delete-base' }, '2026-11-28T11:03:30.000Z');
+    const updated = await store.update(T.tenantId, T.userId, row.id, 1, { text: 'delete-newer' }, '2026-11-28T11:03:45.000Z');
+    await expect(store.delete(T.tenantId, T.userId, row.id, 1)).rejects.toMatchObject({ code: 'version-conflict' });
+    await expect(store.get(T.tenantId, T.userId, row.id)).resolves.toMatchObject({ text: 'delete-newer', version: 2 });
+    await store.delete(T.tenantId, T.userId, row.id, updated.version);
+    await expect(store.get(T.tenantId, T.userId, row.id)).rejects.toMatchObject({ code: 'not-found' });
+  });
+
   it('REAL parallel racing updates: exactly one winner per version step', async () => {
     const row = await store.create({ tenantId: T.tenantId, userId: T.userId, text: 'race' }, '2026-11-28T11:04:00.000Z');
     const attempts = Array.from({ length: 8 }, (_, i) =>
@@ -106,7 +115,11 @@ describe('drafts on PostgreSQL (migration m4 + store semantics)', () => {
     }
     const p1 = await store.list('pg-page', 'pg-page', { limit: 5 });
     expect(p1.drafts.length).toBe(5);
-    const p2 = await store.list('pg-page', 'pg-page', { limit: 5, cursor: p1.nextCursor ?? '' });
+    const cursor = p1.nextCursor ?? '';
+    await expect(store.list('someone-else', 'someone-else', { limit: 5, cursor })).rejects.toMatchObject({ code: 'invalid-input' });
+    const tampered = cursor.slice(0, -1) + (cursor.endsWith('A') ? 'B' : 'A');
+    await expect(store.list('pg-page', 'pg-page', { limit: 5, cursor: tampered })).rejects.toMatchObject({ code: 'invalid-input' });
+    const p2 = await store.list('pg-page', 'pg-page', { limit: 5, cursor });
     expect(p2.drafts.length).toBe(5);
     const ids = new Set([...p1.drafts, ...p2.drafts].map((d) => d.id));
     expect(ids.size).toBe(10);
