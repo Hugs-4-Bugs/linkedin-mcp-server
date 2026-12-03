@@ -186,15 +186,18 @@ export class SqlScheduledPostStore {
    * keeps the cancelled state instead of silently overwriting it.
    */
   async markPublished(id: string, postUrn: string, leaseGeneration?: number): Promise<boolean> {
+    if (leaseGeneration === undefined || !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      log.warn('markPublished rejected: a valid lease generation is required', { id });
+      return false;
+    }
     // Generation fencing (issue #44 P0 §2.1): a late worker's
     // publish-mark is discarded when a NEWER authoritative transition
     // (re-claim, cancel, recovery) bumped the generation since its
     // claim. The guard is part of the SAME atomic UPDATE — no
     // SELECT-then-UPDATE window, and generations never collide within
     // a clock second.
-    const fence = leaseGeneration !== undefined ? ' AND lease_generation = $3' : '';
-    const params: unknown[] = [postUrn, id];
-    if (leaseGeneration !== undefined) params.push(leaseGeneration);
+    const fence = ' AND lease_generation = $3';
+    const params: unknown[] = [postUrn, id, leaseGeneration];
     const affected = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'published', post_urn = $1, updated_at = ${this.nowFn()}
             WHERE id = $2 AND status = 'running'${fence}`,
@@ -205,6 +208,10 @@ export class SqlScheduledPostStore {
 
   /** Mark a claimed post failed (terminal or awaiting-retry recycles it). */
   async markFailed(id: string, reason: string, retryable: boolean, nowMs: number = Date.now(), leaseGeneration?: number): Promise<void> {
+    if (leaseGeneration === undefined || !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      log.warn('markFailed rejected: a valid lease generation is required', { id });
+      return;
+    }
     if (retryable) {
       // Back to 'scheduled' for a RETRY — with the next attempt pushed
       // one backoff interval into the future so a single drain() loop
@@ -213,9 +220,8 @@ export class SqlScheduledPostStore {
       // already counted by the claim; the claim boundary still
       // terminates at maxAttempts.
       const backoffIso = new Date(nowMs + (this.opts.retryBackoffMs ?? 60_000)).toISOString();
-      const params: unknown[] = [reason, backoffIso, id];
-      if (leaseGeneration !== undefined) params.push(leaseGeneration);
-      const fence = leaseGeneration !== undefined ? ' AND lease_generation = $4' : '';
+      const params: unknown[] = [reason, backoffIso, id, leaseGeneration];
+      const fence = ' AND lease_generation = $4';
       const affected = await this.exec.execute({
         sql: `UPDATE scheduled_posts SET status = 'scheduled', last_error = $1, run_at = $2, updated_at = ${this.nowFn()}
               WHERE id = $3 AND status = 'running'${fence}`,
@@ -228,9 +234,8 @@ export class SqlScheduledPostStore {
       }
       return;
     }
-    const paramsT: unknown[] = [reason, id];
-    if (leaseGeneration !== undefined) paramsT.push(leaseGeneration);
-    const fenceT = leaseGeneration !== undefined ? ' AND lease_generation = $3' : '';
+    const paramsT: unknown[] = [reason, id, leaseGeneration];
+    const fenceT = ' AND lease_generation = $3';
     const affectedT = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'failed', last_error = $1, updated_at = ${this.nowFn()}
             WHERE id = $2 AND status = 'running'${fenceT}`,
