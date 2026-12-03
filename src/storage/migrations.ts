@@ -647,6 +647,18 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
 
+
+  // Migration 13: erase verifier material written by the obsolete LinkedIn
+  // PKCE flow. Keep the nullable column for upgrade compatibility; current
+  // self-serve LinkedIn OAuth uses confidential-client 3LO and never reads
+  // or writes this legacy field. MCP OAuth PKCE is stored separately.
+  {
+    id: 13,
+    name: 'clear obsolete linkedin oauth pkce verifier material',
+    postgres: [`UPDATE oauth_states SET code_verifier = NULL WHERE code_verifier IS NOT NULL`],
+    sqlite: [`UPDATE oauth_states SET code_verifier = NULL WHERE code_verifier IS NOT NULL`],
+  },
+
 ];
 
 /** Apply all pending migrations idempotently. */
