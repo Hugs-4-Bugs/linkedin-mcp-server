@@ -5,6 +5,7 @@ import type { ToolResult } from './connectionTools.js';
 import { reportPostText } from './postValidation.js';
 import { DocumentUploadInputSchema, DOCUMENT_MAX_BYTES, DOCUMENT_URN_PATTERN, type DocumentStatus } from '../auth/linkedin/documentsProvider.js';
 import { ProviderError } from '../auth/linkedin/provider.js';
+import { validateBase64Encoding, validateBase64PayloadLength } from '../auth/linkedin/mediaProvider.js';
 import { PostOperationStore, fingerprintPostText } from '../auth/linkedin/postOperationStore.js';
 import type { ToolPolicy } from '../policy/toolPolicy.js';
 
@@ -82,6 +83,10 @@ export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof
   if (tokens.expiresAt <= ctx.now()) return fail('LinkedIn connection expired; reconnect.', 'expired');
   if (!tokens.scopes.includes('w_member_social')) return fail('w_member_social scope is required.', 'scope-missing');
   if (tokens.memberSub === undefined || tokens.memberSub === 'pending') return fail('Connected member identity is unresolved; fetch the profile first.', 'identity-unresolved');
+  const encodedLength = validateBase64PayloadLength(input.dataBase64.length, DOCUMENT_MAX_BYTES);
+  if (!encodedLength.ok || !validateBase64Encoding(input.dataBase64)) {
+    return fail('Encoded document payload is invalid or exceeds the configured size limit.', 'validation');
+  }
   let data: Buffer;
   try {
     data = Buffer.from(input.dataBase64, 'base64');
