@@ -209,6 +209,83 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
 
   });
 
+  it('Claude remote connector callback completes OAuth and discovers the shared tool catalog', async () => {
+    const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
+    const registration = await fetch(`${BASE}/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Claude remote MCP connector',
+        redirect_uris: [redirectUri],
+        grant_types: ['authorization_code', 'refresh_token'],
+        scope: 'mcp',
+      }),
+    });
+    expect(registration.status).toBe(201);
+    const registered = await registration.json() as Record<string, unknown>;
+    const claudeClientId = String(registered.client_id);
+    const claudeClientSecret = String(registered.client_secret);
+    expect(claudeClientId).not.toBe('');
+    expect(claudeClientSecret).not.toBe('');
+
+    const verifier = 'claude-verifier-claude-verifier-claude-verifier-123456';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const params = new URLSearchParams({
+      client_id: claudeClientId, redirect_uri: redirectUri, response_type: 'code',
+      code_challenge: challenge, code_challenge_method: 'S256', scope: 'mcp', state: 'claude-state',
+    });
+    const consent = await fetch(`${BASE}/oauth/authorize?${params.toString()}`, {
+      headers: { cookie: `lkm_session=${sessionCookie}` },
+    });
+    expect(consent.status).toBe(200);
+    const approve = await fetch(`${BASE}/oauth/authorize`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${sessionCookie}` },
+      body: new URLSearchParams({
+        client_id: claudeClientId, redirect_uri: redirectUri, response_type: 'code',
+        code_challenge: challenge, code_challenge_method: 'S256', scope: 'mcp',
+        state: 'claude-state', consent: 'yes',
+      }).toString(),
+      redirect: 'manual',
+    });
+    expect(approve.status).toBe(302);
+    const callback = new URL(approve.headers.get('location') ?? '');
+    expect(callback.origin).toBe('https://claude.ai');
+    expect(callback.pathname).toBe('/api/mcp/auth_callback');
+    expect(callback.searchParams.get('state')).toBe('claude-state');
+    const code = callback.searchParams.get('code') ?? '';
+    expect(code.length).toBeGreaterThan(20);
+
+    const exchange = await fetch(`${BASE}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code', client_id: claudeClientId, client_secret: claudeClientSecret,
+        code, redirect_uri: redirectUri, code_verifier: verifier,
+      }).toString(),
+    });
+    expect(exchange.status).toBe(200);
+    const token = await exchange.json() as Record<string, unknown>;
+    const bearer = String(token.access_token);
+    expect(bearer).not.toBe('');
+
+    const init = await mcpHttp(mcpBody(1, 'initialize', { protocolVersion: PROTO, capabilities: {}, clientInfo: { name: 'claude-connector-e2e', version: '1.0.0' } }), {
+      authorization: `Bearer ${bearer}`, ...initHeaders(),
+    });
+    expect(init.status).toBe(200);
+    const session = init.sessionId;
+    const listing = await mcpHttp(mcpBody(2, 'tools/list', {}), {
+      authorization: `Bearer ${bearer}`,
+      ...(session !== null ? { 'mcp-session-id': session } : {}),
+      ...postInitHeaders('tools/list'),
+    });
+    expect(listing.status).toBe(200);
+    const names = ((listing.json?.result as { tools?: { name: string }[] } | undefined)?.tools ?? []).map(item => item.name);
+    for (const expected of ['linkedin_get_my_profile', 'linkedin_upload_document', 'linkedin_publish_post_with_document', 'linkedin_upload_video', 'linkedin_publish_post_with_video']) {
+      expect(names).toContain(expected);
+    }
+  });
+
   it('authorization refuses a client that did not register authorization_code', async () => {
     const registration = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
@@ -441,6 +518,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(tools.status).toBe(200);
     const toolNames = (tools.json?.result as { tools?: { name: string }[] }).tools?.map((t) => t.name) ?? [];
     expect(toolNames.length).toBeGreaterThan(5);
+    for (const expected of ['linkedin_upload_document', 'linkedin_publish_post_with_document', 'linkedin_upload_video', 'linkedin_publish_post_with_video']) expect(toolNames).toContain(expected);
 
     const call = await mcpHttp(mcpBody(3, 'tools/call', {
       name: 'status', arguments: {},

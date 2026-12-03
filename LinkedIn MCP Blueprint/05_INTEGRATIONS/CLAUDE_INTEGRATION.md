@@ -120,3 +120,6 @@ The tool catalog reports only what the connected LinkedIn account and
 granted scopes actually permit. Messaging, job search and live analytics
 APIs are not claimed — see the `capabilities` tool and `README.md`
 (Limitations).
+
+
+The current shared MCP catalog also includes gated member document and video workflows: `linkedin_upload_document`, `linkedin_publish_post_with_document`, `linkedin_upload_video`, and `linkedin_publish_post_with_video`. These appear in `tools/list` for both clients; each tool still enforces its deployment feature gate, real LinkedIn provider, granted `w_member_social` scope, and publish confirmation. Their presence in the catalog does not imply that the LinkedIn app has product entitlement or that a live upload has been verified.
