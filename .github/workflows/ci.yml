@@ -28,6 +28,6 @@ jobs:
       - name: tests
         run: npx vitest run
       - name: audit (prod)
-        run: npm audit --omit=dev
+        run: npm audit
       - name: secret scan
         run: bash scripts/secret-scan.sh
