@@ -130,7 +130,7 @@ export async function publishWithDocumentTool(ctx: ToolContext, input: z.infer<t
     await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, result.ambiguous ? 'ambiguous' : 'failure');
     return result.ambiguous ? ok({ published: false, code: 'ambiguous', message: 'Outcome unknown. Do not retry blindly.' }) : fail('LinkedIn refused the document post.', 'write-rejected');
   } catch (err) {
-    await ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'ambiguous').catch(() => undefined);
+    await Promise.resolve(ctx.postOps.exit(ctx.tenant.tenantId, operationHash, 'ambiguous')).catch(() => undefined);
     if (err instanceof ProviderError) return fail(err.message, ['timeout', 'network', 'http-status'].includes(err.code) ? 'ambiguous' : err.code);
     return fail(err instanceof Error ? err.message : 'Document publishing failed.', 'provider-error');
   }

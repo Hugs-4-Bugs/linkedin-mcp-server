@@ -170,8 +170,6 @@ export interface AppRuntime {
   mediaProvider?: import('../auth/linkedin/mediaProvider.js').LinkedInMediaProvider | undefined;
   /** Documents provider is instantiated only for real OAuth plus explicit feature gate. */
   documentsProvider?: import('../auth/linkedin/documentsProvider.js').LinkedInDocumentsProvider | undefined;
-  /** Documents provider is instantiated only for real OAuth plus explicit feature gate. */
-  documentsProvider?: import('../auth/linkedin/documentsProvider.js').LinkedInDocumentsProvider | undefined;
   /** Per-tenant daily publish budget (application safety limit, ADR-015). */
   publishBudgets: BucketRegistry;
   /** M5: 'postgres' | 'sqlite' | 'in-memory'. */
