@@ -51,6 +51,21 @@ async function fresh(text: string): Promise<string> {
 }
 
 describe('generation semantics (§2.1)', () => {
+  it('rejects worker mutations when the lease generation is omitted', async () => {
+    const id = await fresh('missing-fence');
+    const claim = await store.claimDue(Date.now());
+    expect(claim.claimed).toBe(true);
+    expect(await store.markPublished(id, 'urn:li:share:unfenced')).toBe(false);
+    await store.markFailed(id, 'unfenced failure', false, Date.now());
+    const row = (await exec.query({
+      sql: 'SELECT status, post_urn, last_error FROM scheduled_posts WHERE id = $1',
+      params: [id],
+    }))[0];
+    expect(row?.status).toBe('running');
+    expect(row?.post_urn).toBeNull();
+    expect(row?.last_error).toBeNull();
+  });
+
   it('every claim establishes a DISTINCT fencing generation', async () => {
     const id = await fresh('distinct-gens');
     const g1 = await store.claimDue(Date.now());
