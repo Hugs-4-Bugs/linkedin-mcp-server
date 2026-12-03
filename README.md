@@ -185,7 +185,7 @@ The current catalog includes:
 | `linkedin_publish_post` | Publishes a post through the authorized LinkedIn API | Explicit confirmation and safety checks |
 | `linkedin_upload_media` / `linkedin_publish_post_with_media` | Official images-API media upload + publish (config-gated) | Media upload is account-library write; media publish requires confirmation |
 | `linkedin_save_draft` / `linkedin_list_drafts` / `linkedin_get_draft` / `linkedin_update_draft` / `linkedin_delete_draft` | Persistent user-owned drafts with optimistic versioning | Local user content |
-| `linkedin_schedule_post` / `linkedin_list_scheduled_posts` / `linkedin_cancel_scheduled_post` | Durable scheduled publication queue with lease-generation fencing | Schedule/cancel require confirmation |
+| `linkedin_schedule_post` / `linkedin_update_scheduled_post` / `linkedin_list_scheduled_posts` / `linkedin_cancel_scheduled_post` | Durable scheduled publication queue with lease-generation fencing; edit text/time only before execution begins | Create, edit and cancel require confirmation |
 | `research_status` | Truthful research adapter capability report | Read |
 | `research_fetch` | Fetch ONE user-supplied https URL on configured origins (SSRF-guarded, no redirects, bounded) | Read of permitted public pages |
 | `research_save` | Register a user-supplied research record with provenance | Local write |
@@ -202,6 +202,16 @@ The current catalog includes:
 | `status` | MCP server status | Read |
 
 Tool availability and scope requirements are enforced in code. The server cannot grant additional LinkedIn permissions. Organization/page publishing or other capabilities must not be assumed unless the relevant API access is available and implemented.
+
+### Scheduling time and edit semantics
+
+`linkedin_schedule_post` accepts exactly one of:
+- `runInMinutes`: a relative delay (1 minute to 30 days), retained for compatibility.
+- `runAtIso`: an absolute ISO-8601 instant with an explicit `Z` or numeric UTC offset (for example `2030-01-02T09:30:00+05:30`).
+
+Offset-free local wall-clock values are rejected because daylight-saving transitions can make them ambiguous or nonexistent. The queue persists the resolved UTC instant; it does not reinterpret local time later.
+
+`linkedin_update_scheduled_post` requires `confirm: true`, replacement text and a timezone-qualified `runAtIso`. The database update is tenant-scoped and succeeds only while the post remains in `scheduled` state. Once a worker claims the post, edits are refused. Cancellation is also refused after publication has begun, because an external write may already be in flight.
 
 ## Security model
 
