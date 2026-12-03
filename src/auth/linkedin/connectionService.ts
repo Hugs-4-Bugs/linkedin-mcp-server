@@ -32,8 +32,6 @@ const CONNECT_RATE = { capacity: 6, windowMs: 600_000 };
 export interface StateStorePort {
   create(tenant: TenantContext): string | Promise<string>;
   consume(state: string, tenant: TenantContext): void | Promise<void>;
-  /** Retrieve the state-bound PKCE verifier before the single-use state is consumed. */
-  verifierOf?(state: string): string | undefined | Promise<string | undefined>;
 }
 
 export interface ConnectStart {
@@ -89,18 +87,11 @@ export class LinkedInConnectionService {
       throw new RateLimitError();
     }
     const state = await this.stateStore.create(tenant);
-    // Issue #32 (PKCE): the S256 verifier travels with the state entry;
-    // the authorize URL carries only the derived challenge.
-    const codeVerifier = await this.stateStore.verifierOf?.(state);
-    if (this.config.OAUTH_PROVIDER === 'linkedin' && codeVerifier === undefined) {
-      throw new CallbackError('state', 'PKCE verifier unavailable; restart the connection flow.');
-    }
     const authorizationUrl = this.provider.buildAuthorizeUrl({
       clientId: this.clientId(),
       redirectUri: this.config.LINKEDIN_REDIRECT_URI ?? 'http://127.0.0.1/mock-callback',
       state,
       scopes: LINKEDIN_SCOPES,
-      ...(codeVerifier !== undefined ? { codeVerifier } : {}),
     });
     log.info('connect flow started', { tenant: tenant.tenantId });
     return { authorizationUrl, state };
@@ -111,14 +102,8 @@ export class LinkedInConnectionService {
    * store sealed tokens. Never logs the code.
    */
   async handleCallback(tenant: TenantContext, state: string, code: string): Promise<ConnectionStatusInfo> {
-    // Issue #32 (PKCE): lift the verifier BEFORE consume() deletes the
-    // entry (single-use semantics) — it must accompany the token exchange.
-    const codeVerifier = await this.stateStore.verifierOf?.(state);
     try {
       await this.stateStore.consume(state, tenant);
-      if (this.config.OAUTH_PROVIDER === 'linkedin' && codeVerifier === undefined) {
-        throw new StateStoreError('invalid', 'PKCE verifier unavailable; restart the connection flow.');
-      }
     } catch (err) {
       if (err instanceof StateStoreError) {
         throw new CallbackError('state', err.message);
