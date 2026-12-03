@@ -92,6 +92,8 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   // text publish).
   linkedin_upload_media: 'B',
   linkedin_publish_post_with_media: 'C',
+  linkedin_upload_document: 'B',
+  linkedin_publish_post_with_document: 'C',
   linkedin_preview_post: 'B',
   linkedin_publish_post: 'C',
   linkedin_schedule_post: 'C',

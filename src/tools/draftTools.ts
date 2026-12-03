@@ -337,8 +337,13 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
     },
     {
       capability: 'document-post-publishing',
-      status: 'not-implemented',
-      detail: 'Document attachments are not implemented in this deployment.',
+      status: !ctx.config.LINKEDIN_DOCUMENTS_ENABLED ? 'disabled' : connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection',
+      detail: !ctx.config.LINKEDIN_DOCUMENTS_ENABLED
+        ? 'Documents API is disabled on this deployment (LINKEDIN_DOCUMENTS_ENABLED=false). LinkedIn app entitlement must be approved before enabling.'
+        : connected
+          ? has('w_member_social') ? 'Document upload and member document-post tools are registered; live entitlement must be verified in the LinkedIn developer app.' : 'Documents enabled but w_member_social was not granted.'
+          : 'Documents enabled; connect a LinkedIn member account with w_member_social first.',
+      requiredScope: 'w_member_social',
     },
     {
       capability: 'job-search',

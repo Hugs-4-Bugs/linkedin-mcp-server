@@ -35,6 +35,8 @@ export interface ToolContext {
   drafts?: import('../drafts/draftStore.js').SqlDraftStore | undefined;
   /** Media provider (issue #40) when LINKEDIN_MEDIA_ENABLED. */
   mediaProvider?: import('../auth/linkedin/mediaProvider.js').LinkedInMediaProvider | undefined;
+  /** Documents API adapter; only present when explicitly enabled with real LinkedIn OAuth. */
+  documentsProvider?: import('../auth/linkedin/documentsProvider.js').LinkedInDocumentsProvider | undefined;
   /**
    * Audit sink (M7 issues #12/#16): tool name + outcome, NEVER payloads or
    * arguments. Undefined in local stdio mode; SQL audit rows in remote

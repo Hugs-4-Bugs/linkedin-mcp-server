@@ -245,6 +245,36 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
     throw new ProviderError('http-status', `posts endpoint returned ${String(resp.status)} (outcome unknown)`, resp.status);
   }
 
+  /** Publish a member post with a ready document asset (official Posts API schema). */
+  async publishPostWithDocument(input: { accessToken: string; memberSub: string; text: string; documentUrn: string; title: string }): Promise<PublishResult> {
+    const body = JSON.stringify({
+      author: `urn:li:person:${input.memberSub}`,
+      commentary: input.text,
+      visibility: 'PUBLIC',
+      distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
+      content: { media: { title: input.title, id: input.documentUrn } },
+      lifecycleState: 'PUBLISHED',
+      isReshareDisabledByAuthor: false,
+    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => { controller.abort(); }, this.publishTimeoutMs);
+    let resp: Response;
+    try {
+      resp = await this.fetchImpl(LINKEDIN_POSTS_ENDPOINT, {
+        method: 'POST', redirect: 'error',
+        headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
+        body, signal: controller.signal,
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw new ProviderError('timeout', 'posts endpoint timed out (outcome unknown)');
+      throw new ProviderError('network', 'posts endpoint unreachable');
+    } finally { clearTimeout(timer); }
+    const postUrn = resp.headers.get('x-restli-id') ?? undefined;
+    if (resp.status === 201) return validatePublishResult({ confirmed: true, postUrn, status: 201 });
+    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `posts endpoint refused the write (${String(resp.status)})`, resp.status);
+    throw new ProviderError('http-status', `posts endpoint returned ${String(resp.status)} (outcome unknown)`, resp.status);
+  }
+
   async publishPost(input: PublishInput): Promise<PublishResult> {
     // Request body exactly per the documented schema for a text-only post.
     const body = JSON.stringify({
