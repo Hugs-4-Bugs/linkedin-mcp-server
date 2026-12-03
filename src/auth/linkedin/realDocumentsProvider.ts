@@ -10,7 +10,7 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
 
   private async request(url: string, init: RequestInit, label: string): Promise<Response> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => { controller.abort(); }, this.timeoutMs);
     try {
       return await this.fetchImpl(url, { ...init, signal: controller.signal });
     } catch (err) {
@@ -27,8 +27,8 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
       headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
       body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${input.memberSub}` } }),
     }, 'documents initializeUpload');
-    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents initializeUpload refused (${resp.status})`, resp.status);
-    if (resp.status >= 500) throw new ProviderError('http-status', `documents initializeUpload returned ${resp.status} (outcome unknown)`, resp.status);
+    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents initializeUpload refused (${String(resp.status)})`, resp.status);
+    if (resp.status >= 500) throw new ProviderError('http-status', `documents initializeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
     let body: { value?: { uploadUrl?: unknown; document?: unknown } };
     try { body = await resp.json() as { value?: { uploadUrl?: unknown; document?: unknown } }; } catch { throw new ProviderError('invalid-response', 'documents initializeUpload returned non-JSON'); }
     const uploadUrl = body.value?.uploadUrl;
@@ -40,10 +40,10 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
 
   async transfer(input: { uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void> {
     if (!validateUploadUrl(input.uploadUrl).allowed) throw new ProviderError('invalid-response', 'documents upload URL rejected by policy');
-    const resp = await this.request(input.uploadUrl, { method: 'PUT', redirect: 'error', headers: { 'content-type': input.mimeType }, body: input.data as unknown as ArrayBuffer }, 'documents transfer');
+    const resp = await this.request(input.uploadUrl, { method: 'PUT', redirect: 'error', headers: { 'content-type': input.mimeType }, body: input.data }, 'documents transfer');
     if (resp.status >= 200 && resp.status < 300) return;
-    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents transfer refused (${resp.status})`, resp.status);
-    throw new ProviderError('http-status', `documents transfer returned ${resp.status} (outcome unknown)`, resp.status);
+    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents transfer refused (${String(resp.status)})`, resp.status);
+    throw new ProviderError('http-status', `documents transfer returned ${String(resp.status)} (outcome unknown)`, resp.status);
   }
 
   async status(input: { accessToken: string; documentUrn: string }): Promise<DocumentStatus> {
@@ -52,8 +52,8 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
       method: 'GET', headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION },
     }, 'documents status');
     if (resp.status === 404) return 'UNAVAILABLE';
-    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents status refused (${resp.status})`, resp.status);
-    if (resp.status >= 500) throw new ProviderError('http-status', `documents status returned ${resp.status}`, resp.status);
+    if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents status refused (${String(resp.status)})`, resp.status);
+    if (resp.status >= 500) throw new ProviderError('http-status', `documents status returned ${String(resp.status)}`, resp.status);
     let body: { status?: unknown };
     try { body = await resp.json() as { status?: unknown }; } catch { throw new ProviderError('invalid-response', 'documents status returned non-JSON'); }
     const value = body.status;
