@@ -14,7 +14,7 @@ export const OUTREACH_PROSPECT_UPSERT_INPUT = z.object({
   website: z.url().max(2048),
   sourceUrl: z.url().max(2048),
   sourceName: z.string().trim().min(1).max(200),
-  retrievedAt: z.string().datetime({ offset: true }),
+  retrievedAt: z.iso.datetime({ offset: true }),
 }).strict();
 export const OUTREACH_PROSPECT_LIST_INPUT = z.object({
   stage: z.enum(PROSPECT_STAGES).optional(),
@@ -123,7 +123,7 @@ export async function outreachProspectUpdateTool(ctx: ToolContext, input: z.infe
   const s = store(ctx); if (s === undefined) return unavailable();
   try {
     const prospect = await s.updateProspect(ctx.tenant.tenantId, ctx.tenant.userId, input.id, {
-      stage: input.stage as ProspectStage, qualificationScore: input.qualificationScore,
+      stage: input.stage, qualificationScore: input.qualificationScore,
       notes: input.notes, nextFollowUpAt: input.nextFollowUpAt,
     }, new Date(ctx.now()).toISOString());
     return ok({ prospect });
@@ -146,7 +146,7 @@ export async function outreachDraftCreateTool(ctx: ToolContext, input: z.infer<t
 export async function outreachDraftTransitionTool(ctx: ToolContext, input: z.infer<typeof OUTREACH_DRAFT_TRANSITION_INPUT>): Promise<ToolResult> {
   const s = store(ctx); if (s === undefined) return unavailable();
   try {
-    const draft = await s.transitionDraft(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId, input.expectedVersion, input.nextStatus as OutreachDraftState, new Date(ctx.now()).toISOString());
+    const draft = await s.transitionDraft(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId, input.expectedVersion, input.nextStatus, new Date(ctx.now()).toISOString());
     return ok({ draft, note: draft.status === 'handed_off' ? 'Approved draft handed off for manual sending. No automated message was sent.' : 'Draft workflow state updated.' });
   } catch (err) { return handleError(err); }
 }

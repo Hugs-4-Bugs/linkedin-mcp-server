@@ -91,14 +91,14 @@ function validateProspect(input: ProspectInput): void {
 function prospectFromRow(r: ProspectRow): ProspectRecord {
   return {
     id: r.id, tenantId: r.tenant_id, userId: r.user_id, companyName: r.company_name, website: r.website,
-    stage: r.stage as ProspectStage, qualificationScore: r.qualification_score === null ? null : Number(r.qualification_score),
+    stage: r.stage as ProspectStage, qualificationScore: r.qualification_score === null ? null : r.qualification_score,
     notes: r.notes, nextFollowUpAt: r.next_follow_up_at, sourceUrl: r.source_url, sourceName: r.source_name,
     retrievedAt: r.retrieved_at, createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
 function draftFromRow(r: DraftRow): OutreachDraftRecord {
   return { id: r.id, prospectId: r.prospect_id, channel: r.channel as OutreachChannel, subject: r.subject,
-    body: r.body, status: r.status as OutreachDraftState, version: Number(r.version),
+    body: r.body, status: r.status as OutreachDraftState, version: r.version,
     createdAt: r.created_at, updatedAt: r.updated_at };
 }
 
@@ -227,7 +227,7 @@ export class SqlOutreachStore {
     const allowed: Record<OutreachDraftState, OutreachDraftState[]> = {
       draft: ['reviewed'], reviewed: ['approved'], approved: ['handed_off'], handed_off: [],
     };
-    if (!allowed[current.status as OutreachDraftState]?.includes(next)) {
+    if (!allowed[current.status as OutreachDraftState].includes(next)) {
       throw new OutreachError('Invalid draft transition; review and approval are required before manual handoff.', 'conflict');
     }
     return this.exec.with(async (tx) => {

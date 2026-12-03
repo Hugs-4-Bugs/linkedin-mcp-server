@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
-import { SqlOutreachStore, OutreachError } from '../../src/outreach/outreachStore.js';
+import { SqlOutreachStore } from '../../src/outreach/outreachStore.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'lkm-outreach-'));
 let exec: SqliteExecutor;
