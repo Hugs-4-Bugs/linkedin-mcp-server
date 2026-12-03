@@ -659,6 +659,106 @@ export const MIGRATIONS: readonly Migration[] = [
     sqlite: [`UPDATE oauth_states SET code_verifier = NULL WHERE code_verifier IS NOT NULL`],
   },
 
+
+  // Migration 14: tenant/user-owned prospect pipeline, manual outreach
+  // drafts and append-only workflow events. No message is sent by this schema.
+  {
+    id: 14,
+    name: 'prospect outreach workflow',
+    postgres: [
+      `CREATE TABLE IF NOT EXISTS outreach_prospects (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        company_name TEXT NOT NULL,
+        website TEXT NOT NULL,
+        domain_hash TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        retrieved_at TIMESTAMPTZ NOT NULL,
+        qualification_score INTEGER,
+        stage TEXT NOT NULL DEFAULT 'discovered',
+        notes TEXT NOT NULL DEFAULT '',
+        next_follow_up_at TIMESTAMPTZ,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE (tenant_id, user_id, domain_hash)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_prospects_owner_stage ON outreach_prospects(tenant_id, user_id, stage, updated_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_prospects_followup ON outreach_prospects(tenant_id, user_id, next_follow_up_at)`,
+      `CREATE TABLE IF NOT EXISTS outreach_drafts (
+        id TEXT PRIMARY KEY,
+        prospect_id TEXT NOT NULL REFERENCES outreach_prospects(id) ON DELETE CASCADE,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        subject TEXT,
+        body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_drafts_owner ON outreach_drafts(tenant_id, user_id, prospect_id, created_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS outreach_events (
+        id TEXT PRIMARY KEY,
+        prospect_id TEXT NOT NULL REFERENCES outreach_prospects(id) ON DELETE CASCADE,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '{}',
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_events_owner ON outreach_events(tenant_id, user_id, prospect_id, created_at DESC)`,
+    ],
+    sqlite: [
+      `CREATE TABLE IF NOT EXISTS outreach_prospects (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        company_name TEXT NOT NULL,
+        website TEXT NOT NULL,
+        domain_hash TEXT NOT NULL,
+        source_url TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        retrieved_at TEXT NOT NULL,
+        qualification_score INTEGER,
+        stage TEXT NOT NULL DEFAULT 'discovered',
+        notes TEXT NOT NULL DEFAULT '',
+        next_follow_up_at TEXT,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+        UNIQUE (tenant_id, user_id, domain_hash)
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_prospects_owner_stage ON outreach_prospects(tenant_id, user_id, stage, updated_at DESC)`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_prospects_followup ON outreach_prospects(tenant_id, user_id, next_follow_up_at)`,
+      `CREATE TABLE IF NOT EXISTS outreach_drafts (
+        id TEXT PRIMARY KEY,
+        prospect_id TEXT NOT NULL REFERENCES outreach_prospects(id) ON DELETE CASCADE,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        channel TEXT NOT NULL,
+        subject TEXT,
+        body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        version INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_drafts_owner ON outreach_drafts(tenant_id, user_id, prospect_id, created_at DESC)`,
+      `CREATE TABLE IF NOT EXISTS outreach_events (
+        id TEXT PRIMARY KEY,
+        prospect_id TEXT NOT NULL REFERENCES outreach_prospects(id) ON DELETE CASCADE,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_outreach_events_owner ON outreach_events(tenant_id, user_id, prospect_id, created_at DESC)`,
+    ],
+  },
+
 ];
 
 /** Apply all pending migrations idempotently. */
