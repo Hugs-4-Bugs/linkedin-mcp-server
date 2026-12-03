@@ -100,7 +100,7 @@ describe('durable scheduling store', () => {
     expect(c.claimed).toBe(true); // third REAL execution is granted
     expect(c.post?.attempts).toBe(3);
     // A failing execution at attempts=3 terminal-fails via markFailed:
-    await store.markFailed(row.id, 'publish refused', false, Date.now());
+    await store.markFailed(row.id, 'publish refused', false, Date.now(), c.post?.leaseGeneration);
     const rows = await store.list('t4');
     expect(rows[0]?.status).toBe('failed');
     expect(rows[0]?.lastError).toBe('publish refused');
