@@ -173,6 +173,35 @@ describe('scheduling MCP tool layer', () => {
     expect(() => UpdateScheduledPostInputSchema.parse({ id: 'x', text: 'updated', runAtIso: '2030-01-02T09:30:00Z', confirm: false })).toThrow();
   });
 
+  it('DST fall-back repeated wall-clock times remain distinct because explicit offsets define the instant', () => {
+    const beforeFallback = UpdateScheduledPostInputSchema.parse({
+      id: 'dst-before', text: 'before fallback', runAtIso: '2026-11-01T01:30:00-04:00', confirm: true,
+    });
+    const afterFallback = UpdateScheduledPostInputSchema.parse({
+      id: 'dst-after', text: 'after fallback', runAtIso: '2026-11-01T01:30:00-05:00', confirm: true,
+    });
+    expect(Date.parse(afterFallback.runAtIso) - Date.parse(beforeFallback.runAtIso)).toBe(60 * 60 * 1000);
+    // An ambiguous local wall-clock timestamp without an offset is rejected.
+    expect(() => UpdateScheduledPostInputSchema.parse({
+      id: 'dst-ambiguous', text: 'ambiguous', runAtIso: '2026-11-01T01:30:00', confirm: true,
+    })).toThrow();
+  });
+
+  it('DST spring-forward instants are accepted only with an explicit offset and persist as UTC instants', async () => {
+    const store2 = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
+    const row = await store2.insert({ tenantId: 'dst-tenant', postText: 'spring before', runAtMs: Date.parse('2026-03-08T01:30:00-05:00') });
+    const input = { id: row.id, text: 'spring after', runAtIso: '2026-03-08T03:30:00-04:00', confirm: true } as const;
+    const result = await updateScheduledPostTool(
+      { ...ctx, tenant: { tenantId: 'dst-tenant', userId: 'dst-tenant' } },
+      input,
+      store2,
+      () => Date.parse('2026-03-07T00:00:00Z'),
+    );
+    expect(result.isError).not.toBe(true);
+    const saved = (await store2.list('dst-tenant')).find(x => x.id === row.id);
+    expect(saved?.runAt).toBe('2026-03-08T07:30:00.000Z');
+  });
+
   it('scheduled edit tool updates the owner row and refuses non-editable records', async () => {
     const store2 = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
     const row = await store2.insert({ tenantId: 'tool-tenant', postText: 'before edit', runAtMs: Date.now() + 600_000 });
