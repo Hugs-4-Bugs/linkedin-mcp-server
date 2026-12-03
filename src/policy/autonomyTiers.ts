@@ -138,6 +138,14 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   linkedin_metric_delete: 'B',
   linkedin_metric_aggregate: 'A',
   linkedin_metric_summary: 'A',
+  linkedin_outreach_prospect_upsert: 'B',
+  linkedin_outreach_prospect_list: 'A',
+  linkedin_outreach_prospect_update: 'B',
+  linkedin_outreach_followups_due: 'A',
+  linkedin_outreach_draft_create: 'B',
+  linkedin_outreach_draft_transition: 'B',
+  linkedin_outreach_record_outcome: 'B',
+  linkedin_outreach_events: 'A',
 };
 
 export interface TierDecision {

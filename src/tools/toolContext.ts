@@ -46,6 +46,8 @@ export interface ToolContext {
   auditSink?: ((tool: string, outcome: 'ok' | 'error') => Promise<void>) | undefined;
   /** Job store (issue #42) when persistence is active. */
   jobs?: import('../jobs/jobStore.js').SqlJobStore | undefined;
+  /** Prospect and manual outreach workflow store (issue #59). */
+  outreach?: import('../outreach/outreachStore.js').SqlOutreachStore | undefined;
   /** Research framework (issue #42): adapter registry + config. */
   research?: import('../research/adapters.js').ResearchRuntime | undefined;
   /** Messaging registry (issue #43): truthful capability seam. */
