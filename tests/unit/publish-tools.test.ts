@@ -224,13 +224,13 @@ describe('linkedin_publish_post — outcomes', () => {
     const r = await publishPostTool(rig.ctxFor(LOCAL_DEV_TENANT), { text: 'x1', confirm: true });
     expect(bodyOf(r).code).toBe('ambiguous');
   });
-  it('invalid URN in 201 → invalid-response (boundary validation catches it)', async () => {
+  it('invalid URN in 201 → ambiguous (LinkedIn may have created the post)', async () => {
     const rig = makeRig({ mode: 'bad-urn' });
     await connect(rig);
     const r = await publishPostTool(rig.ctxFor(LOCAL_DEV_TENANT), { text: 'bad urn', confirm: true });
     const body = bodyOf(r);
     expect(r.isError).toBe(true);
-    expect(body.code).toBe('provider-invalid-response');
+    expect(body.code).toBe('ambiguous');
   });
   it('identical content within the window → duplicate-recent-identical', async () => {
     const rig = makeRig({ mode: 'success' });
