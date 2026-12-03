@@ -99,6 +99,8 @@ describe('durable scheduling store', () => {
     const c = await store.claimDue(Date.now(), 't4');
     expect(c.claimed).toBe(true); // third REAL execution is granted
     expect(c.post?.attempts).toBe(3);
+    // Cross the atomic publication boundary before recording the provider result.
+    expect(await store.beginPublication(row.id, c.post?.leaseGeneration ?? 0)).toBe(true);
     // A failing execution at attempts=3 terminal-fails via markFailed:
     await store.markFailed(row.id, 'publish refused', false, Date.now(), c.post?.leaseGeneration);
     const rows = await store.list('t4');
