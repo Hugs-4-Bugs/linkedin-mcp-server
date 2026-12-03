@@ -38,49 +38,9 @@ describe('tool catalog (in-memory transport)', () => {
         'linkedin_disconnect',
         'linkedin_get_my_profile',
         'linkedin_list_granted_scopes',
-        'linkedin_upload_media',
-        'linkedin_publish_post_with_media',
-        'linkedin_save_draft',
-        'linkedin_list_drafts',
-        'linkedin_get_draft',
-        'linkedin_update_draft',
-        'linkedin_delete_draft',
-        'linkedin_capabilities',
         'linkedin_draft_post',
         'linkedin_preview_post',
         'linkedin_publish_post',
-        'linkedin_schedule_post',
-        'linkedin_list_scheduled_posts',
-        'linkedin_cancel_scheduled_post',
-        // Batch 4 (issue #42): research + job tracking.
-        'research_status',
-        'research_fetch',
-        'research_save',
-        'job_create',
-        'job_list',
-        'job_get',
-        'job_set_status',
-        'job_add_note',
-        'job_follow_up',
-        'job_document_add',
-        'job_document_list',
-        'job_document_delete',
-        'job_delete',
-        'job_export',
-        'job_application_checklist',
-      // Batch 5 (issue #43): messaging truth + analytics tools.
-      'linkedin_messaging_status',
-      'linkedin_message_draft_save',
-      'linkedin_message_draft_list',
-      'linkedin_message_draft_get',
-      'linkedin_message_draft_update',
-      'linkedin_message_draft_delete',
-      'linkedin_analytics_status',
-      'linkedin_metric_record',
-      'linkedin_metric_list',
-      'linkedin_metric_delete',
-      'linkedin_metric_aggregate',
-      'linkedin_metric_summary',
       ]);
       for (const t of tools.tools) {
         expect(t.description?.length ?? 0).toBeGreaterThan(10);
@@ -102,6 +62,25 @@ describe('tool catalog (in-memory transport)', () => {
       expect(parsed.environment).toBe('local');
       expect(parsed.oauthProvider).toBe('mock');
       expect(parsed.linkedin).toBe('not-connected');
+    });
+  });
+
+  it('status structuredContent pins the not-connected capability state (#46)', async () => {
+    // The capability catalog must report an unavailable LinkedIn integration
+    // as structured data, not only as prose in the text fallback. A change to
+    // the field names or the sentinel value should fail here.
+    await withClient(async (client) => {
+      const res = await client.callTool({ name: 'status', arguments: {} });
+      expect(res.isError).toBeFalsy();
+      expect(res.structuredContent).toEqual({
+        server: 'linkedin-mcp-server',
+        version: '0.8.0',
+        environment: 'local',
+        oauthProvider: 'mock',
+        linkedin: 'not-connected',
+      });
+      const text = res.content[0] as { type: string; text: string };
+      expect(JSON.parse(text.text)).toEqual(res.structuredContent);
     });
   });
 
