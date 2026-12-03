@@ -25,7 +25,7 @@ export const OUTREACH_PROSPECT_UPDATE_INPUT = z.object({
   stage: z.enum(PROSPECT_STAGES),
   qualificationScore: z.number().int().min(0).max(100).nullable(),
   notes: z.string().max(4000),
-  nextFollowUpAt: z.string().datetime({ offset: true }).nullable(),
+  nextFollowUpAt: z.iso.datetime({ offset: true }).nullable(),
 }).strict();
 export const OUTREACH_DRAFT_CREATE_INPUT = z.object({
   prospectId: z.string().min(1).max(64),

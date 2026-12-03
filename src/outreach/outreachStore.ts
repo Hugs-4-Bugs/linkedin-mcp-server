@@ -91,7 +91,7 @@ function validateProspect(input: ProspectInput): void {
 function prospectFromRow(r: ProspectRow): ProspectRecord {
   return {
     id: r.id, tenantId: r.tenant_id, userId: r.user_id, companyName: r.company_name, website: r.website,
-    stage: r.stage as ProspectStage, qualificationScore: r.qualification_score === null ? null : r.qualification_score,
+    stage: r.stage as ProspectStage, qualificationScore: r.qualification_score ?? null,
     notes: r.notes, nextFollowUpAt: r.next_follow_up_at, sourceUrl: r.source_url, sourceName: r.source_name,
     retrievedAt: r.retrieved_at, createdAt: r.created_at, updatedAt: r.updated_at,
   };
