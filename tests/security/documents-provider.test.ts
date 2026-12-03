@@ -31,6 +31,6 @@ describe('LinkedIn Documents API provider safety', () => {
     const call = fetcher.mock.calls[0];
     expect(call?.[0]).toBe('https://dms-uploads.linkedin.com/upload/signed');
     expect(call?.[1]?.redirect).toBe('error');
-    expect(new Headers(call?.[1]?.headers).get('authorization')).toBe('Bearer secret');
+    expect(call?.[1]?.headers).toEqual({ authorization: 'Bearer secret', 'content-type': 'application/pdf' });
   });
 });
