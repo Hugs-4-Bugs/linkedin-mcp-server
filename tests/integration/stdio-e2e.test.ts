@@ -46,6 +46,7 @@ describe('stdio transport E2E (child process)', () => {
       'linkedin_preview_post',
       'linkedin_publish_post',
       'linkedin_schedule_post',
+      'linkedin_update_scheduled_post',
       'linkedin_list_scheduled_posts',
       'linkedin_cancel_scheduled_post',
       // Batch 4 (issue #42): research + job tools.
