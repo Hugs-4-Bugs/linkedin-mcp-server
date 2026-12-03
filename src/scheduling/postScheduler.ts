@@ -34,6 +34,7 @@ export interface PublishOutcome {
   readonly published: boolean;
   readonly postUrn?: string | undefined;
   readonly error?: string | undefined;
+  readonly ambiguous?: boolean | undefined;
 }
 
 export interface SchedulerOptions {
@@ -82,15 +83,15 @@ export function toolExecutor(
       // (not-connected, expired, duplicate, budget, entitlement). Those
       // are NOT retryable — the tool layer already decided.
       const text = result.content[0]?.text ?? '{}';
-      let payload: { published?: boolean; postUrn?: string } = {};
-      try { payload = JSON.parse(text) as { published?: boolean; postUrn?: string }; } catch { /* non-JSON error text */ }
+      let payload: { published?: boolean; postUrn?: string; code?: string } = {};
+      try { payload = JSON.parse(text) as { published?: boolean; postUrn?: string; code?: string }; } catch { /* non-JSON error text */ }
       const outcome: PublishOutcome = result.isError === true
-        ? { published: false, error: text.slice(0, 200) }
+        ? { published: false, ambiguous: payload.code === 'ambiguous', error: text.slice(0, 200) }
         : { published: payload.published === true, postUrn: payload.postUrn };
       return outcome;
     } catch (err) {
       // Thrown = unexpected infrastructure error: retryable (bounded).
-      const outcome: PublishOutcome = { published: false, error: err instanceof Error ? err.message : String(err) };
+      const outcome: PublishOutcome = { published: false, ambiguous: true, error: err instanceof Error ? err.message : String(err) };
       return outcome;
     }
   };
@@ -230,12 +231,13 @@ export class PostScheduler {
       // retryable (bounded) as before.
       const message = err instanceof Error ? err.message : String(err);
       const timedOut = err instanceof Error && err.message === 'scheduled execution timed out';
-      retryable = !timedOut;
+      retryable = false;
       outcome = {
         published: false,
+        ambiguous: true,
         error: timedOut
           ? 'execution timed out after the provider may have accepted the post; outcome unknown, not retried (verify manually)'
-          : message,
+          : `scheduled executor failed after publication began; outcome unknown, not retried: ${message}`,
       } satisfies PublishOutcome;
     }
     if (outcome.published) {
@@ -258,15 +260,20 @@ export class PostScheduler {
       return;
     }
     try {
-      await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now(), leaseGeneration);
+      if (outcome.ambiguous === true) {
+        const marked = await this.store.markAmbiguous(id, outcome.error ?? 'provider outcome unknown; verify manually', leaseGeneration);
+        if (!marked) log.warn('markAmbiguous discarded: lease lost or state already transitioned', { id, tenant: tenantId });
+      } else {
+        await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now(), leaseGeneration);
+      }
     } catch (err) {
-      // Issue #25: failure-marking failures are logged; the row stays
-      // 'publishing'; recovery will mark the outcome ambiguous, never retry it.
-      log.error('markFailed failed (row left for restart recovery)', {
+      // A failed state write leaves the row in 'publishing'; restart
+      // recovery will conservatively mark it ambiguous, never requeue it.
+      log.error('scheduled result persistence failed; restart recovery will reconcile', {
         id, tenant: tenantId, error: err instanceof Error ? err.message : String(err),
       });
     }
-    log.warn('scheduled post not published', { id, tenant: tenantId, retryable, error: outcome.error?.slice(0, 120) });
+    log.warn('scheduled post not published', { id, tenant: tenantId, retryable, ambiguous: outcome.ambiguous === true, error: outcome.error?.slice(0, 120) });
   }
 }
 
