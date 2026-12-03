@@ -154,6 +154,21 @@ describe('scheduling MCP tool layer', () => {
     expect(SchedulePostInputSchema.parse({ text: 'x', runInMinutes: 5, confirm: true })).toBeTruthy();
   });
 
+  it('absolute schedule timestamps require an explicit timezone and exactly one scheduling mode', () => {
+    expect(SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T09:30:00+05:30', confirm: true })).toBeTruthy();
+    expect(SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T04:00:00Z', confirm: true })).toBeTruthy();
+    expect(() => SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T09:30:00', confirm: true })).toThrow();
+    expect(() => SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T09:30:00Z', runInMinutes: 5, confirm: true })).toThrow();
+  });
+
+  it('absolute schedule timestamp is converted to one unambiguous UTC instant', async () => {
+    const store2 = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
+    const r = await schedulePostTool(ctx, { text: 'explicit timezone', runAtIso: '2030-01-02T09:30:00+05:30', confirm: true }, store2, () => Date.parse('2030-01-01T00:00:00Z'));
+    expect(r.isError).not.toBe(true);
+    const payload = JSON.parse(r.content[0]?.text ?? '{}') as { runAtIso?: string };
+    expect(payload.runAtIso).toBe('2030-01-02T04:00:00.000Z');
+  });
+
   it('schedule refuses without persistence (no fake durability)', async () => {
     const r = await schedulePostTool(ctx, { text: 'hello world', runInMinutes: 5, confirm: true }, undefined, () => Date.now());
     expect(r.isError).toBe(true);
