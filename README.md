@@ -34,7 +34,7 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Area | Current implementation |
 |---|---|
 | MCP transports | stdio and Streamable HTTP |
-| LinkedIn OAuth | OAuth 2.0 authorization-code flow (3-legged OAuth) |
+| LinkedIn OAuth | Standard OAuth 2.0 three-legged authorization-code flow (no PKCE for current self-serve access; CSRF state retained) |
 | OAuth state | Random, expiring, single-use, tenant-bound state |
 | Connection lifecycle | Connect, status, disconnect |
 | Profile | Authenticated member OIDC userinfo, strict validation/field allowlist |
@@ -465,7 +465,7 @@ Follow-up adversarial audit + remediation merged to `develop`:
 - **Autonomy tiers** are enforced at tool dispatch — unclassified tools fail closed; tier-C tools require explicit `confirm: true`.
 - **Cancel/claim race** closed (cancelled posts can no longer publish); scheduler ticks are crash-safe; execution watchdog bounds each fire.
 - **Webhook dedupe** derives from signed content (unauthenticated header no longer trusted); `engines` floor corrected to `>=22.5.0`.
-- **PKCE (S256)** in the OAuth flow; per-client rate limiting is proxy-aware via `HTTP_TRUSTED_PROXY`; username-enumeration timing equalized; publish-ledger budget-exhaustion no longer strands content as 'in-flight'.
+- **LinkedIn OAuth:** standard three-legged authorization-code flow with single-use tenant-bound CSRF state; no LinkedIn PKCE parameters for current self-serve access. **MCP client OAuth:** the separate ChatGPT/remote-MCP authorization server uses OAuth 2.1 with PKCE S256. Per-client rate limiting is proxy-aware via `HTTP_TRUSTED_PROXY`; username-enumeration timing equalized; publish-ledger budget-exhaustion no longer strands content as 'in-flight'.
 - Full suite: **420 tests / 36 files** green on clean build; typecheck/lint/build/secret scan clean.
 
 Test command and environment: `npm ci && npm run build && npx vitest run` on Node 24.
