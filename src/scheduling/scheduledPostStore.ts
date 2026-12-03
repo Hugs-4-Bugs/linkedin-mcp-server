@@ -25,7 +25,7 @@ import { createLogger } from '../observability/logger.js';
 const log = createLogger('scheduling:store');
 import type { SqlExecutor } from '../storage/sqlExecutor.js';
 
-export type ScheduledPostStatus = 'scheduled' | 'running' | 'published' | 'failed' | 'cancelled';
+export type ScheduledPostStatus = 'scheduled' | 'running' | 'publishing' | 'published' | 'failed' | 'ambiguous' | 'cancelled';
 
 export interface ScheduledPost {
   readonly id: string;
@@ -180,6 +180,22 @@ export class SqlScheduledPostStore {
   }
 
   /**
+   * Atomically cross the publication boundary. Cancellation and recovery
+   * can supersede a worker only while it is still 'running'. Once this
+   * transition wins, cancellation cannot claim success and a crash is
+   * recovered as 'ambiguous' rather than blindly re-published.
+   */
+  async beginPublication(id: string, leaseGeneration: number): Promise<boolean> {
+    if (!Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) return false;
+    const affected = await this.exec.execute({
+      sql: `UPDATE scheduled_posts SET status = 'publishing', updated_at = ${this.nowFn()}
+            WHERE id = $1 AND status = 'running' AND lease_generation = $2`,
+      params: [id, leaseGeneration],
+    });
+    return affected === 1;
+  }
+
+  /**
    * Mark a claimed post successfully published.
    * Issue #24 (cancel/claim race): guarded by status='running' and
    * returns false when the row was cancelled mid-execution — the caller
@@ -200,7 +216,7 @@ export class SqlScheduledPostStore {
     const params: unknown[] = [postUrn, id, leaseGeneration];
     const affected = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'published', post_urn = $1, updated_at = ${this.nowFn()}
-            WHERE id = $2 AND status = 'running'${fence}`,
+            WHERE id = $2 AND status = 'publishing'${fence}`,
       params,
     });
     return affected === 1;
@@ -224,7 +240,7 @@ export class SqlScheduledPostStore {
       const fence = ' AND lease_generation = $4';
       const affected = await this.exec.execute({
         sql: `UPDATE scheduled_posts SET status = 'scheduled', last_error = $1, run_at = $2, updated_at = ${this.nowFn()}
-              WHERE id = $3 AND status = 'running'${fence}`,
+              WHERE id = $3 AND status = 'publishing'${fence}`,
         params,
       });
       if (affected === 0) {
@@ -238,7 +254,7 @@ export class SqlScheduledPostStore {
     const fenceT = ' AND lease_generation = $3';
     const affectedT = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'failed', last_error = $1, updated_at = ${this.nowFn()}
-            WHERE id = $2 AND status = 'running'${fenceT}`,
+            WHERE id = $2 AND status = 'publishing'${fenceT}`,
       params: paramsT,
     });
     if (affectedT === 0) {
@@ -290,7 +306,8 @@ export class SqlScheduledPostStore {
       ? `now() - interval '${leaseSeconds} seconds'`
       : `datetime('now', '-${leaseSeconds} seconds')`;
     const rows = await this.exec.query({
-      sql: `SELECT id, attempts, lease_generation FROM scheduled_posts WHERE status = 'running' AND updated_at < ${staleCutoff}`,
+      sql: `SELECT id, attempts, lease_generation, status FROM scheduled_posts
+            WHERE status IN ('running', 'publishing') AND updated_at < ${staleCutoff}`,
       params: [],
     });
     let recovered = 0;
@@ -299,30 +316,25 @@ export class SqlScheduledPostStore {
       const attempts = Number(r.attempts ?? 0);
       const gen: unknown = r.lease_generation;
       const genLock = typeof gen === 'number' && Number.isInteger(gen) ? gen : 0;
-      // Each mutation is a SINGLE conditional UPDATE carrying the FULL
-      // eligibility guard: still 'running', still stale, same attempts
-      // count AND same lease_generation as selected — and it BUMPS the
-      // generation, so the crashed worker that held the old generation
-      // can never write afterwards. Anything that landed between SELECT
-      // and UPDATE (cancellation, re-claim, renewal, another recovery
-      // worker) makes this affect 0 rows — and the count below only
-      // increments on REAL mutations (#44 §6.1/§6.2; P0 §2.1).
-      const attemptsLock = String(attempts);
+      const status = r.status === 'publishing' ? 'publishing' : 'running';
+      // A worker that crashed before crossing the publication boundary
+      // is safe to requeue. A worker that crashed after the boundary may
+      // have been accepted by LinkedIn; it becomes terminally ambiguous
+      // and is never retried automatically.
+      const nextStatus = status === 'publishing'
+        ? 'ambiguous'
+        : attempts >= this.opts.maxAttempts ? 'failed' : 'scheduled';
+      const error = status === 'publishing'
+        ? 'publication interrupted after submission may have started; outcome unknown, verify manually; not retried'
+        : 'interrupted (crash recovery)';
       const affected = await this.exec.execute({
-        sql: attempts >= this.opts.maxAttempts
-          ? `UPDATE scheduled_posts SET status = 'failed', last_error = 'interrupted (crash recovery)',
+        sql: `UPDATE scheduled_posts SET status = $1, last_error = $2,
                   lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
-              WHERE id = $1 AND status = 'running' AND updated_at < ${staleCutoff}
-                AND attempts = $2 AND lease_generation = $3`
-          : `UPDATE scheduled_posts SET status = 'scheduled', last_error = 'interrupted (crash recovery)',
-                  lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
-              WHERE id = $1 AND status = 'running' AND updated_at < ${staleCutoff}
-                AND attempts = $2 AND lease_generation = $3`,
-        params: [id, attemptsLock, genLock],
+              WHERE id = $3 AND status = $4 AND updated_at < ${staleCutoff}
+                AND attempts = $5 AND lease_generation = $6`,
+        params: [nextStatus, error, id, status, String(attempts), genLock],
       });
-      if (affected === 1) {
-        recovered += 1; // truthful count: only successful mutations
-      }
+      if (affected === 1) recovered += 1;
     }
     return recovered;
   }
