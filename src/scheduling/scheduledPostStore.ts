@@ -196,10 +196,9 @@ export class SqlScheduledPostStore {
   }
 
   /**
-   * Mark a claimed post successfully published.
-   * Issue #24 (cancel/claim race): guarded by status='running' and
-   * returns false when the row was cancelled mid-execution — the caller
-   * keeps the cancelled state instead of silently overwriting it.
+   * Mark a post published after beginPublication() atomically moved it
+   * from 'running' to the non-cancellable 'publishing' phase. The update
+   * remains guarded by the exact lease generation.
    */
   async markPublished(id: string, postUrn: string, leaseGeneration?: number): Promise<boolean> {
     if (leaseGeneration === undefined || !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
@@ -262,12 +261,11 @@ export class SqlScheduledPostStore {
     }
   }
 
-  /** User cancellation — allowed only while not yet executed. */
+  /** User cancellation — allowed before beginPublication(), never once a provider write may be in flight. */
   async cancel(id: string, tenantId: string): Promise<boolean> {
-    // Generation bump included: cancelling a 'running' row permanently
-    // invalidates the executing worker's lease — even its in-flight
-    // post-claim mutations now match 0 rows (§2.1: cancellation must
-    // invalidate the authority of the previous worker).
+    // Cancellation and beginPublication() race on the same status predicate:
+    // exactly one can win. After 'publishing' starts, cancellation is refused
+    // because the external provider request may already be in flight.
     const affected = await this.exec.execute({
       sql: `UPDATE scheduled_posts SET status = 'cancelled', lease_generation = lease_generation + 1, updated_at = ${this.nowFn()}
             WHERE id = $1 AND tenant_id = $2 AND status IN ('scheduled', 'running')`,
@@ -295,8 +293,8 @@ export class SqlScheduledPostStore {
     }));
   }
 
-  /** Recover rows stuck in 'running' (crashed worker): re-schedule if
-   * attempts remain, else terminal-fail. Called at startup. */
+  /** Recover stale 'running' rows (safe to requeue) and 'publishing' rows
+   * (ambiguous provider outcome; terminal, never requeued). Called at startup. */
   async recoverInterrupted(leaseMs = 300_000): Promise<number> {
     // Multi-instance safety (#41 §4.4): only rows whose updated_at predates
     // the lease horizon are reclaimed — a live worker's FRESH 'running'
