@@ -47,7 +47,7 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Remote auth | SQL-backed session/API-token auth, tenant context, CSRF protections |
 | Security | Redacting structured logs, policy authorization, bounded request bodies, rate limits, security headers, retention sweeper, audit events |
 | Ops | Liveness/readiness endpoints, Prometheus-style metrics, runbook |
-| Durable scheduling | SQL-backed scheduled posts with monotonic lease-generation fencing (SQLite/PostgreSQL) |
+| Durable scheduling | SQL-backed scheduled posts with monotonic lease-generation fencing and atomic non-cancellable publication boundary; interrupted in-flight writes become ambiguous and are never blindly retried (SQLite/PostgreSQL) |
 | Drafts | Persistent, versioned, user-owned drafts with keyset pagination and retention |
 | Media publishing | Official LinkedIn images API pipeline, config-gated fail-closed (requires LinkedIn app media access) |
 | External research (Batch 4) | Modular adapters: permitted public web fetch (SSRF-guarded, allowlisted origins, no redirects) + user-supplied records with provenance; config-gated, OFF by default |
