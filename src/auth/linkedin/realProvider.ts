@@ -216,6 +216,8 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
     try {
       resp = await this.fetchImpl(LINKEDIN_POSTS_ENDPOINT, {
         method: 'POST',
+        // Writes must never be replayed to a redirect target.
+        redirect: 'error',
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           'x-restli-protocol-version': '2.0.0',
@@ -265,6 +267,8 @@ export class LinkedInRealProvider implements LinkedInOAuthProvider {
     try {
       resp = await this.fetchImpl(LINKEDIN_POSTS_ENDPOINT, {
         method: 'POST',
+        // Writes must never be replayed to a redirect target.
+        redirect: 'error',
         headers: {
           authorization: `Bearer ${input.accessToken}`,
           'x-restli-protocol-version': '2.0.0',

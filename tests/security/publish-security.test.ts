@@ -242,6 +242,25 @@ describe('real provider security (injected fetch, no network)', () => {
     // Not in URL, not in body, exactly one header occurrence
     expect(call.url).not.toContain('secret-token-abc');
     expect(call.init.body as string).not.toContain('secret-token-abc');
+    expect(call.init.redirect).toBe('error');
+  });
+
+  it('media publishing also refuses redirects instead of following a write to another target', async () => {
+    const seen: RequestInit[] = [];
+    const fetchImpl = (async (_url: string | URL, init: RequestInit) => {
+      seen.push(init);
+      await Promise.resolve();
+      return new Response(null, { status: 201, headers: { 'x-restli-id': 'urn:li:share:456' } });
+    }) as unknown as typeof fetch;
+    const provider = new LinkedInRealProvider(fetchImpl);
+    await provider.publishPostWithMedia({
+      accessToken: 'media-token',
+      memberSub: 'member-sub',
+      text: 'Media post',
+      mediaUrn: 'urn:li:digitalmediaAsset:123',
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.redirect).toBe('error');
   });
 
   it('429 response surfaces status; body never echoed', async () => {
