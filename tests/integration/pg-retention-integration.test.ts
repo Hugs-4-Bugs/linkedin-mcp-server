@@ -34,7 +34,9 @@ describe('retention sweeper on PostgreSQL', () => {
       { tenantId: 'pg-retention', userId: 'pg-retention', text: 'fresh' },
       '2026-12-02T23:59:59.500Z',
     );
-    const sweeper = new RetentionSweeper(exec!, { draftRetentionMs: 1000 });
+    const activeExec = exec;
+    if (activeExec === undefined) throw new Error('PostgreSQL executor was not initialized.');
+    const sweeper = new RetentionSweeper(activeExec, { draftRetentionMs: 1000 });
     const report = await sweeper.sweep(Date.parse('2026-12-03T00:00:00.000Z'));
     expect(report.deleted.drafts).toBe(1);
     await expect(store.get('pg-retention', 'pg-retention', old.id)).rejects.toMatchObject({ code: 'not-found' });
