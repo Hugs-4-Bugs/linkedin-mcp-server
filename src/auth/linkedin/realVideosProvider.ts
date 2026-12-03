@@ -1,0 +1,103 @@
+/** Dedicated LinkedIn Videos API multipart lifecycle. */
+import { z } from 'zod';
+import { validateUploadUrl } from './mediaProvider.js';
+import { ProviderError } from './provider.js';
+import { LINKEDIN_API_VERSION } from './realProvider.js';
+
+export const LINKEDIN_VIDEOS_ENDPOINT = 'https://api.linkedin.com/rest/videos';
+export const VIDEO_MIN_BYTES = 75 * 1024;
+export const VIDEO_MAX_BYTES = 10 * 1024 * 1024;
+export const VIDEO_PART_BYTES = 4 * 1024 * 1024;
+export const VIDEO_URN_PATTERN = /^urn:li:video:[A-Za-z0-9_-]+$/;
+
+export const VideoUploadInputSchema = z.object({
+  mimeType: z.literal('video/mp4'),
+  sizeBytes: z.number().int().min(VIDEO_MIN_BYTES).max(VIDEO_MAX_BYTES),
+  dataBase64: z.string().min(4).max(Math.ceil(VIDEO_MAX_BYTES * 4 / 3) + 8),
+  title: z.string().trim().min(1).max(200),
+}).strict();
+
+export interface VideoUploadInstruction { uploadUrl: string; firstByte: number; lastByte: number; }
+export interface VideoUploadInit { videoUrn: string; uploadToken: string; instructions: VideoUploadInstruction[]; }
+export type VideoStatus = 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PROCESSING_FAILED' | 'UNAVAILABLE';
+
+export class LinkedInRealVideosProvider {
+  constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000) {}
+
+  private async request(url: string, init: RequestInit, label: string): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => { controller.abort(); }, this.timeoutMs);
+    try { return await this.fetchImpl(url, { ...init, signal: controller.signal }); }
+    catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw new ProviderError('timeout', `${label} timed out (outcome unknown)`);
+      throw new ProviderError('network', `${label} unreachable`);
+    } finally { clearTimeout(timer); }
+  }
+
+  async initialize(input: { accessToken: string; memberSub: string; sizeBytes: number }): Promise<VideoUploadInit> {
+    const resp = await this.request(`${LINKEDIN_VIDEOS_ENDPOINT}?action=initializeUpload`, {
+      method: 'POST', redirect: 'error',
+      headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
+      body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${input.memberSub}`, fileSizeBytes: input.sizeBytes, uploadCaptions: false, uploadThumbnail: false } }),
+    }, 'videos initializeUpload');
+    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos initializeUpload returned ${String(resp.status)}`, resp.status);
+    let body: { value?: { video?: unknown; uploadToken?: unknown; uploadInstructions?: unknown } };
+    try { body = await resp.json() as typeof body; } catch { throw new ProviderError('invalid-response', 'videos initializeUpload returned non-JSON'); }
+    const value = body.value;
+    if (typeof value?.video !== 'string' || !VIDEO_URN_PATTERN.test(value.video) || typeof value.uploadToken !== 'string' || !Array.isArray(value.uploadInstructions) || value.uploadInstructions.length === 0 || value.uploadInstructions.length > 3) {
+      throw new ProviderError('invalid-response', 'videos initializeUpload returned invalid multipart instructions');
+    }
+    const instructions: VideoUploadInstruction[] = [];
+    for (const raw of value.uploadInstructions) {
+      if (typeof raw !== 'object' || raw === null) throw new ProviderError('invalid-response', 'invalid video upload part');
+      const part = raw as { uploadUrl?: unknown; firstByte?: unknown; lastByte?: unknown };
+      if (typeof part.uploadUrl !== 'string' || !validateUploadUrl(part.uploadUrl).allowed || !Number.isSafeInteger(part.firstByte) || !Number.isSafeInteger(part.lastByte)) {
+        throw new ProviderError('invalid-response', 'video upload part failed URL/range validation');
+      }
+      instructions.push({ uploadUrl: part.uploadUrl, firstByte: part.firstByte as number, lastByte: part.lastByte as number });
+    }
+    return { videoUrn: value.video, uploadToken: value.uploadToken, instructions };
+  }
+
+  async uploadParts(input: { instructions: VideoUploadInstruction[]; data: Uint8Array }): Promise<string[]> {
+    let expectedByte = 0;
+    const partIds: string[] = [];
+    for (const part of input.instructions) {
+      if (part.firstByte !== expectedByte || part.lastByte < part.firstByte || part.lastByte >= input.data.byteLength || part.lastByte - part.firstByte + 1 > VIDEO_PART_BYTES) {
+        throw new ProviderError('invalid-response', 'video upload byte ranges are not contiguous or exceed the part limit');
+      }
+      if (!validateUploadUrl(part.uploadUrl).allowed) throw new ProviderError('invalid-response', 'video upload URL rejected by policy');
+      const bytes = input.data.slice(part.firstByte, part.lastByte + 1);
+      const resp = await this.request(part.uploadUrl, { method: 'PUT', redirect: 'error', headers: { 'content-type': 'application/octet-stream' }, body: bytes }, 'video part transfer');
+      if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `video part transfer returned ${String(resp.status)} (do not blindly retry)`, resp.status);
+      const etag = resp.headers.get('etag');
+      if (etag === null || etag.trim() === '') throw new ProviderError('invalid-response', 'video part upload response omitted ETag');
+      partIds.push(etag.replace(/^"|"$/g, ''));
+      expectedByte = part.lastByte + 1;
+    }
+    if (expectedByte !== input.data.byteLength) throw new ProviderError('invalid-response', 'video upload instructions did not cover the entire file');
+    return partIds;
+  }
+
+  async finalize(input: { accessToken: string; videoUrn: string; uploadToken: string; uploadedPartIds: string[] }): Promise<void> {
+    const resp = await this.request(`${LINKEDIN_VIDEOS_ENDPOINT}?action=finalizeUpload`, {
+      method: 'POST', redirect: 'error',
+      headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
+      body: JSON.stringify({ finalizeUploadRequest: { video: input.videoUrn, uploadToken: input.uploadToken, uploadedPartIds: input.uploadedPartIds } }),
+    }, 'videos finalizeUpload');
+    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos finalizeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
+  }
+
+  async status(input: { accessToken: string; videoUrn: string }): Promise<VideoStatus> {
+    if (!VIDEO_URN_PATTERN.test(input.videoUrn)) throw new ProviderError('invalid-response', 'invalid video URN');
+    const resp = await this.request(`${LINKEDIN_VIDEOS_ENDPOINT}/${encodeURIComponent(input.videoUrn)}`, {
+      method: 'GET', redirect: 'error',
+      headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION },
+    }, 'videos status');
+    if (resp.status === 404) return 'UNAVAILABLE';
+    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos status returned ${String(resp.status)}`, resp.status);
+    let body: { status?: unknown };
+    try { body = await resp.json() as { status?: unknown }; } catch { throw new ProviderError('invalid-response', 'videos status returned non-JSON'); }
+    return body.status === 'WAITING_UPLOAD' || body.status === 'PROCESSING' || body.status === 'AVAILABLE' || body.status === 'PROCESSING_FAILED' ? body.status : 'UNAVAILABLE';
+  }
+}

@@ -53,6 +53,8 @@ export const METERED_TOOLS: readonly string[] = [
   'linkedin_publish_post_with_media',
   'linkedin_upload_document',
   'linkedin_publish_post_with_document',
+  'linkedin_upload_video',
+  'linkedin_publish_post_with_video',
   'linkedin_preview_post',
   'linkedin_publish_post',
   'linkedin_schedule_post',

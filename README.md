@@ -520,3 +520,8 @@ Network users of a modified AGPL-covered version are entitled to the Correspondi
 ## LinkedIn document publishing
 
 The Documents API is exposed through `linkedin_upload_document` and `linkedin_publish_post_with_document`. It is fail-closed by default and requires `LINKEDIN_DOCUMENTS_ENABLED=true`, `OAUTH_PROVIDER=linkedin`, an active member connection and the granted `w_member_social` scope. The server never accepts an owner URN or signed upload URL from the caller. Uploads return a document URN only after LinkedIn reports `AVAILABLE`; publishing requires `confirm: true` and uses the normal duplicate ledger and daily budget. Enabling the flag does not grant LinkedIn app entitlement: verify Documents API access in the LinkedIn developer application first.
+
+
+## LinkedIn video publishing
+
+The Videos API is exposed through `linkedin_upload_video` and `linkedin_publish_post_with_video`. It is fail-closed by default and requires `LINKEDIN_VIDEOS_ENABLED=true`, `OAUTH_PROVIDER=linkedin`, a connected member account and the granted `w_member_social` scope. The implementation follows LinkedIn's multipart lifecycle (4 MiB parts, ETag collection, finalize, readiness check). The source-file cap is 10 MiB to fit base64 MCP requests within the default HTTP body limit; it is deliberately below LinkedIn's maximum. Enabling the flag does not grant app entitlement; confirm Videos API access in the LinkedIn developer application first.

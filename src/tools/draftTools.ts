@@ -331,9 +331,14 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
     },
     {
       capability: 'video-post-publishing',
-      status: 'not-implemented',
-      detail:
-        'Video publishing requires LinkedIn-partner-approved video upload APIs; not implemented and not assumed available.',
+      status: !ctx.config.LINKEDIN_VIDEOS_ENABLED || ctx.videosProvider === undefined ? 'disabled' : connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection',
+      detail: !ctx.config.LINKEDIN_VIDEOS_ENABLED
+        ? 'Videos API is disabled (LINKEDIN_VIDEOS_ENABLED=false); confirm LinkedIn app entitlement before enabling.'
+        : ctx.videosProvider === undefined
+          ? 'Videos API requires OAUTH_PROVIDER=linkedin and the real provider; mock mode never advertises live capability.'
+          : connected ? has('w_member_social') ? 'Multipart video upload and member video-post tools are registered; live app entitlement must be verified.' : 'Videos enabled but w_member_social was not granted.'
+            : 'Videos enabled; connect a LinkedIn member account with w_member_social first.',
+      requiredScope: 'w_member_social',
     },
     {
       capability: 'document-post-publishing',

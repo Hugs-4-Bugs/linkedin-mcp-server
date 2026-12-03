@@ -37,6 +37,7 @@ export interface ToolContext {
   mediaProvider?: import('../auth/linkedin/mediaProvider.js').LinkedInMediaProvider | undefined;
   /** Documents API adapter; only present when explicitly enabled with real LinkedIn OAuth. */
   documentsProvider?: import('../auth/linkedin/documentsProvider.js').LinkedInDocumentsProvider | undefined;
+  videosProvider?: import('../auth/linkedin/realVideosProvider.js').LinkedInRealVideosProvider | undefined;
   /**
    * Audit sink (M7 issues #12/#16): tool name + outcome, NEVER payloads or
    * arguments. Undefined in local stdio mode; SQL audit rows in remote
