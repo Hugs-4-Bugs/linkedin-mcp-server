@@ -123,10 +123,11 @@ describe('durable scheduling store', () => {
   it('edits only scheduled rows and preserves tenant isolation', async () => {
     const row = await store.insert({ tenantId: 'edit-tenant', postText: 'before', runAtMs: Date.now() + 120_000 });
     expect(await store.updateScheduled(row.id, 'wrong-tenant', 'forged', Date.now() + 180_000)).toBe(false);
-    expect(await store.updateScheduled(row.id, 'edit-tenant', 'after', Date.now() + 240_000)).toBe(true);
+    const editedRunAt = Date.now() + 240_000;
+    expect(await store.updateScheduled(row.id, 'edit-tenant', 'after', editedRunAt)).toBe(true);
     const rows = await store.list('edit-tenant');
     expect(rows[0]?.postText).toBe('after');
-    expect(rows[0]?.runAt).toBe(new Date(Date.now() + 240_000).toISOString().slice(0, 16) + ':00.000Z');
+    expect(rows[0]?.runAt).toBe(new Date(editedRunAt).toISOString());
     const claim = await store.claimDue(Date.now() + 300_000, 'edit-tenant');
     expect(claim.claimed).toBe(true);
     expect(await store.updateScheduled(row.id, 'edit-tenant', 'too late', Date.now() + 360_000)).toBe(false);
