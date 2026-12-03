@@ -147,6 +147,18 @@ describe('generation semantics (§2.1)', () => {
     expect(Number(row?.lease_generation)).toBeGreaterThan(gen);
     expect((await store.claimDue(Date.now())).claimed).toBe(false);
   });
+
+  it('records an ambiguous provider outcome as terminal without requeue', async () => {
+    const id = await fresh('provider-ambiguous');
+    const claim = await store.claimDue(Date.now());
+    const gen = genOf(claim);
+    expect(await store.beginPublication(id, gen)).toBe(true);
+    expect(await store.markAmbiguous(id, 'provider timeout; outcome unknown', gen)).toBe(true);
+    const row = (await exec.query({ sql: 'SELECT status, last_error FROM scheduled_posts WHERE id = $1', params: [id] }))[0];
+    expect(row?.status).toBe('ambiguous');
+    expect(String(row?.last_error)).toContain('outcome unknown');
+    expect((await store.claimDue(Date.now())).claimed).toBe(false);
+  });
 });
 
 describe('late-worker mutations (§2.2)', () => {
