@@ -346,7 +346,7 @@ describe('real Images API write transport safety', () => {
     const provider = new LinkedInRealMediaProvider(fetchImpl);
     await expect(provider.initializeMediaUpload({
       accessToken: 'test-token', memberSub: 'member-1', mimeType: 'image/png',
-    })).rejects.toMatchObject({ code: 'network' });
+    })).rejects.toMatchObject({ code: 'invalid-response' });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.init.redirect).toBe('error');
     expect(seen[0]?.url).toContain('/rest/images?action=initializeUpload');
