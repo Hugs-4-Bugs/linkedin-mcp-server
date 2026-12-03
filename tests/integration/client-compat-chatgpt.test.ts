@@ -169,6 +169,8 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
     expect(r.status).toBe(200);
     const tools = ((r.json?.result ?? {}) as { tools?: Record<string, unknown>[] }).tools ?? [];
     expect(tools.length).toBeGreaterThanOrEqual(9);
+    const names = tools.map(t => String(t.name));
+    for (const expected of ['linkedin_upload_document', 'linkedin_publish_post_with_document', 'linkedin_upload_video', 'linkedin_publish_post_with_video']) expect(names).toContain(expected);
     for (const t of tools) {
       expect(String(t.name)).toBeTruthy();
       expect(String(t.description)).toBeTruthy();

@@ -441,6 +441,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(tools.status).toBe(200);
     const toolNames = (tools.json?.result as { tools?: { name: string }[] }).tools?.map((t) => t.name) ?? [];
     expect(toolNames.length).toBeGreaterThan(5);
+    for (const expected of ['linkedin_upload_document', 'linkedin_publish_post_with_document', 'linkedin_upload_video', 'linkedin_publish_post_with_video']) expect(toolNames).toContain(expected);
 
     const call = await mcpHttp(mcpBody(3, 'tools/call', {
       name: 'status', arguments: {},
