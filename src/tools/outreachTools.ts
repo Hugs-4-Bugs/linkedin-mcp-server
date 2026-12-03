@@ -115,7 +115,7 @@ export async function outreachProspectUpsertTool(ctx: ToolContext, input: z.infe
 export async function outreachProspectListTool(ctx: ToolContext, input: z.infer<typeof OUTREACH_PROSPECT_LIST_INPUT>): Promise<ToolResult> {
   const s = store(ctx); if (s === undefined) return unavailable();
   try {
-    const prospects = await s.listProspects(ctx.tenant.tenantId, ctx.tenant.userId, input);
+    const prospects = await s.listProspects(ctx.tenant.tenantId, ctx.tenant.userId, { ...(input.stage !== undefined ? { stage: input.stage } : {}), ...(input.limit !== undefined ? { limit: input.limit } : {}) });
     return ok({ count: prospects.length, prospects });
   } catch (err) { return handleError(err); }
 }
@@ -139,7 +139,7 @@ export async function outreachFollowupsDueTool(ctx: ToolContext): Promise<ToolRe
 export async function outreachDraftCreateTool(ctx: ToolContext, input: z.infer<typeof OUTREACH_DRAFT_CREATE_INPUT>): Promise<ToolResult> {
   const s = store(ctx); if (s === undefined) return unavailable();
   try {
-    const draft = await s.createDraft({ tenantId: ctx.tenant.tenantId, userId: ctx.tenant.userId, ...input }, new Date(ctx.now()).toISOString());
+    const draft = await s.createDraft({ tenantId: ctx.tenant.tenantId, userId: ctx.tenant.userId, prospectId: input.prospectId, channel: input.channel, ...(input.subject !== undefined ? { subject: input.subject } : {}), body: input.body }, new Date(ctx.now()).toISOString());
     return ok({ draft, note: 'Draft created locally. Sending is not supported; review and send manually through your chosen channel.' });
   } catch (err) { return handleError(err); }
 }
