@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolPolicy } from '../policy/toolPolicy.js';
 import type { ToolContext } from './toolContext.js';
 import type { ToolResult } from './connectionTools.js';
-import { OutreachError, PROSPECT_STAGES, OUTREACH_CHANNELS, OUTREACH_DRAFT_STATES, type ProspectStage, type OutreachDraftState } from '../outreach/outreachStore.js';
+import { OutreachError, PROSPECT_STAGES, OUTREACH_CHANNELS, OUTREACH_DRAFT_STATES } from '../outreach/outreachStore.js';
 
 const READ: ToolPolicy = { requiredScopes: [], effects: 'read', confirmation: 'none', audit: true };
 const PREPARE: ToolPolicy = { requiredScopes: [], effects: 'write', confirmation: 'none', audit: true };
