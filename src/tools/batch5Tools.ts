@@ -69,6 +69,20 @@ export const MetricRecordInputSchema = z.object({
 }).strict();
 export type MetricRecordInput = z.infer<typeof MetricRecordInputSchema>;
 
+export const MetricBatchImportInputSchema = z.object({
+  metrics: z.array(z.object({
+    metricKey: z.string().min(1).max(100),
+    value: z.number().min(-1_000_000_000_000).max(1_000_000_000_000),
+    recordedFor: z.string().min(1).max(200),
+  }).strict()).min(1).max(100),
+  provenance: z.object({
+    source: z.string().trim().min(1).max(200),
+    sourceUrl: z.url().max(2048).optional(),
+    note: z.string().max(500).optional(),
+  }).strict(),
+}).strict();
+export type MetricBatchImportInput = z.infer<typeof MetricBatchImportInputSchema>;
+
 export const MetricListInputSchema = z.object({
   metricKey: z.string().min(1).max(100).optional(),
   limit: z.number().int().min(1).max(100).optional(),
@@ -160,6 +174,14 @@ export const METRIC_RECORD_TOOL_SPEC = {
   description:
     'Records a metric the user supplies/reports (e.g. impressions of their post seen in the LinkedIn app) with full provenance (source, date, optional URL). Stored as user-supplied data — never presented as an actual API-reported number.',
   inputSchema: MetricRecordInputSchema,
+  policy: { requiredScopes: [], effects: 'write' as const, confirmation: 'none' as const, audit: true },
+};
+
+export const METRIC_BATCH_IMPORT_TOOL_SPEC = {
+  name: 'linkedin_metric_import',
+  title: 'Import a batch of user-supplied metrics',
+  description: 'Atomically imports 1–100 metrics supplied by the user with shared source provenance. Imported rows are labeled user-supplied, never LinkedIn API-reported. No live LinkedIn analytics endpoint is called.',
+  inputSchema: MetricBatchImportInputSchema,
   policy: { requiredScopes: [], effects: 'write' as const, confirmation: 'none' as const, audit: true },
 };
 
@@ -367,6 +389,32 @@ export async function metricRecordTool(ctx: ToolContext, input: MetricRecordInpu
   } catch (err) {
     if (err instanceof AnalyticsError) return fail(err.message, err.code);
     return fail('metric record failed', 'unexpected');
+  }
+}
+
+export async function metricImportTool(ctx: ToolContext, input: MetricBatchImportInput): Promise<ToolResult> {
+  const store = ctx.metrics;
+  if (store === undefined) return fail('analytics storage requires a persistent database (DATABASE_URL)', 'not-available');
+  try {
+    const importedAt = new Date().toISOString();
+    const rows = await store.recordBatch(input.metrics.map((metric) => ({
+      tenantId: ctx.tenant.tenantId,
+      userId: ctx.tenant.userId,
+      metricKey: metric.metricKey,
+      value: metric.value,
+      recordedFor: metric.recordedFor,
+      dataOrigin: 'user-supplied' as const,
+      provenance: { ...input.provenance, importedAt },
+    })), importedAt);
+    return ok({
+      imported: rows.length,
+      metrics: rows,
+      dataOrigin: 'user-supplied',
+      note: 'Imported values are user-supplied records with provenance, not verified LinkedIn API measurements.',
+    });
+  } catch (err) {
+    if (err instanceof AnalyticsError) return fail(err.message, err.code);
+    return fail('metric import failed', 'unexpected');
   }
 }
 

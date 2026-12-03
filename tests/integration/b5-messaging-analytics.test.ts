@@ -327,6 +327,26 @@ describe('analytics metrics (issue #43 §D)', () => {
 // executor + teardown — no shared mutable executor, no 'closed' flag,
 // no ordering coupling with the suite above.
 describe('analytics restart durability (isolated file)', () => {
+  it('batch import is atomic, owner-scoped and records shared provenance for every imported row', async () => {
+    const e = new SqliteExecutor(join(DIR, 'metrics-batch-import.db'));
+    await applyMigrations(e);
+    const s = new SqlAnalyticsStore(e);
+    const importedAt = '2026-12-03T00:00:00.000Z';
+    const rows = await s.recordBatch([
+      { tenantId: 'batch-tenant', userId: 'batch-user', metricKey: 'impressions', value: 120, recordedFor: 'urn:li:share:1', dataOrigin: 'user-supplied', provenance: { source: 'LinkedIn analytics export', sourceUrl: 'https://example.com/export.csv', importedAt } },
+      { tenantId: 'batch-tenant', userId: 'batch-user', metricKey: 'clicks', value: 8, recordedFor: 'urn:li:share:1', dataOrigin: 'user-supplied', provenance: { source: 'LinkedIn analytics export', sourceUrl: 'https://example.com/export.csv', importedAt } },
+    ], importedAt);
+    expect(rows).toHaveLength(2);
+    expect(rows.every(row => row.dataOrigin === 'user-supplied' && row.provenance?.source === 'LinkedIn analytics export')).toBe(true);
+    expect((await s.list('other-tenant', 'batch-user')).metrics).toHaveLength(0);
+    await expect(s.recordBatch([
+      { tenantId: 'batch-tenant', userId: 'batch-user', metricKey: 'valid', value: 1, recordedFor: 'post', dataOrigin: 'user-supplied', provenance: { source: 'import', importedAt } },
+      { tenantId: 'batch-tenant', userId: 'batch-user', metricKey: 'INVALID KEY', value: 2, recordedFor: 'post', dataOrigin: 'user-supplied', provenance: { source: 'import', importedAt } },
+    ], importedAt)).rejects.toMatchObject({ code: 'invalid-input' });
+    expect((await s.list('batch-tenant', 'batch-user')).metrics).toHaveLength(2);
+    await e.close();
+  });
+
   it('metrics survive a close/reopen of the same database file', async () => {
     // Scoped fully inside the test: open, write, CLOSE (the restart),
     // reopen, read, close. afterAll has nothing to double-close —

@@ -53,7 +53,7 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | External research (Batch 4) | Modular adapters: permitted public web fetch (SSRF-guarded, allowlisted origins, no redirects) + user-supplied records with provenance; config-gated, OFF by default |
 | Job tracking (Batch 4) | Persistent user-owned job records: dedup by source URL, status stages, append-only notes, follow-up deadlines, prep documents, export, hard delete |
 | Messaging (Batch 5) | TRUTHFUL capability gates: no LinkedIn messaging API exists for this integration — status reports that; local message drafts (compose/review/handoff) only; NO sending tools |
-| Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
+| Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; atomic 1–100 row batch import; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
 | Hosted billing | Optional Razorpay TEST-mode integration; disabled by default |
 | MCP OAuth (ChatGPT Cloud) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); active when `MCP_OAUTH_ISSUER` is set; connector-validated end-to-end in CI |
 | Client targets | MCP-compatible clients; client-specific compatibility must be validated against current client support |

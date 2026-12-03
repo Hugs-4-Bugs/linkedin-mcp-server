@@ -396,7 +396,7 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
       detail:
         ctx.metrics === undefined
           ? 'Metric storage requires a database (DATABASE_URL); this deployment is local memory mode.'
-          : 'User-supplied/imported metric records with mandatory provenance; aggregates are labeled calculated and are never presented as actual LinkedIn-reported numbers.',
+          : 'User-supplied/imported metric records with mandatory provenance, including atomic batch import; aggregates are labeled calculated and are never presented as actual LinkedIn-reported numbers.',
     },
   ];
   return ok({ capabilities: report, generatedAt: new Date(ctx.now()).toISOString() });

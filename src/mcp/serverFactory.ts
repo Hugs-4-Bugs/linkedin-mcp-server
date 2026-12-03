@@ -35,16 +35,16 @@ import { SqlMessagingDraftStore } from '../messaging/messagingDraftStore.js';
 import { buildMessagingRegistry } from '../messaging/messagingProvider.js';
 import { messagingStatusTool, messagingDraftSaveTool, messagingDraftListTool, messagingDraftGetTool,
   messagingDraftUpdateTool, messagingDraftDeleteTool, analyticsStatusTool,
-  metricRecordTool, metricListTool, metricDeleteTool, metricAggregateTool, metricSummaryTool,
+  metricRecordTool, metricImportTool, metricListTool, metricDeleteTool, metricAggregateTool, metricSummaryTool,
   MESSAGING_STATUS_TOOL_SPEC, MESSAGING_DRAFT_SAVE_TOOL_SPEC, MESSAGING_DRAFT_LIST_TOOL_SPEC,
   MESSAGING_DRAFT_GET_TOOL_SPEC, MESSAGING_DRAFT_UPDATE_TOOL_SPEC, MESSAGING_DRAFT_DELETE_TOOL_SPEC,
   ANALYTICS_STATUS_TOOL_SPEC,
-  METRIC_RECORD_TOOL_SPEC, METRIC_LIST_TOOL_SPEC, METRIC_DELETE_TOOL_SPEC, METRIC_AGGREGATE_TOOL_SPEC,
+  METRIC_RECORD_TOOL_SPEC, METRIC_BATCH_IMPORT_TOOL_SPEC, METRIC_LIST_TOOL_SPEC, METRIC_DELETE_TOOL_SPEC, METRIC_AGGREGATE_TOOL_SPEC,
   METRIC_SUMMARY_TOOL_SPEC,
   MessagingStatusInputSchema, MessagingDraftSaveInputSchema, MessagingDraftListInputSchema,
   MessagingDraftGetInputSchema, MessagingDraftUpdateInputSchema, MessagingDraftDeleteInputSchema,
   AnalyticsStatusInputSchema,
-  MetricRecordInputSchema, MetricListInputSchema, MetricDeleteInputSchema, MetricAggregateInputSchema,
+  MetricRecordInputSchema, MetricBatchImportInputSchema, MetricListInputSchema, MetricDeleteInputSchema, MetricAggregateInputSchema,
   MetricSummaryInputSchema } from '../tools/batch5Tools.js';
 import { researchConfigFromEnv, buildRegistry } from '../research/adapters.js';
 import { researchStatusTool, researchFetchTool, researchSaveTool,
@@ -1132,6 +1132,12 @@ function registerBatch5Tools(server: McpServer, runtime: AppRuntime): void {
       description: METRIC_RECORD_TOOL_SPEC.description,
       inputSchema: MetricRecordInputSchema, readOnly: false,
       run: (args: unknown) => metricRecordTool(toolContext(runtime), MetricRecordInputSchema.parse(args ?? {})),
+    },
+    {
+      name: METRIC_BATCH_IMPORT_TOOL_SPEC.name, title: METRIC_BATCH_IMPORT_TOOL_SPEC.title,
+      description: METRIC_BATCH_IMPORT_TOOL_SPEC.description,
+      inputSchema: MetricBatchImportInputSchema, readOnly: false,
+      run: (args: unknown) => metricImportTool(toolContext(runtime), MetricBatchImportInputSchema.parse(args ?? {})),
     },
     {
       name: METRIC_LIST_TOOL_SPEC.name, title: METRIC_LIST_TOOL_SPEC.title,

@@ -86,6 +86,7 @@ export const METERED_TOOLS: readonly string[] = [
   'linkedin_message_draft_delete',
   'linkedin_analytics_status',
   'linkedin_metric_record',
+  'linkedin_metric_import',
   'linkedin_metric_list',
   'linkedin_metric_delete',
   'linkedin_metric_aggregate',
