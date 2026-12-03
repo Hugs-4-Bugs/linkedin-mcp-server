@@ -74,6 +74,8 @@ describe('HTTP transport E2E (loopback)', () => {
       'linkedin_publish_post_with_media',
       'linkedin_upload_document',
       'linkedin_publish_post_with_document',
+      'linkedin_upload_video',
+      'linkedin_publish_post_with_video',
       'linkedin_save_draft',
       'linkedin_list_drafts',
       'linkedin_get_draft',
