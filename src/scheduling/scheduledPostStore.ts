@@ -221,6 +221,20 @@ export class SqlScheduledPostStore {
     return affected === 1;
   }
 
+  /** Terminally record a provider result whose external outcome is unknown. */
+  async markAmbiguous(id: string, reason: string, leaseGeneration?: number): Promise<boolean> {
+    if (leaseGeneration === undefined || !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
+      log.warn('markAmbiguous rejected: a valid lease generation is required', { id });
+      return false;
+    }
+    const affected = await this.exec.execute({
+      sql: `UPDATE scheduled_posts SET status = 'ambiguous', last_error = $1, updated_at = ${this.nowFn()}
+            WHERE id = $2 AND status = 'publishing' AND lease_generation = $3`,
+      params: [reason, id, leaseGeneration],
+    });
+    return affected === 1;
+  }
+
   /** Mark a claimed post failed (terminal or awaiting-retry recycles it). */
   async markFailed(id: string, reason: string, retryable: boolean, nowMs: number = Date.now(), leaseGeneration?: number): Promise<void> {
     if (leaseGeneration === undefined || !Number.isSafeInteger(leaseGeneration) || leaseGeneration < 1) {
