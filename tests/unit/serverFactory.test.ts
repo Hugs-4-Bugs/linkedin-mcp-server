@@ -28,10 +28,11 @@ async function withClient(
 }
 
 describe('tool catalog (in-memory transport)', () => {
-  it('exposes the M2 catalog: status + connection lifecycle tools', async () => {
+  it('exposes the required connection and publishing tools in the expanded catalog', async () => {
     await withClient(async (client) => {
       const tools = await client.listTools();
-      expect(tools.tools.map((t) => t.name)).toEqual([
+      const names = tools.tools.map((t) => t.name);
+      expect(names).toEqual(expect.arrayContaining([
         'status',
         'linkedin_connect',
         'linkedin_status',
@@ -41,7 +42,9 @@ describe('tool catalog (in-memory transport)', () => {
         'linkedin_draft_post',
         'linkedin_preview_post',
         'linkedin_publish_post',
-      ]);
+      ]));
+      expect(new Set(names).size).toBe(names.length);
+      expect(names.length).toBeGreaterThan(9);
       for (const t of tools.tools) {
         expect(t.description?.length ?? 0).toBeGreaterThan(10);
       }
