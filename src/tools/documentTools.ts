@@ -108,7 +108,6 @@ export async function publishWithDocumentTool(ctx: ToolContext, input: z.infer<t
   if (provider === undefined) return fail('Documents provider missing.', 'not-available');
   const report = reportPostText(input.text);
   if (!report.valid) return fail(`Post text failed validation: ${report.problems.map(p => p.message).join('; ')}`, 'validation');
-  if (input.confirm !== true) return fail('confirm=true is required to publish a document post.', 'confirmation-required');
   const tokens = await ctx.vault.get(ctx.tenant);
   if (tokens === undefined) return fail('No LinkedIn account is connected.', 'not-connected');
   if (tokens.expiresAt <= ctx.now()) return fail('LinkedIn connection expired; reconnect.', 'expired');
