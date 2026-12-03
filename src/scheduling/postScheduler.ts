@@ -203,18 +203,12 @@ export class PostScheduler {
   }
 
   private async executeOne(id: string, tenantId: string, postText: string, leaseGeneration: number): Promise<void> {
-    // PRE-FLIGHT fence (issue #44 P0 §2.2): immediately BEFORE invoking
-    // the executor (the external, non-revocable provider publication),
-    // confirm this worker still holds the lease it claimed. A cancel or
-    // newer authoritative transition that landed since the claim means
-    // we are provably stale — skip the provider call entirely. This is
-    // defense-in-depth ON TOP of the DB conditional writes: the DB
-    // guards state; this guard prevents a provably-stale worker from
-    // even firing an external request it no longer has the right to
-    // fire. (It cannot cover the window DURING the provider call — a
-    // database lease cannot revoke an already-accepted external request;
-    // that limit is documented in the scheduler docs.)
-    if (!(await this.store.isLeaseHeld(id, leaseGeneration))) {
+    // Atomic publication boundary: this conditional transition wins
+    // against cancellation/recovery. If cancellation wins first, the
+    // worker never calls the provider. Once 'publishing' wins, cancellation
+    // is refused; if the process dies after submission may have started,
+    // recovery marks the row ambiguous and never blindly re-publishes.
+    if (!(await this.store.beginPublication(id, leaseGeneration))) {
       log.warn('lease lost before publication: skipping provider call', { id, tenant: tenantId, generation: leaseGeneration });
       return;
     }
@@ -260,8 +254,6 @@ export class PostScheduler {
       }
       if (won) {
         log.info('scheduled post published', { id, tenant: tenantId });
-      } else {
-        log.warn('scheduled post published but row was cancelled mid-execution; keeping cancelled state', { id, tenant: tenantId });
       }
       return;
     }
@@ -269,7 +261,7 @@ export class PostScheduler {
       await this.store.markFailed(id, outcome.error ?? 'publish refused', retryable, this.opts.now(), leaseGeneration);
     } catch (err) {
       // Issue #25: failure-marking failures are logged; the row stays
-      // 'running' and recoverInterrupted() will handle it at next boot.
+      // 'publishing'; recovery will mark the outcome ambiguous, never retry it.
       log.error('markFailed failed (row left for restart recovery)', {
         id, tenant: tenantId, error: err instanceof Error ? err.message : String(err),
       });
