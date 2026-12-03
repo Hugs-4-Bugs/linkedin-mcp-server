@@ -180,7 +180,7 @@ describe('scheduling MCP tool layer', () => {
     const result = await updateScheduledPostTool(ctx, input, store2, () => Date.parse('2030-01-01T00:00:00Z'));
     expect(result.isError).not.toBe(true);
     expect((await store2.list('tool-tenant')).find((x) => x.id === row.id)?.postText).toBe('after edit');
-    const otherCtx = { ...ctx, tenant: { tenantId: 'other', userId: 'other' } } as typeof ctx;
+    const otherCtx: typeof ctx = { ...ctx, tenant: { tenantId: 'other', userId: 'other' } };
     const denied = await updateScheduledPostTool(otherCtx, input, store2, () => Date.parse('2030-01-01T00:00:00Z'));
     expect(denied.isError).toBe(true);
   });
