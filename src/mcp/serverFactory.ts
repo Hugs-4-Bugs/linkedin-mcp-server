@@ -66,11 +66,14 @@ import {
   SCHEDULE_TOOL_SPEC,
   LIST_SCHEDULED_TOOL_SPEC,
   CANCEL_SCHEDULED_TOOL_SPEC,
+  UPDATE_SCHEDULED_TOOL_SPEC,
   schedulePostTool,
+  updateScheduledPostTool,
   listScheduledPostsTool,
   cancelScheduledPostTool,
   SchedulePostInputSchema,
   CancelScheduledPostInputSchema,
+  UpdateScheduledPostInputSchema,
 } from '../tools/scheduleTools.js';
 import { metrics } from '../observability/metrics.js';
 import {
@@ -879,6 +882,21 @@ function registerScheduleTools(server: McpServer, runtime: AppRuntime): void {
       return auditedRun(SCHEDULE_TOOL_SPEC.name, ctx, () =>
         withBillingGate(runtime, SCHEDULE_TOOL_SPEC.name, () =>
           schedulePostTool(ctx, SchedulePostInputSchema.parse(args ?? {}), runtime.scheduledPosts, ctx.now))());
+    },
+  );
+  server.registerTool(
+    UPDATE_SCHEDULED_TOOL_SPEC.name,
+    {
+      title: UPDATE_SCHEDULED_TOOL_SPEC.title,
+      description: UPDATE_SCHEDULED_TOOL_SPEC.description,
+      inputSchema: UPDATE_SCHEDULED_TOOL_SPEC.inputSchema,
+      annotations: annotationsOf(UPDATE_SCHEDULED_TOOL_SPEC),
+    },
+    async (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(UPDATE_SCHEDULED_TOOL_SPEC.name, ctx, () =>
+        withBillingGate(runtime, UPDATE_SCHEDULED_TOOL_SPEC.name, () =>
+          updateScheduledPostTool(ctx, UpdateScheduledPostInputSchema.parse(args ?? {}), runtime.scheduledPosts, ctx.now))());
     },
   );
   server.registerTool(

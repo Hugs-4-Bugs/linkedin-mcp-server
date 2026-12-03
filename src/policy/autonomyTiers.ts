@@ -95,6 +95,7 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   linkedin_preview_post: 'B',
   linkedin_publish_post: 'C',
   linkedin_schedule_post: 'C',
+  linkedin_update_scheduled_post: 'C',
   linkedin_list_scheduled_posts: 'A',
   linkedin_cancel_scheduled_post: 'C',
   // Batch 4 (issue #42): research + job tracking are LOCAL user tools.

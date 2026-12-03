@@ -275,6 +275,23 @@ export class SqlScheduledPostStore {
     }
   }
 
+  /** Update content and execution time only while the row is still scheduled. */
+  async updateScheduled(
+    id: string,
+    tenantId: string,
+    postText: string,
+    runAtMs: number,
+  ): Promise<boolean> {
+    if (!Number.isFinite(runAtMs) || postText.trim().length === 0) return false;
+    const runAtIso = new Date(runAtMs).toISOString();
+    const affected = await this.exec.execute({
+      sql: `UPDATE scheduled_posts SET post_text = $1, run_at = $2, updated_at = ${this.nowFn()}
+            WHERE id = $3 AND tenant_id = $4 AND status = 'scheduled'`,
+      params: [postText, runAtIso, id, tenantId],
+    });
+    return affected === 1;
+  }
+
   /** User cancellation — allowed before beginPublication(), never once a provider write may be in flight. */
   async cancel(id: string, tenantId: string): Promise<boolean> {
     // Cancellation and beginPublication() race on the same status predicate:

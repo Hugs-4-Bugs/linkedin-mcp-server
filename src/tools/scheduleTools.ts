@@ -42,20 +42,21 @@ function errorResult(message: string, code?: string): ToolResult {
 
 export const SchedulePostInputSchema = z.object({
   text: z.string().min(1).max(3000),
-  /** Relative delay; retained for backwards compatibility. */
-  runInMinutes: z.number().int().min(1).max(60 * 24 * 30).optional(),
-  /** Absolute ISO-8601 timestamp with an explicit UTC offset or Z. */
-  runAtIso: z.string().min(20).max(40).optional(),
+  /** Minutes from now the post should be published (durable queue delay). */
+  runInMinutes: z.number().int().min(1).max(60 * 24 * 30),
   confirm: z.literal(true),
-}).strict().refine(
-  (value) => (value.runInMinutes !== undefined) !== (value.runAtIso !== undefined),
-  { error: 'Provide exactly one of runInMinutes or runAtIso.' },
-).refine(
-  (value) => value.runAtIso === undefined || (
-    /(?:Z|[+-]\d{2}:\d{2})$/.test(value.runAtIso) && Number.isFinite(Date.parse(value.runAtIso))
+});
+
+export const UpdateScheduledPostInputSchema = z.object({
+  id: z.string().min(1),
+  text: z.string().min(1).max(3000),
+  /** Absolute ISO-8601 timestamp with an explicit UTC offset or Z. */
+  runAtIso: z.string().min(20).max(40).refine(
+    (value) => /(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)),
+    { error: 'runAtIso must include an explicit timezone offset.' },
   ),
-  { error: 'runAtIso must be a valid ISO-8601 timestamp with an explicit timezone offset.' },
-);
+  confirm: z.literal(true),
+}).strict();
 
 export const ListScheduledPostsInputSchema = z.object({});
 
@@ -72,8 +73,16 @@ export const SCHEDULE_TOOL_SPEC = {
   name: 'linkedin_schedule_post',
   title: 'Schedule a post for durable future publication',
   description:
-    'Queues a text post for publication at a future time. Supply either runInMinutes (relative) or runAtIso (absolute ISO-8601 with explicit Z/offset; ambiguous local wall-clock times are rejected). The schedule is DURABLE: it survives server restarts and does not require the AI client to remain connected. At fire time the post passes the same safety gates as an immediate publish (connection, scope, duplicate window, daily budget, entitlement). Requires confirm=true. Requires persistent storage (DATABASE_URL) — in-memory local mode refuses instead of silently losing the schedule. Max delay 30 days.',
+    'Queues a text post for publication at a future time (minutes from now). The schedule is DURABLE: it survives server restarts and does not require the AI client to remain connected. At fire time the post passes the same safety gates as an immediate publish (connection, scope, duplicate window, daily budget, entitlement). Requires confirm=true. Requires persistent storage (DATABASE_URL) — in-memory local mode refuses instead of silently losing the schedule. Max delay 30 days.',
   inputSchema: SchedulePostInputSchema,
+  policy: SCHEDULE_POLICY,
+} as const;
+
+export const UPDATE_SCHEDULED_TOOL_SPEC = {
+  name: 'linkedin_update_scheduled_post',
+  title: 'Edit a scheduled post before execution',
+  description: 'Updates the text and absolute scheduled time for a post that is still in scheduled state. Requires explicit timezone offset and confirm=true. Once execution begins, edits are refused.',
+  inputSchema: UpdateScheduledPostInputSchema,
   policy: SCHEDULE_POLICY,
 } as const;
 
@@ -115,11 +124,7 @@ export async function schedulePostTool(
     }
     throw err;
   }
-  const runAtMs = input.runAtIso !== undefined ? Date.parse(input.runAtIso) : now() + (input.runInMinutes ?? 0) * 60_000;
-  const delayMs = runAtMs - now();
-  if (!Number.isFinite(runAtMs) || delayMs < 60_000 || delayMs > 60 * 24 * 30 * 60_000) {
-    return errorResult('Scheduled time must be at least 1 minute and no more than 30 days in the future.', 'invalid-schedule-time');
-  }
+  const runAtMs = now() + input.runInMinutes * 60_000;
   const row = await store.insert({
     tenantId: ctx.tenant.tenantId,
     postText: input.text,
@@ -129,11 +134,35 @@ export async function schedulePostTool(
     scheduled: true,
     id: row.id,
     runAtIso: row.runAt,
-    runInMinutes: input.runInMinutes ?? Math.ceil(delayMs / 60_000),
-    requestedRunAtIso: input.runAtIso ?? null,
+    runInMinutes: input.runInMinutes,
     durable: true,
     note: 'Survives restarts; fires without the AI client; passes full publish safety gates at fire time.',
   });
+}
+
+export async function updateScheduledPostTool(
+  ctx: ToolContext,
+  input: z.infer<typeof UpdateScheduledPostInputSchema>,
+  store: SqlScheduledPostStore | undefined,
+  now: () => number,
+): Promise<ToolResult> {
+  if (store === undefined) return errorResult('Scheduling requires persistent storage (DATABASE_URL).', 'persistence-required');
+  try {
+    validatePostText(input.text);
+  } catch (err) {
+    if (err instanceof Error && err.name === 'PostValidationError') {
+      return errorResult(err.message, `invalid-content-${(err as { code?: string }).code ?? 'unknown'}`);
+    }
+    throw err;
+  }
+  const runAtMs = Date.parse(input.runAtIso);
+  const delayMs = runAtMs - now();
+  if (!Number.isFinite(runAtMs) || delayMs < 60_000 || delayMs > 60 * 24 * 30 * 60_000) {
+    return errorResult('Updated schedule must be at least 1 minute and no more than 30 days in the future.', 'invalid-schedule-time');
+  }
+  const updated = await store.updateScheduled(input.id, ctx.tenant.tenantId, input.text, runAtMs);
+  if (!updated) return errorResult('Not found, already executing, or not editable for this tenant.', 'not-editable');
+  return okResult({ updated: true, id: input.id, runAtIso: new Date(runAtMs).toISOString() });
 }
 
 export async function listScheduledPostsTool(

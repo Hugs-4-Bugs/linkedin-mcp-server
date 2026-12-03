@@ -25,7 +25,7 @@ import { join } from 'node:path';
 import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlScheduledPostStore } from '../../src/scheduling/scheduledPostStore.js';
-import { schedulePostTool, SchedulePostInputSchema } from '../../src/tools/scheduleTools.js';
+import { schedulePostTool, SchedulePostInputSchema, updateScheduledPostTool, UpdateScheduledPostInputSchema } from '../../src/tools/scheduleTools.js';
 import { parseConfig } from '../../src/config/config.js';
 
 const DIR = mkdtempSync(join(tmpdir(), 'lkm-sched-'));
@@ -120,6 +120,19 @@ describe('durable scheduling store', () => {
     expect(rows2.find((r) => r.id === row2.id)?.lastError).toBe('exhausted retries');
   });
 
+  it('edits only scheduled rows and preserves tenant isolation', async () => {
+    const row = await store.insert({ tenantId: 'edit-tenant', postText: 'before', runAtMs: Date.now() + 120_000 });
+    expect(await store.updateScheduled(row.id, 'wrong-tenant', 'forged', Date.now() + 180_000)).toBe(false);
+    const editedRunAt = Date.now() + 240_000;
+    expect(await store.updateScheduled(row.id, 'edit-tenant', 'after', editedRunAt)).toBe(true);
+    const rows = await store.list('edit-tenant');
+    expect(rows[0]?.postText).toBe('after');
+    expect(rows[0]?.runAt).toBe(new Date(editedRunAt).toISOString());
+    const claim = await store.claimDue(Date.now() + 300_000, 'edit-tenant');
+    expect(claim.claimed).toBe(true);
+    expect(await store.updateScheduled(row.id, 'edit-tenant', 'too late', Date.now() + 360_000)).toBe(false);
+  });
+
   it('cancels only while not executed; only for the owning tenant', async () => {
     const row = await store.insert({ tenantId: 't5', postText: 'cancel me', runAtMs: Date.now() + 60_000 });
     // Wrong tenant cannot cancel:
@@ -154,19 +167,22 @@ describe('scheduling MCP tool layer', () => {
     expect(SchedulePostInputSchema.parse({ text: 'x', runInMinutes: 5, confirm: true })).toBeTruthy();
   });
 
-  it('absolute schedule timestamps require an explicit timezone and exactly one scheduling mode', () => {
-    expect(SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T09:30:00+05:30', confirm: true })).toBeTruthy();
-    expect(SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T04:00:00Z', confirm: true })).toBeTruthy();
-    expect(() => SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T09:30:00', confirm: true })).toThrow();
-    expect(() => SchedulePostInputSchema.parse({ text: 'x', runAtIso: '2026-12-10T09:30:00Z', runInMinutes: 5, confirm: true })).toThrow();
+  it('scheduled edit requires confirmation and an explicit timezone timestamp', () => {
+    expect(() => UpdateScheduledPostInputSchema.parse({ id: 'x', text: 'updated', runAtIso: '2030-01-02T09:30:00', confirm: true })).toThrow();
+    expect(UpdateScheduledPostInputSchema.parse({ id: 'x', text: 'updated', runAtIso: '2030-01-02T09:30:00+05:30', confirm: true })).toBeTruthy();
+    expect(() => UpdateScheduledPostInputSchema.parse({ id: 'x', text: 'updated', runAtIso: '2030-01-02T09:30:00Z', confirm: false })).toThrow();
   });
 
-  it('absolute schedule timestamp is converted to one unambiguous UTC instant', async () => {
+  it('scheduled edit tool updates the owner row and refuses non-editable records', async () => {
     const store2 = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
-    const r = await schedulePostTool(ctx, { text: 'explicit timezone', runAtIso: '2030-01-02T09:30:00+05:30', confirm: true }, store2, () => Date.parse('2030-01-01T00:00:00Z'));
-    expect(r.isError).not.toBe(true);
-    const payload = JSON.parse(r.content[0]?.text ?? '{}') as { runAtIso?: string };
-    expect(payload.runAtIso).toBe('2030-01-02T04:00:00.000Z');
+    const row = await store2.insert({ tenantId: 'tool-tenant', postText: 'before edit', runAtMs: Date.now() + 600_000 });
+    const input = { id: row.id, text: 'after edit', runAtIso: '2030-01-02T09:30:00+05:30', confirm: true } as const;
+    const result = await updateScheduledPostTool(ctx, input, store2, () => Date.parse('2030-01-01T00:00:00Z'));
+    expect(result.isError).not.toBe(true);
+    expect((await store2.list('tool-tenant')).find((x) => x.id === row.id)?.postText).toBe('after edit');
+    const otherCtx: typeof ctx = { ...ctx, tenant: { tenantId: 'other', userId: 'other' } };
+    const denied = await updateScheduledPostTool(otherCtx, input, store2, () => Date.parse('2030-01-01T00:00:00Z'));
+    expect(denied.isError).toBe(true);
   });
 
   it('schedule refuses without persistence (no fake durability)', async () => {
