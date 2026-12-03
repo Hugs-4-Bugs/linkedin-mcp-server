@@ -49,12 +49,12 @@ export const SchedulePostInputSchema = z.object({
   confirm: z.literal(true),
 }).strict().refine(
   (value) => (value.runInMinutes !== undefined) !== (value.runAtIso !== undefined),
-  { message: 'Provide exactly one of runInMinutes or runAtIso.' },
+  { error: 'Provide exactly one of runInMinutes or runAtIso.' },
 ).refine(
   (value) => value.runAtIso === undefined || (
     /(?:Z|[+-]\\d{2}:\\d{2})$/.test(value.runAtIso) && Number.isFinite(Date.parse(value.runAtIso))
   ),
-  { message: 'runAtIso must be a valid ISO-8601 timestamp with an explicit timezone offset.' },
+  { error: 'runAtIso must be a valid ISO-8601 timestamp with an explicit timezone offset.' },
 );
 
 export const ListScheduledPostsInputSchema = z.object({});
