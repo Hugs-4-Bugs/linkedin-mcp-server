@@ -54,3 +54,8 @@ Per-IP token bucket (`HTTP_RATE_LIMIT_PER_MINUTE`, default 120), body cap (`MAX_
 
 - `tests/integration/ops-metrics-ready.test.ts` — 15 tests: registry semantics, metered-tools parity with the registered catalog, real-server `/metrics` + `/ready` in both modes, broken-DB 503 path, 405 handling.
 - `scripts/workspace-stdio-smoke.mjs`, `scripts/workspace-http-smoke.mjs` — live-process workspace runs (billing lifecycle + ops surface + self-host boundary).
+
+
+## Scheduled publication boundary
+
+A scheduled item transitions from `scheduled` → `running` (claimed) → `publishing` (atomic external-write boundary) → `published` or a terminal/retry state. Cancellation is allowed only before the `publishing` transition. Once publishing starts, a cancel request must report that it did not cancel the operation: LinkedIn may already be processing the write. If a process restarts with a stale `running` row, it may be requeued; a stale `publishing` row is marked `ambiguous` and is never automatically retried. The operator/user must verify the LinkedIn post before taking manual action.
