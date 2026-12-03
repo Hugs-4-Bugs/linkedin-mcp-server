@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased — 2026-12-03] — workflow completion and Batch 1/2 hardening
+
+### Added
+- **Documents API and Videos API workflows**: dedicated, fail-closed upload providers and MCP tools for member document/video posts. Both require explicit deployment gates and `w_member_social`; CI/provider mocks do not prove the owner's LinkedIn app has product entitlement.
+- **Prospect outreach workflow**: tenant-scoped company deduplication, source provenance, qualification stages, due follow-up reminders, local outreach drafts, versioned review/approval/manual handoff, outcome tracking and append-only workflow events. No automated email or LinkedIn message sending is implemented.
+- **Atomic metric batch import**: `linkedin_metric_import` imports 1–100 user-supplied metrics in one transaction with shared source provenance and a server-generated import timestamp. Calculated summaries remain explicitly distinguished from LinkedIn-reported data.
+- **Scheduler DST coverage**: repeated fall-back wall-clock times are distinguished by explicit offsets; ambiguous local timestamps without offsets are rejected.
+
+### Fixed
+- **LinkedIn OAuth legacy verifier cleanup**: migration 13 clears verifier material from the obsolete LinkedIn-side PKCE flow; MCP OAuth PKCE remains separate.
+- **Pre-decode upload bounds**: document and video tools validate encoded length and base64 syntax against the decoded byte ceiling before allocating a Buffer.
+- **Draft pagination integrity**: HMAC-SHA256 signed owner-bound keyset cursors reject tampering and forged tuples. The signing key derives from `TOKEN_VAULT_KEY`; old `d1:` cursors are rejected.
+- **Draft delete concurrency**: deletion now requires `expectedVersion` and atomically matches owner + version, preventing stale sessions from deleting a newer edit.
+- **PostgreSQL evidence**: added real PostgreSQL tests for draft delete/version conflicts, signed-cursor tampering and draft retention TTL behavior.
+
+### Verification and limitations
+- The recent exact-head GitHub Actions runs passed typecheck, lint, build, dependency audit and GitGuardian secret scanning; the most recent PostgreSQL draft/retention suite passed as part of 731 tests across 67 files.
+- Live LinkedIn app entitlements, real-account publishing, media uploads, analytics scopes and messaging API access remain owner-side verification items. No live posts, messages or invitations were sent by these changes.
+
+
 All notable changes to linkedin-mcp-server. Format: Keep a Changelog;
 versions follow the roadmap until v1.0.0. Dates are UTC.
 

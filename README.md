@@ -185,7 +185,7 @@ The current catalog includes:
 | `linkedin_preview_post` | Previews content and relevant publishing checks | Non-publishing |
 | `linkedin_publish_post` | Publishes a post through the authorized LinkedIn API | Explicit confirmation and safety checks |
 | `linkedin_upload_media` / `linkedin_publish_post_with_media` | Official images-API media upload + publish (config-gated) | Media upload is account-library write; media publish requires confirmation |
-| `linkedin_save_draft` / `linkedin_list_drafts` / `linkedin_get_draft` / `linkedin_update_draft` / `linkedin_delete_draft` | Persistent user-owned drafts with optimistic versioning | Local user content |
+| `linkedin_save_draft` / `linkedin_list_drafts` / `linkedin_get_draft` / `linkedin_update_draft` / `linkedin_delete_draft` | Persistent user-owned drafts with signed owner-bound keyset cursors and optimistic version checks on both update and delete | Local user content |
 | `linkedin_schedule_post` / `linkedin_update_scheduled_post` / `linkedin_list_scheduled_posts` / `linkedin_cancel_scheduled_post` | Durable scheduled publication queue with lease-generation fencing; edit text/time only before execution begins | Create, edit and cancel require confirmation |
 | `research_status` | Truthful research adapter capability report | Read |
 | `research_fetch` | Fetch ONE user-supplied https URL on configured origins (SSRF-guarded, no redirects, bounded) | Read of permitted public pages |
@@ -196,8 +196,9 @@ The current catalog includes:
 | `job_application_checklist` | Application PREPARATION checklist (no automated submission exists) | Read |
 | `linkedin_messaging_status` | Truthful messaging capability state (no API available) | Read |
 | `linkedin_message_draft_save` / `linkedin_message_draft_list` / `linkedin_message_draft_get` / `linkedin_message_draft_update` / `linkedin_message_draft_delete` | Full local outreach/message DRAFT lifecycle — versioned edits with optimistic concurrency, keyset pagination (never sent by this system) | Local write |
+| `linkedin_outreach_prospect_upsert` / `linkedin_outreach_prospect_list` / `linkedin_outreach_prospect_update` / `linkedin_outreach_followups_due` / `linkedin_outreach_draft_create` / `linkedin_outreach_draft_transition` / `linkedin_outreach_record_outcome` / `linkedin_outreach_events` | Prospect pipeline with provenance, qualification, follow-up reminders, reviewed drafts, manual handoff and outcome audit trail; never sends | Local write/read |
 | `linkedin_analytics_status` | Truthful analytics capability state | Read |
-| `linkedin_metric_record` / `linkedin_metric_list` / `linkedin_metric_delete` | User-supplied metrics with provenance | Local user data |
+| `linkedin_metric_record` / `linkedin_metric_import` / `linkedin_metric_list` / `linkedin_metric_delete` | User-supplied metrics with mandatory provenance; import supports atomic batches of 1–100 rows | Local user data |
 | `linkedin_metric_import` | Atomic batch import of 1–100 user-supplied metrics with shared provenance | Local user data |
 | `linkedin_metric_aggregate` | Sum of recorded metrics, labeled calculated | Read |
 | `linkedin_metric_summary` | Period summary vs the equally-sized previous window with delta, labeled calculated | Read |
@@ -228,7 +229,7 @@ Security is designed around least privilege, explicit write confirmation and ten
 - **HTTP boundary:** body-size cap, rate limiting, exact route handling, security headers and loopback restriction in local mode.
 - **Session security:** password hashing, session/API-token storage by digest, expiry and CSRF controls.
 - **Billing:** fail-closed entitlement checks only when hosted billing is enabled; self-hosted billing is off by default.
-- **Retention:** scheduled cleanup of expired sessions, API tokens, OAuth state, publish-operation records, budgets and audit data according to configured policy.
+- **Retention:** scheduled cleanup of expired sessions, API tokens, OAuth state, publish-operation records, budgets, audit data and user drafts according to configured policy.
 - **Logging:** bounded, structured, redacted; sensitive payloads and LinkedIn content are not intended for logs.
 - **Audit:** actions and security outcomes are recorded without unnecessary data payloads.
 
@@ -518,6 +519,9 @@ Network users of a modified AGPL-covered version are entitled to the Correspondi
 
 **LinkedIn MCP Server** — use official API access, enforce safe tool boundaries, and be explicit about what the platform actually permits.
 
+
+
+Persistent draft pagination uses signed, owner-bound cursors. The signing key is derived from `TOKEN_VAULT_KEY`; configure a stable key in production. When the deployment uses an ephemeral key, cursors are intentionally invalidated after restart. Draft deletion requires the `expectedVersion` returned by the last read/update, preventing stale sessions from deleting newer edits.
 
 ## LinkedIn document publishing
 
