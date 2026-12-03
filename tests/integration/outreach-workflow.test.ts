@@ -50,7 +50,8 @@ describe('prospect outreach workflow', () => {
     const b = await store.upsertProspect(prospect({ tenantId: 'tenant-b' }), NOW);
     const c = await store.upsertProspect(prospect({ userId: 'user-b' }), NOW);
     expect(new Set([a.prospect.id, b.prospect.id, c.prospect.id]).size).toBe(3);
-    expect(await store.listProspects('tenant-b', 'user-a')).toHaveLength(0);
+    expect(await store.listProspects('tenant-b', 'user-a')).toHaveLength(1);
+    expect(await store.listProspects('tenant-b', 'other-user')).toHaveLength(0);
   });
 
   it('rejects non-http URLs and invalid provenance before persisting', async () => {

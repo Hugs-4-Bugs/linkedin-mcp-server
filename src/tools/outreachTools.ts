@@ -7,7 +7,6 @@ import { OutreachError, PROSPECT_STAGES, OUTREACH_CHANNELS, OUTREACH_DRAFT_STATE
 
 const READ: ToolPolicy = { requiredScopes: [], effects: 'read', confirmation: 'none', audit: true };
 const PREPARE: ToolPolicy = { requiredScopes: [], effects: 'write', confirmation: 'none', audit: true };
-const CONFIRMED_PREPARE: ToolPolicy = { requiredScopes: [], effects: 'write', confirmation: 'confirmation-required', audit: true };
 
 export const OUTREACH_PROSPECT_UPSERT_INPUT = z.object({
   companyName: z.string().trim().min(1).max(200),
@@ -37,7 +36,6 @@ export const OUTREACH_DRAFT_TRANSITION_INPUT = z.object({
   draftId: z.string().min(1).max(64),
   expectedVersion: z.number().int().min(1),
   nextStatus: z.enum(OUTREACH_DRAFT_STATES),
-  confirm: z.literal(true),
 }).strict();
 export const OUTREACH_OUTCOME_INPUT = z.object({
   prospectId: z.string().min(1).max(64),
@@ -74,8 +72,8 @@ export const OUTREACH_DRAFT_CREATE_SPEC = {
 };
 export const OUTREACH_DRAFT_TRANSITION_SPEC = {
   name: 'linkedin_outreach_draft_transition', title: 'Review, approve or hand off an outreach draft',
-  description: 'Moves a draft through draft → reviewed → approved → handed_off with optimistic version checking and confirm=true. handed_off means ready for the user to send manually; this tool never sends.',
-  inputSchema: OUTREACH_DRAFT_TRANSITION_INPUT, policy: CONFIRMED_PREPARE,
+  description: 'Moves a draft through draft → reviewed → approved → handed_off with optimistic version checking. handed_off means ready for the user to send manually; this tool never sends.',
+  inputSchema: OUTREACH_DRAFT_TRANSITION_INPUT, policy: PREPARE,
 };
 export const OUTREACH_OUTCOME_SPEC = {
   name: 'linkedin_outreach_record_outcome', title: 'Record a prospect response or outcome',
