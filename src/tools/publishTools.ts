@@ -315,9 +315,10 @@ export async function publishPostTool(
   } catch (err) {
     if (err instanceof ProviderError) {
       // Classify the outcome for the operation ledger BEFORE returning:
-      // 4xx = definite refusal (safe to retry by the user later);
-      // timeout/network/5xx = ambiguous (may have been accepted).
-      const ambiguous = err.code === 'timeout' || err.code === 'network' || (err.code === 'http-status' && (err.status ?? 0) >= 500);
+      // 4xx refusal = definite failure; timeout/network/5xx and an invalid
+      // success response (e.g. 201 without its required post URN) are
+      // ambiguous because LinkedIn may already have created the post.
+      const ambiguous = err.code === 'timeout' || err.code === 'network' || err.code === 'invalid-response' || (err.code === 'http-status' && (err.status ?? 0) >= 500);
       if (isSqlOps(ctx.postOps)) {
         await ctx.postOps.exit(ctx.tenant.tenantId, hash, ambiguous ? 'ambiguous' : 'failure');
       } else {
