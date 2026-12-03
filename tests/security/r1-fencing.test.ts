@@ -41,7 +41,7 @@ describe('late-worker fencing (#44 §6.4/§6.5)', () => {
     // bump the generation directly, the fencing-relevant effect).
     const renewedGen = staleGen + 5;
     await exec.execute({
-      sql: `UPDATE scheduled_posts SET lease_generation = $1, updated_at = '2999-12-31 23:59:59' WHERE id = $2`,
+      sql: `UPDATE scheduled_posts SET status = 'publishing', lease_generation = $1, updated_at = '2999-12-31 23:59:59' WHERE id = $2`,
       params: [renewedGen, id],
     });
     // LATE WORKER (still holding the FIRST lease's generation) marks published:
@@ -146,7 +146,7 @@ describe('atomic recovery + truthful counts (#44 §6.1/§6.2)', () => {
       kind: 'sqlite',
       query: origQuery,
       execute: async (st: { sql: string; params?: readonly unknown[] }) => {
-        if (st.sql.includes('interrupted (crash recovery)') && !bumped) {
+        if (st.sql.includes('UPDATE scheduled_posts SET status = $1, last_error = $2') && !bumped) {
           // Concurrent actor lands between SELECT and UPDATE:
           await origExecute({ sql: `UPDATE scheduled_posts SET attempts = 3 WHERE id = $1`, params: [id] });
           bumped = true;
