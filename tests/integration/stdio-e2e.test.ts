@@ -83,6 +83,14 @@ describe('stdio transport E2E (child process)', () => {
       'linkedin_metric_delete',
       'linkedin_metric_aggregate',
       'linkedin_metric_summary',
+      'linkedin_outreach_prospect_upsert',
+      'linkedin_outreach_prospect_list',
+      'linkedin_outreach_prospect_update',
+      'linkedin_outreach_followups_due',
+      'linkedin_outreach_draft_create',
+      'linkedin_outreach_draft_transition',
+      'linkedin_outreach_record_outcome',
+      'linkedin_outreach_events',
     ]);
   });
 

@@ -54,6 +54,7 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Job tracking (Batch 4) | Persistent user-owned job records: dedup by source URL, status stages, append-only notes, follow-up deadlines, prep documents, export, hard delete |
 | Messaging (Batch 5) | TRUTHFUL capability gates: no LinkedIn messaging API exists for this integration — status reports that; local message drafts (compose/review/handoff) only; NO sending tools |
 | Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; atomic 1–100 row batch import; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
+| Prospect outreach (Phase 3) | Tenant-scoped company deduplication, qualification, provenance, follow-up reminders, versioned drafts, review/approval, manual handoff and outcome tracking; no message sending |
 | Hosted billing | Optional Razorpay TEST-mode integration; disabled by default |
 | MCP OAuth (ChatGPT Cloud) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); active when `MCP_OAUTH_ISSUER` is set; connector-validated end-to-end in CI |
 | Client targets | MCP-compatible clients; client-specific compatibility must be validated against current client support |
@@ -197,6 +198,7 @@ The current catalog includes:
 | `linkedin_message_draft_save` / `linkedin_message_draft_list` / `linkedin_message_draft_get` / `linkedin_message_draft_update` / `linkedin_message_draft_delete` | Full local outreach/message DRAFT lifecycle — versioned edits with optimistic concurrency, keyset pagination (never sent by this system) | Local write |
 | `linkedin_analytics_status` | Truthful analytics capability state | Read |
 | `linkedin_metric_record` / `linkedin_metric_list` / `linkedin_metric_delete` | User-supplied metrics with provenance | Local user data |
+| `linkedin_metric_import` | Atomic batch import of 1–100 user-supplied metrics with shared provenance | Local user data |
 | `linkedin_metric_aggregate` | Sum of recorded metrics, labeled calculated | Read |
 | `linkedin_metric_summary` | Period summary vs the equally-sized previous window with delta, labeled calculated | Read |
 | `status` | MCP server status | Read |

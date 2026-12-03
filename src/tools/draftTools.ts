@@ -377,6 +377,13 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
             : 'Research adapters are present but disabled by configuration (RESEARCH_ENABLED/RESEARCH_ALLOWED_ORIGINS); user-supplied records still work. Adapters never search LinkedIn.',
     },
     {
+      capability: 'prospect-outreach-workflow',
+      status: ctx.outreach === undefined ? 'disabled' : 'available',
+      detail: ctx.outreach === undefined
+        ? 'Prospect and outreach workflow persistence requires DATABASE_URL.'
+        : 'Tenant-scoped prospect deduplication, source provenance, qualification, due follow-up reminders, versioned outreach drafts, explicit review/approval and manual handoff are available. This integration never sends email or LinkedIn messages.',
+    },
+    {
       capability: 'messaging-outreach',
       status: ctx.messagingDrafts === undefined ? 'disabled' : 'available',
       detail:

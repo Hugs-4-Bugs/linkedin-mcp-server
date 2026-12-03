@@ -30,6 +30,18 @@ import { SqlMcpOAuthStore } from '../auth/mcpOAuth/store.js';
 import { currentTenant } from '../identity/requestTenant.js';
 import { SqlScheduledPostStore } from '../scheduling/scheduledPostStore.js';
 import { SqlJobStore } from '../jobs/jobStore.js';
+import { SqlOutreachStore } from '../outreach/outreachStore.js';
+import {
+  OUTREACH_PROSPECT_UPSERT_SPEC, OUTREACH_PROSPECT_LIST_SPEC, OUTREACH_PROSPECT_UPDATE_SPEC,
+  OUTREACH_FOLLOWUPS_DUE_SPEC, OUTREACH_DRAFT_CREATE_SPEC, OUTREACH_DRAFT_TRANSITION_SPEC,
+  OUTREACH_OUTCOME_SPEC, OUTREACH_EVENTS_SPEC,
+  OUTREACH_PROSPECT_UPSERT_INPUT, OUTREACH_PROSPECT_LIST_INPUT, OUTREACH_PROSPECT_UPDATE_INPUT,
+  OUTREACH_EMPTY_INPUT, OUTREACH_DRAFT_CREATE_INPUT, OUTREACH_DRAFT_TRANSITION_INPUT,
+  OUTREACH_OUTCOME_INPUT, OUTREACH_EVENTS_INPUT,
+  outreachProspectUpsertTool, outreachProspectListTool, outreachProspectUpdateTool,
+  outreachFollowupsDueTool, outreachDraftCreateTool, outreachDraftTransitionTool,
+  outreachRecordOutcomeTool, outreachEventsTool,
+} from '../tools/outreachTools.js';
 import { SqlAnalyticsStore } from '../analytics/analyticsStore.js';
 import { SqlMessagingDraftStore } from '../messaging/messagingDraftStore.js';
 import { buildMessagingRegistry } from '../messaging/messagingProvider.js';
@@ -204,6 +216,8 @@ export interface AppRuntime {
   scheduler: PostScheduler | undefined;
   /** Batch 4 (issue #42): job store when persistence is active. */
   jobs?: import('../jobs/jobStore.js').SqlJobStore | undefined;
+  /** Prospect and manual outreach workflow store (issue #59). */
+  outreach?: import('../outreach/outreachStore.js').SqlOutreachStore | undefined;
   /** Batch 4 (issue #42): research adapters (registry + config truth). */
   research?: import('../research/adapters.js').ResearchRuntime | undefined;
   /** Batch 5 (issue #43): truthful messaging seam + local drafts. */
@@ -396,6 +410,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   const scheduledPosts = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
   // Batch 4 (issue #42): persistent job store + research adapters.
   const jobs = new SqlJobStore(exec);
+  const outreach = new SqlOutreachStore(exec);
   const researchConfig = researchConfigFromEnv(config);
   const research: import('../research/adapters.js').ResearchRuntime = {
     registry: buildRegistry(researchConfig),
@@ -510,6 +525,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     scheduledPosts,
     scheduler,
     jobs,
+    outreach,
     research,
     messaging,
     messagingDrafts,
@@ -544,6 +560,7 @@ function toolContext(runtime: AppRuntime): ToolContext {
     scheduledPosts: runtime.scheduledPosts,
     // Batch 4 (issue #42): jobs + research on the request context.
     jobs: runtime.jobs,
+    outreach: runtime.outreach,
     research: runtime.research,
     // Batch 5 (issue #43): messaging seam, drafts and metrics.
     messaging: runtime.messaging,
@@ -1177,6 +1194,31 @@ function registerBatch5Tools(server: McpServer, runtime: AppRuntime): void {
   }
 }
 
+function registerOutreachTools(server: McpServer, runtime: AppRuntime): void {
+  const entries = [
+    [OUTREACH_PROSPECT_UPSERT_SPEC, OUTREACH_PROSPECT_UPSERT_INPUT, outreachProspectUpsertTool, false],
+    [OUTREACH_PROSPECT_LIST_SPEC, OUTREACH_PROSPECT_LIST_INPUT, outreachProspectListTool, true],
+    [OUTREACH_PROSPECT_UPDATE_SPEC, OUTREACH_PROSPECT_UPDATE_INPUT, outreachProspectUpdateTool, false],
+    [OUTREACH_FOLLOWUPS_DUE_SPEC, OUTREACH_EMPTY_INPUT, outreachFollowupsDueTool, true],
+    [OUTREACH_DRAFT_CREATE_SPEC, OUTREACH_DRAFT_CREATE_INPUT, outreachDraftCreateTool, false],
+    [OUTREACH_DRAFT_TRANSITION_SPEC, OUTREACH_DRAFT_TRANSITION_INPUT, outreachDraftTransitionTool, false],
+    [OUTREACH_OUTCOME_SPEC, OUTREACH_OUTCOME_INPUT, outreachRecordOutcomeTool, false],
+    [OUTREACH_EVENTS_SPEC, OUTREACH_EVENTS_INPUT, outreachEventsTool, true],
+  ] as const;
+  for (const [spec, schema, run, readOnly] of entries) {
+    server.registerTool(spec.name, {
+      title: spec.title,
+      description: spec.description,
+      inputSchema: schema,
+      annotations: { readOnlyHint: readOnly, destructiveHint: false, idempotentHint: readOnly },
+    }, (args: unknown) => {
+      const ctx = toolContext(runtime);
+      return auditedRun(spec.name, ctx, () =>
+        withBillingGate(runtime, spec.name, () => run(ctx, schema.parse(args ?? {}) as never))());
+    });
+  }
+}
+
 export function createMcpServer(runtime: AppRuntime): McpServer {
   // §8: agent guidance surfaced at initialize-time (the SDK's
   // ServerOptions.instructions — the field clients read from the
@@ -1206,6 +1248,7 @@ export function createMcpServer(runtime: AppRuntime): McpServer {
   registerResearchTools(raw, runtime);
   registerJobTools(raw, runtime);
   registerBatch5Tools(raw, runtime);
+  registerOutreachTools(raw, runtime);
   // Issue #23 (dead policy code): the autonomy tier catalog is now
   // ENFORCED at dispatch — every registered tool must be classified,
   // and tier-C/D tools must carry confirm:true in their arguments. The
