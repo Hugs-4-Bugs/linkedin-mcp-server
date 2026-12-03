@@ -12,9 +12,10 @@
  * caller's observed version fails with a typed conflict error instead
  * of silently clobbering another session's edit.
  */
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { SqlExecutor } from '../storage/sqlExecutor.js';
 
-const CURSOR_PREFIX = 'd1:'; // cursor format version tag
+const CURSOR_PREFIX = 'd2:'; // signed cursor format version tag
 
 /** Store-level input bounds (issue #44 §3.2): the persistence boundary
  * enforces them itself — the tool layer's zod schemas are the FIRST
@@ -39,9 +40,12 @@ function assertDraftInput(input: { tenantId: string; userId: string; text: strin
 }
 
 /** Encode a page cursor bound to the calling owner (tenant+user+page end). */
-function encodeCursor(tenantId: string, userId: string, updatedAt: string, id: string): string {
+function encodeCursor(secret: Uint8Array, tenantId: string, userId: string, updatedAt: string, id: string): string {
   const payload = `${tenantId}\u0001${userId}\u0001${updatedAt}\u0001${id}`;
-  return `${CURSOR_PREFIX}${Buffer.from(payload, 'utf8').toString('base64url')}`;
+  const encoded = Buffer.from(payload, 'utf8').toString('base64url');
+  const signed = `${CURSOR_PREFIX}${encoded}`;
+  const signature = createHmac('sha256', secret).update(signed).digest('base64url');
+  return `${signed}.${signature}`;
 }
 
 /**
@@ -51,13 +55,31 @@ function encodeCursor(tenantId: string, userId: string, updatedAt: string, id: s
  * any query runs. A cursor from another account is structurally invalid
  * here, which is the pagination-boundary defense (#44 §4.4).
  */
-function decodeCursor(raw: string, tenantId: string, userId: string): { updatedAt: string; id: string } {
+function decodeCursor(raw: string, secret: Uint8Array, tenantId: string, userId: string): { updatedAt: string; id: string } {
   if (!raw.startsWith(CURSOR_PREFIX)) {
     throw new DraftError('Malformed pagination cursor (unrecognized format).', 'invalid-input');
   }
+  const [encoded, signature, extra] = raw.slice(CURSOR_PREFIX.length).split('.');
+  if (encoded === undefined || signature === undefined || extra !== undefined ||
+      !/^[A-Za-z0-9_-]+$/.test(encoded) || !/^[A-Za-z0-9_-]+$/.test(signature)) {
+    throw new DraftError('Malformed pagination cursor (bad signed format).', 'invalid-input');
+  }
+  const signed = `${CURSOR_PREFIX}${encoded}`;
+  const expected = createHmac('sha256', secret).update(signed).digest();
+  let actual: Buffer;
+  try {
+    actual = Buffer.from(signature, 'base64url');
+  } catch {
+    throw new DraftError('Malformed pagination cursor (bad signature encoding).', 'invalid-input');
+  }
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+    throw new DraftError('Pagination cursor signature is invalid.', 'invalid-input');
+  }
   let payload: string;
   try {
-    payload = Buffer.from(raw.slice(CURSOR_PREFIX.length), 'base64url').toString('utf8');
+    const bytes = Buffer.from(encoded, 'base64url');
+    if (bytes.toString('base64url') !== encoded) throw new Error('non-canonical cursor encoding');
+    payload = bytes.toString('utf8');
   } catch {
     throw new DraftError('Malformed pagination cursor (bad encoding).', 'invalid-input');
   }
@@ -117,7 +139,12 @@ export interface ListDraftsPage {
  * inserts, unlike OFFSET. Page size is bounded server-side.
  */
 export class SqlDraftStore {
-  constructor(private readonly exec: SqlExecutor) {}
+  private readonly cursorSecret: Buffer;
+
+  constructor(private readonly exec: SqlExecutor, cursorSecret: string | Uint8Array = randomBytes(32)) {
+    this.cursorSecret = Buffer.from(cursorSecret);
+    if (this.cursorSecret.length < 32) throw new Error('Draft cursor signing key must be at least 32 bytes.');
+  }
 
   async create(
     input: {
@@ -172,7 +199,7 @@ export class SqlDraftStore {
     if (opts.cursor !== undefined && opts.cursor !== '') {
       // Owner-bound, validated cursor; forged/cross-owner/malformed are
       // rejected BEFORE any query (fail-closed).
-      const c = decodeCursor(opts.cursor, tenantId, userId);
+      const c = decodeCursor(opts.cursor, this.cursorSecret, tenantId, userId);
       where = ` AND (updated_at, id) < ($4, $5)`;
       params.push(c.updatedAt, c.id);
     }
@@ -188,7 +215,7 @@ export class SqlDraftStore {
       page.length = limit;
       const last = page[limit - 1];
       if (last !== undefined) {
-        nextCursor = encodeCursor(tenantId, userId, last.updatedAt, last.id);
+        nextCursor = encodeCursor(this.cursorSecret, tenantId, userId, last.updatedAt, last.id);
       }
     }
     return { drafts: page, nextCursor };

@@ -382,7 +382,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
   );
   // Batch 1 (issue #39): persistent drafts on the same executor.
-  const drafts = new SqlDraftStore(exec);
+  const drafts = new SqlDraftStore(exec, vaultKey);
   const authStore = new UserAuthStore(exec, config.SESSION_TTL_SECONDS * 1000);
   const publishBudgetSql = new SqlPublishBudget(
     exec,

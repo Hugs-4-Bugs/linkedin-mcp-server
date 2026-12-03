@@ -163,6 +163,24 @@ describe('keyset pagination', () => {
     expect(p3.nextCursor).toBeNull();
   });
 
+  it('rejects tampered and forged cursor signatures before querying another page', async () => {
+    const rows = await Promise.all(Array.from({ length: 3 }, (_, i) =>
+      store.create({ tenantId: 'signed-page-t', userId: 'signed-page-u', text: `s${String(i)}` }, `2026-11-29T10:0${String(i)}:00.000Z`),
+    ));
+    expect(rows).toHaveLength(3);
+    const page = await store.list('signed-page-t', 'signed-page-u', { limit: 1 });
+    expect(page.nextCursor).toBeTruthy();
+    const cursor = page.nextCursor ?? '';
+    const tampered = cursor.slice(0, -1) + (cursor.endsWith('A') ? 'B' : 'A');
+    await expect(store.list('signed-page-t', 'signed-page-u', { limit: 1, cursor: tampered }))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+    // A structurally valid cursor for the same owner but with a forged tuple is still rejected.
+    const forgedPayload = Buffer.from(`signed-page-t\\u0001signed-page-u\\u00012026-11-29T10:00:00.000Z\\u0000${rows[0]?.id ?? ''}`, 'utf8').toString('base64url');
+    const forged = `d2:${forgedPayload}.${'A'.repeat(43)}`;
+    await expect(store.list('signed-page-t', 'signed-page-u', { limit: 1, cursor: forged }))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+  });
+
   it('limit bounds: 0/101/non-integer rejected; malformed cursor rejected', async () => {
     await expect(store.list('page-t', 'page-u', { limit: 0 })).rejects.toMatchObject({ code: 'invalid-input' });
     await expect(store.list('page-t', 'page-u', { limit: 101 })).rejects.toMatchObject({ code: 'invalid-input' });
