@@ -4,7 +4,7 @@ import { LinkedInRealProvider } from '../../src/auth/linkedin/realProvider.js';
 describe('LinkedIn document post publishing', () => {
   it('uses the documented Posts API document media shape and authenticated member owner', async () => {
     const fetcher = vi.fn((_url: string | URL, init: RequestInit) => {
-      const payload = JSON.parse(String(init.body)) as {
+      const payload = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as {
         author: string;
         content: { media: { id: string; title: string } };
       };
