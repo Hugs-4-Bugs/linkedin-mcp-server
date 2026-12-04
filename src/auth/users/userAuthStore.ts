@@ -187,6 +187,7 @@ export class UserAuthStore {
 
       const userId = String(user.id);
       const tenantId = String(user.tenant_id);
+      const ownerKey = tenantKey({ tenantId, userId });
 
       await tx.execute({
         sql: 'UPDATE users SET password_hash = $2 WHERE id = $1',
@@ -218,7 +219,7 @@ export class UserAuthStore {
       });
       await tx.execute({
         sql: 'DELETE FROM oauth_states WHERE tenant_id = $1',
-        params: [tenantId],
+        params: [ownerKey],
       });
 
       await tx.execute({
