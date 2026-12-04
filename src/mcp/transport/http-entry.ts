@@ -261,6 +261,7 @@ interface AuthParts {
 interface AuthCredential {
   tenantId: string;
   via: 'session' | 'bearer' | 'mcp-oauth';
+  username?: string;
   csrf?: string;
 }
 
@@ -286,7 +287,7 @@ async function authenticate(
     }
     try {
       const user = await parts.authStore.resolveApiToken(bearer);
-      return { tenantId: user.tenantId, via: 'bearer' };
+      return { tenantId: user.tenantId, username: user.username, via: 'bearer' };
     } catch {
       return null;
     }
@@ -629,7 +630,7 @@ async function handleAuthAndUiRoutes(
     res.end(JSON.stringify({
       authenticated: true,
       tenantId: auth.tenantId,
-      username: auth.user?.username ?? null,
+      username: auth.username ?? null,
       via: auth.via,
     }));
     return true;
