@@ -639,12 +639,25 @@ async function handleAuthAndUiRoutes(
       res.end(JSON.stringify({ authenticated: false }));
       return true;
     }
+    // The console reloads this endpoint to restore its authenticated UI.
+    // Re-issue the session's existing CSRF token to the same-origin client so
+    // a page refresh does not leave the user authenticated but unable to POST
+    // protected actions such as logout. Never expose a token for bearer auth.
+    let csrfToken: string | undefined;
+    if (auth.via === 'session' && authStore !== undefined) {
+      const cookie = cookieValue(req, sessionCookieName);
+      if (cookie !== undefined) {
+        const session = await authStore.resolveSession(cookie);
+        csrfToken = session.csrfToken;
+      }
+    }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({
       authenticated: true,
       tenantId: auth.tenantId,
       username: auth.username ?? null,
       via: auth.via,
+      ...(csrfToken ? { csrfToken } : {}),
     }));
     return true;
   }
