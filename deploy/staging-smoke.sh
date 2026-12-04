@@ -22,6 +22,7 @@ unset SMOKE_PASS
 TMP_DIR="$(mktemp -d)"
 HDR_FILE="$TMP_DIR/headers"
 BODY_FILE="$TMP_DIR/body"
+COOKIE_FILE="$TMP_DIR/cookies"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 ok=0; fail=0
@@ -80,11 +81,10 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
   # 8. login yields a session cookie
   printf '%s' "$USER_PASS" \
     | SMOKE_USER="$USER_NAME" python3 -c 'import json, os, sys; print(json.dumps({"username": os.environ["SMOKE_USER"], "password": sys.stdin.read()}))' \
-    | curl -s -D "$HDR_FILE" -o "$BODY_FILE" --max-time 10 -X POST "$BASE/auth/login" \
+    | curl -s -D "$HDR_FILE" -o "$BODY_FILE" -c "$COOKIE_FILE" --max-time 10 -X POST "$BASE/auth/login" \
         -H "Origin: $BASE" -H 'content-type: application/json' --data-binary @- || true
   grep -q 'lkm_session=' "$HDR_FILE" 2>/dev/null
   check "login issues session cookie" $?
-  COOKIE=$(awk -F'lkm_session=' 'NF > 1 { split($2, part, ";"); print part[1]; exit }' "$HDR_FILE")
   if [ -n "$COOKIE" ]; then
     # 9. authenticated MCP initialize handshake. NOTE: the initialize
     #    request (legacy handshake) must NOT carry MCP-Protocol-Version —
