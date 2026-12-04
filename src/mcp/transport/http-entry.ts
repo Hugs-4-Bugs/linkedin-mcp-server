@@ -549,17 +549,17 @@ async function handleAuthAndUiRoutes(
     return true;
   }
   if (path === '/auth/login' && req.method === 'POST') {
-    // Login CSRF is distinct from authenticated-session CSRF: no session
-    // cookie exists yet, so bind the browser POST to the configured public
-    // origin (or the canonical request origin in local/session-only mode).
-    if (!requestOriginMatches(req, runtime.config.MCP_OAUTH_ISSUER, runtime.config.ENVIRONMENT)) {
-      jsonError(res, 403, 'origin validation failed');
-      return true;
-    }
     try {
       const body = await readJsonBody(req, maxBodyBytes(runtime.config));
-      const username = typeof String(body.username) === 'string' ? String(body.username) : '';
-      const password = typeof String(body.password) === 'string' ? String(body.password) : '';
+      // Login CSRF is distinct from authenticated-session CSRF: no session
+      // cookie exists yet, so bind the browser POST to the configured public
+      // origin (or the canonical request origin in local/session-only mode).
+      if (!requestOriginMatches(req, runtime.config.MCP_OAUTH_ISSUER, runtime.config.ENVIRONMENT)) {
+        jsonError(res, 403, 'origin validation failed');
+        return true;
+      }
+      const username = typeof body.username === 'string' ? body.username : '';
+      const password = typeof body.password === 'string' ? body.password : '';
       if (username === '' || password === '') {
         jsonError(res, 400, 'username and password required');
         return true;
