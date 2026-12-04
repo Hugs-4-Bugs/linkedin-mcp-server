@@ -24,6 +24,12 @@ describe('UserAuthStore account erasure', () => {
     await expect(vault.get(tenantContext)).resolves.toMatchObject({
       accessToken: 'encrypted-linkedin-token',
     });
+    const otherTenantContext = { tenantId: other.tenantId, userId: other.id };
+    await vault.put(otherTenantContext, {
+      accessToken: 'other-linkedin-token',
+      expiresAt: Date.now() + 60_000,
+      scopes: ['w_member_social'],
+    });
 
     await exec.execute({
       sql: 'INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at) VALUES ($1, $2, $3, $4)',
@@ -73,6 +79,9 @@ describe('UserAuthStore account erasure', () => {
     await expect(auth.deleteUser(user.id)).resolves.toBe(1);
     await expect(auth.resolveSession(session.token)).rejects.toThrow();
     await expect(vault.get(tenantContext)).resolves.toBeUndefined();
+    await expect(vault.get(otherTenantContext)).resolves.toMatchObject({
+      accessToken: 'other-linkedin-token',
+    });
     const checks = [
       ['scheduled_posts', 'tenant_id', user.tenantId],
       ['jobs', 'tenant_id', user.tenantId],
