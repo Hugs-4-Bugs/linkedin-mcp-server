@@ -203,11 +203,14 @@ export async function uploadMediaTool(
       return fail('LinkedIn returned an expired or invalid media upload URL. Start a new upload.', 'expired-upload-url');
     }
     // 2. transfer the bytes to the SIGNED URL LinkedIn returned.
-    await provider.transferMedia({
+    const transfer = await provider.transferMedia({
       uploadUrl: init.uploadUrl,
       data,
       mimeType: input.mimeType,
     });
+    if (transfer.accepted !== true) {
+      return fail('LinkedIn did not confirm acceptance of the media transfer.', 'transfer-rejected');
+    }
     // 3. bounded readiness poll (AVAILABLE or PROCESSING_FAILED only).
     let status = 'PROCESSING';
     const imageUrn: string = init.imageUrn;
