@@ -51,13 +51,20 @@ BACKUP_AGE_RECIPIENT='age1...' BACKUP_S3_URI='s3://your-bucket/linkedin-mcp' bas
 
 The script:
 - streams `pg_dump -Fc` directly into age encryption (no plaintext dump file);
+- uses the private Compose database by default, or a managed PostgreSQL URL
+  supplied through `BACKUP_DATABASE_URL` with a temporary mode-0600 libpq
+  password file and an official PostgreSQL client image when that variable is set;
 - writes a mode-0600 `.dump.age` artifact and SHA-256 sidecar;
 - rotates this script's artifacts older than `BACKUP_RETENTION_DAYS`
   (default 30 days).
 
-Optional settings: `BACKUP_DIR` and `BACKUP_RETENTION_DAYS`. Copy completed
-backup and checksum files to an access-controlled off-host destination. For
-AWS S3, set `BACKUP_S3_URI=s3://bucket/prefix`; the script uses server-side
+Optional settings: `BACKUP_DIR` and `BACKUP_RETENTION_DAYS`. For managed
+PostgreSQL, inject `BACKUP_DATABASE_URL` into the backup process environment
+from your secret manager and set `BACKUP_DATABASE_SSL=true`; the script uses
+`BACKUP_PG_DUMP_IMAGE` (default `postgres:17-alpine`) for a version-matched
+`pg_dump`. The URL is not written to disk or passed as a process argument.
+Copy completed backup and checksum files to an access-controlled off-host
+destination. For AWS S3, set `BACKUP_S3_URI=s3://bucket/prefix`; the script uses server-side
 SSE-KMS encryption, uploads the checksum sidecar, and verifies the remote
 object length. It requires AWS CLI plus an instance/task IAM role (or another
 short-lived credential provider). Configure an S3 lifecycle policy separately;

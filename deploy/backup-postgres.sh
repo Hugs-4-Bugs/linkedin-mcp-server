@@ -10,6 +10,9 @@ RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
 S3_URI="${BACKUP_S3_URI:-}"
 S3_KMS_KEY_ID="${BACKUP_S3_KMS_KEY_ID:-}"
+MANAGED_DATABASE_URL="${BACKUP_DATABASE_URL:-}"
+PG_DUMP_IMAGE="${BACKUP_PG_DUMP_IMAGE:-postgres:17-alpine}"
+db_tmp=""
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -n "$RECIPIENT" ]] || fail "set BACKUP_AGE_RECIPIENT to an age public recipient (age1...)"
@@ -25,15 +28,67 @@ cd "$SCRIPT_DIR"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 final="$BACKUP_DIR/linkedin-mcp-$timestamp-$(date +%s%N).dump.age"
 tmp="$(mktemp "$BACKUP_DIR/.linkedin-mcp-$timestamp.XXXXXX")"
-trap 'rm -f "$tmp"' EXIT
+cleanup() {
+  if [[ -n "$tmp" ]]; then rm -f "$tmp"; fi
+  if [[ -n "$db_tmp" ]]; then rm -rf "$db_tmp"; fi
+}
+trap cleanup EXIT
 
 # pg_dump streams directly into age: plaintext is never written to disk.
-docker compose exec -T db pg_dump --format=custom --no-owner --no-acl --username=lkm linkedin_mcp \
-  | age --recipient "$RECIPIENT" --output "$tmp"
+# Local Compose uses its private db service. Managed PostgreSQL uses a
+# temporary libpq service file + mode-0600 password file, mounted read-only
+# into a matching official PostgreSQL client image. The connection URL itself
+# is read from the environment and is never placed in a process argument.
+if [[ -n "$MANAGED_DATABASE_URL" ]]; then
+  command -v node >/dev/null 2>&1 || fail "node is required to prepare managed PostgreSQL credentials"
+  db_tmp="$(mktemp -d "$BACKUP_DIR/.pgdump.XXXXXX")"
+  chmod 700 "$db_tmp"
+  export BACKUP_PG_DUMP_DIR="$db_tmp"
+  node --input-type=module <<'NODE'
+import { writeFileSync } from 'node:fs';
+const raw = process.env.BACKUP_DATABASE_URL;
+if (!raw) throw new Error('BACKUP_DATABASE_URL is not set');
+const url = new URL(raw);
+if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !url.username || !url.pathname || url.pathname === '/') {
+  throw new Error('BACKUP_DATABASE_URL must be a PostgreSQL URL with host, database and user');
+}
+const quote = (value) => "'" + value.replaceAll('\\', '\\\\').replaceAll("'", "\\'") + "'";
+const escapePass = (value) => value.replaceAll('\\', '\\\\').replaceAll(':', '\\:');
+const ssl = (process.env.BACKUP_DATABASE_SSL ?? 'false').toLowerCase() === 'true';
+const sslmode = ssl ? 'verify-full' : (url.searchParams.get('sslmode') ?? 'prefer');
+const host = url.hostname;
+const port = url.port || '5432';
+const database = decodeURIComponent(url.pathname.slice(1));
+const user = decodeURIComponent(url.username);
+const password = decodeURIComponent(url.password);
+const service = [
+  '[backup]',
+  'host=' + quote(host),
+  'port=' + quote(port),
+  'dbname=' + quote(database),
+  'user=' + quote(user),
+  'sslmode=' + quote(sslmode),
+  ''
+].join('\n');
+const dir = process.env.BACKUP_PG_DUMP_DIR;
+writeFileSync(dir + '/service.conf', service, { mode: 0o600 });
+writeFileSync(dir + '/pgpass', [host, port, database, user, password].map(escapePass).join(':') + '\n', { mode: 0o600 });
+NODE
+  docker run --rm --network host \
+    --mount "type=bind,src=$db_tmp,dst=/run/pgbackup,readonly" \
+    -e PGSERVICEFILE=/run/pgbackup/service.conf \
+    -e PGPASSFILE=/run/pgbackup/pgpass \
+    "$PG_DUMP_IMAGE" pg_dump --format=custom --no-owner --no-acl "service=backup" \
+    | age --recipient "$RECIPIENT" --output "$tmp"
+else
+  docker compose exec -T db pg_dump --format=custom --no-owner --no-acl --username=lkm linkedin_mcp \
+    | age --recipient "$RECIPIENT" --output "$tmp"
+fi
 
 [[ -s "$tmp" ]] || fail "backup stream produced an empty encrypted file"
 mv "$tmp" "$final"
-trap - EXIT
+tmp=""
+if [[ -n "$db_tmp" ]]; then rm -rf "$db_tmp"; db_tmp=""; fi
 chmod 600 "$final"
 
 if command -v sha256sum >/dev/null 2>&1; then
