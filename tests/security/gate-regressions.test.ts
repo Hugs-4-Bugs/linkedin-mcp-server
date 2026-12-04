@@ -11,6 +11,21 @@ import { ConfigError, parseConfig } from '../../src/config/config.js';
 
 const PORT = 3341;
 
+/**
+ * These bridge regressions intentionally exercise the unauthenticated local
+ * in-memory mode. The developer's real .env may point at a persistent SQLite
+ * database, which enables session authentication and changes the expected
+ * response before the request reaches the MCP bridge. Never let this test
+ * process connect to or mutate that developer database.
+ */
+function localBridgeTestEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.DATABASE_URL;
+  env.ENVIRONMENT = 'local';
+  env.HTTP_PORT = String(PORT);
+  return env;
+}
+
 describe('loopback enforcement (behavioral, compiled entry)', () => {
   it('local + 0.0.0.0 exits non-zero BEFORE listening', async () => {
     const child = spawn('node', ['dist/mcp/transport/http-entry.js'], {
@@ -62,7 +77,7 @@ describe('HTTP bridge body cap and route exactness', () => {
   it('rejects an over-cap body with 413 without buffering it fully', async () => {
     const child = spawn('node', ['dist/mcp/transport/http-entry.js'], {
       cwd: process.cwd(),
-      env: { ...process.env, ENVIRONMENT: 'local', HTTP_PORT: String(PORT) },
+      env: localBridgeTestEnv(),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     await once(child, 'spawn');
@@ -94,7 +109,7 @@ describe('HTTP bridge body cap and route exactness', () => {
   it('404s prefix-squatting routes like /mcpfoo (exact match only)', async () => {
     const child = spawn('node', ['dist/mcp/transport/http-entry.js'], {
       cwd: process.cwd(),
-      env: { ...process.env, ENVIRONMENT: 'local', HTTP_PORT: String(PORT) },
+      env: localBridgeTestEnv(),
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     await once(child, 'spawn');
