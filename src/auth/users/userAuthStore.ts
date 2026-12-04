@@ -181,7 +181,7 @@ export class UserAuthStore {
 
     return this.exec.with(async (tx) => {
       const rows = await tx.query({
-        sql: 'SELECT id, tenant_id FROM users WHERE username = $1',
+        sql: 'SELECT id, tenant_id, role FROM users WHERE username = $1',
         params: [normalizedUsername],
       });
 
