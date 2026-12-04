@@ -121,7 +121,7 @@ function postInitHeaders(method: string, toolName?: string): Record<string, stri
 }
 
 describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)', () => {
-  let child: ChildProcess;
+  let child: ChildProcess | undefined;
   let clientId: string;
   let clientSecret: string;
 
@@ -130,13 +130,13 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     await applyMigrations(exec);
     // The user exists in the credential store but NEVER logs into the
     // console: no session cookie exists for the whole suite.
-    await new UserAuthStore(exec, 3_600_000).createUser('colduser', 'cold-pw-1');
+    await new UserAuthStore(exec, 3_600_000).createUser('colduser', 'cold-password-1');
     await exec.close();
     child = await startServer();
   });
 
   afterAll(() => {
-    child.kill('SIGTERM');
+    child?.kill('SIGTERM');
     rmSync(join(DB_PATH, '..'), { recursive: true, force: true });
   });
 
