@@ -385,7 +385,7 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
       expect(await resp.json()).toEqual({ authenticated: false });
 
       const state = await fetch(`${BASE}/auth/state`, {
-        headers: { cookie: `lkm_session=${alice.cookie}` },
+        headers: { cookie: `lkm_session=${fresh.s.cookie}` },
       });
       expect(state.status).toBe(200);
       expect(await state.json()).toEqual({ authenticated: false });
