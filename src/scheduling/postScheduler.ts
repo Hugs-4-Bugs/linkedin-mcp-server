@@ -46,6 +46,8 @@ export interface SchedulerOptions {
    * unset in the production factory — a hung provider call then wedged
    * the single-flight guard and silently halted ALL tenants' queues). */
   readonly executionTimeoutMs?: number;
+  /** Periodic stale-lease recovery cadence for already-running instances. */
+  readonly recoveryIntervalMs?: number;
   readonly executor: (post: { id: string; tenantId: string; postText: string }) => Promise<PublishOutcome>;
 }
 
@@ -142,6 +144,8 @@ export class PostScheduler {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
   private readonly store: SqlScheduledPostStore;
+  private readonly recoveryIntervalMs: number;
+  private lastRecoveryAtMs: number | undefined;
 
   constructor(
     private readonly storeExec: { exec: import('../storage/sqlExecutor.js').SqlExecutor },
@@ -153,6 +157,10 @@ export class PostScheduler {
     // the cap — withTimeout() previously no-oped on undefined, letting a
     // single hung execution wedge the drain loop's re-entrancy guard.
     this.executionTimeoutMs = opts.executionTimeoutMs ?? 60_000;
+    const recoveryIntervalMs = opts.recoveryIntervalMs ?? 30_000;
+    this.recoveryIntervalMs = Number.isFinite(recoveryIntervalMs) && recoveryIntervalMs > 0
+      ? recoveryIntervalMs
+      : 30_000;
   }
   private readonly executionTimeoutMs: number;
 
@@ -182,6 +190,7 @@ export class PostScheduler {
   /** Startup recovery: re-schedule rows a crash left 'running'. */
   async recover(): Promise<number> {
     const n = await this.store.recoverInterrupted(2 * this.executionTimeoutMs + 30_000);
+    this.lastRecoveryAtMs = this.opts.now();
     if (n > 0) log.info('scheduler recovered interrupted posts', { count: n });
     return n;
   }
@@ -192,6 +201,14 @@ export class PostScheduler {
     this.running = true;
     let executed = 0;
     try {
+      // Startup recovery alone is insufficient in a multi-instance service:
+      // another live instance must eventually reclaim a worker that crashes
+      // AFTER this process has already booted. Recovery is conditional and
+      // lease-fenced in the store, so concurrent instances can safely race.
+      const now = this.opts.now();
+      if (this.lastRecoveryAtMs === undefined || now - this.lastRecoveryAtMs >= this.recoveryIntervalMs) {
+        await this.recover();
+      }
       for (let i = 0; i < 100; i++) { // hard bound per tick
         const claim = await this.store.claimDue(this.opts.now());
         if (!claim.claimed || claim.post === undefined) break;
