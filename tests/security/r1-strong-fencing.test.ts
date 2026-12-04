@@ -399,26 +399,33 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
     const database = pgExec;
     if (database === undefined) throw new Error('PostgreSQL fixture was not initialized.');
     await database.execute({ sql: 'DELETE FROM scheduled_posts', params: [] });
-    const ins = await st.insert({ tenantId: 'pgt-periodic-recovery', postText: 'stale before publication', runAtMs: Date.now() - 1000 });
-    const abandoned = await st.claimDue(Date.now(), 'pgt-periodic-recovery');
-    expect(abandoned.claimed).toBe(true);
-    await database.execute({
-      sql: "UPDATE scheduled_posts SET updated_at = now() - interval '10 minutes' WHERE id = $1",
-      params: [ins.id],
-    });
-
+    let clock = Date.now();
     let executions = 0;
     const scheduler = new PostScheduler({ exec: database }, {
       pollMs: 1000,
       maxAttempts: 3,
-      now: () => Date.now(),
-      recoveryIntervalMs: 1,
+      now: () => clock,
+      recoveryIntervalMs: 30_000,
       executor: (): Promise<PublishOutcome> => {
         executions += 1;
         return Promise.resolve({ published: false, error: 'controlled PG refusal' });
       },
     });
     try {
+      // Boot recovery completes before the simulated worker crash.
+      await scheduler.recover();
+      const ins = await st.insert({
+        tenantId: 'pgt-periodic-recovery',
+        postText: 'stale before publication',
+        runAtMs: clock - 1000,
+      });
+      const abandoned = await st.claimDue(clock, 'pgt-periodic-recovery');
+      expect(abandoned.claimed).toBe(true);
+      await database.execute({
+        sql: "UPDATE scheduled_posts SET updated_at = now() - interval '10 minutes' WHERE id = $1",
+        params: [ins.id],
+      });
+      clock += 31_000;
       expect(await scheduler.drain()).toBe(1);
       expect(executions).toBe(1);
       const row = (await st.list('pgt-periodic-recovery')).find((x) => x.id === ins.id);
