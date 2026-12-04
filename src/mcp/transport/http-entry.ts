@@ -647,8 +647,7 @@ async function handleAuthAndUiRoutes(
     if (auth.via === 'session' && authStore !== undefined) {
       const cookie = cookieValue(req, sessionCookieName);
       if (cookie !== undefined) {
-        const session = await authStore.resolveSession(cookie);
-        csrfToken = session.csrfToken;
+        csrfToken = await authStore.rotateSessionCsrf(cookie);
       }
     }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
