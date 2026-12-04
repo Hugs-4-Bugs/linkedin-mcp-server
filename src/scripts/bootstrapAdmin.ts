@@ -3,9 +3,10 @@
  * operator can sign in to /admin and drive the OAuth + publishing flows.
  * Run against the SAME DATABASE_URL the server uses:
  *
- *   BOOTSTRAP_ADMIN_PASSWORD=<password> node --env-file=.env dist/scripts/bootstrapAdmin.js <username>
+ *   Set BOOTSTRAP_ADMIN_PASSWORD securely in the environment, then run:
+ *   node --env-file=.env dist/scripts/bootstrapAdmin.js <username>
  *
- *   docker compose exec -e BOOTSTRAP_ADMIN_PASSWORD=<password> app node dist/scripts/bootstrapAdmin.js admin
+ *   For Docker, enter the password at a hidden prompt inside the app container.
  *
  * Passwords are read from the environment, never command-line arguments.
  * Password hashes are scrypt with a per-user salt (same store the login route verifies against).
@@ -21,7 +22,7 @@ async function main(): Promise<void> {
     process.exit(2);
   }
   if (username === undefined || password === undefined) {
-    console.error('usage: BOOTSTRAP_ADMIN_PASSWORD=<password> node --env-file=.env dist/scripts/bootstrapAdmin.js <username>');
+    console.error('set BOOTSTRAP_ADMIN_PASSWORD in the environment, then run node --env-file=.env dist/scripts/bootstrapAdmin.js <username>');
     process.exit(2);
   }
   if (password.length < 10 || password.length > 1024) {
