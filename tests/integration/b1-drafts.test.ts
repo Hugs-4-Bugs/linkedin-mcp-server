@@ -47,7 +47,7 @@ afterAll(async () => {
 function ctx(over: Partial<ToolContext> = {}): ToolContext {
   return {
     tenant: T,
-    config: { LINKEDIN_MEDIA_ENABLED: false } as ToolContext['config'],
+    config: { OAUTH_PROVIDER: 'linkedin', LINKEDIN_MEDIA_ENABLED: false } as ToolContext['config'],
     drafts: store,
     vault: { get: async () => { await Promise.resolve(); return undefined; } },
     callBudget: new TokenBucket({ key: 'k', capacity: 10, windowMs: 86_400_000 }),
