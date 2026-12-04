@@ -70,7 +70,7 @@ export class LinkedInMockMediaProvider implements LinkedInMediaProvider {
     return { accepted: true };
   }
 
-  async getMediaStatus(input: { accessToken: string; imageUrn: string }): Promise<MediaReadinessResult> {
+  async getMediaStatus(input: { accessToken: string; imageUrn: string; timeoutMs?: number | undefined }): Promise<MediaReadinessResult> {
     await Promise.resolve();
     const rec = this.images.get(input.imageUrn);
     if (rec === undefined) return { status: 'UNAVAILABLE' };
