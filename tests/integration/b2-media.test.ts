@@ -342,6 +342,28 @@ describe('text-only publish regression (mock)', () => {
 });
 
 
+describe('bounded readiness deadline', () => {
+  it('does not let slow readiness polling exceed the overall lifecycle deadline', async () => {
+    const base = Date.now();
+    let readinessRequested = false;
+    const media = new LinkedInMockMediaProvider();
+    media.getMediaStatus = () => {
+      readinessRequested = true;
+      return Promise.resolve({ status: 'PROCESSING' });
+    };
+    const result = await uploadMediaTool(ctx({
+      mediaProvider: media,
+      now: () => readinessRequested ? base + 60_001 : base,
+    }), {
+      kind: 'image',
+      mimeType: 'image/png',
+      sizeBytes: BYTES.byteLength,
+      dataBase64: BYTES_B64,
+    });
+    expect(JSON.parse(result.content[0]?.text ?? '{}').code).toBe('readiness-timeout');
+  });
+});
+
 describe('signed upload URL expiry enforcement', () => {
   it('does not report an upload as ready when the transfer provider did not accept it', async () => {
     const media = new LinkedInMockMediaProvider();
