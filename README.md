@@ -498,7 +498,7 @@ A public, static developer and security-transparency portal is maintained in [`d
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, test gates and DCO sign-off.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — community conduct.
-- [SECURITY.md](SECURITY.md) and [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md) — private vulnerability reporting and detailed security scope.
+- [SECURITY.md](SECURITY.md), [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md) and [03_SECURITY/THREAT_MODEL.md](03_SECURITY/THREAT_MODEL.md) — private vulnerability reporting, threat/control evidence and residual deployment checks.
 - [PRIVACY.md](PRIVACY.md) and [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) — self-hosted data handling, retention and deletion behavior.
 - [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) — clearly marked draft for any future hosted service; not currently effective.
 - [COMMERCIAL.md](COMMERCIAL.md) and [OPEN_SOURCE_AND_CLOUD.md](OPEN_SOURCE_AND_CLOUD.md) — AGPL, network-source and potential commercial licensing model.
