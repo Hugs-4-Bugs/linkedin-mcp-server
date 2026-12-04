@@ -38,7 +38,7 @@ describe('config validation', () => {
       LINKEDIN_CLIENT_ID: 'client-id',
       LINKEDIN_CLIENT_SECRET: 'client-secret',
       LINKEDIN_REDIRECT_URI: 'https://example.com/linkedin/callback',
-      DATABASE_URL: 'postgresql://app:secret@db.example.com:5432/linkedin_mcp',
+      DATABASE_URL: 'postgresql://app@db.example.com:5432/linkedin_mcp',
       TOKEN_VAULT_KEY: '7XrXNyNpMoOKYhhm11whIqdcbahq+Ruky/wym2tYp6k=',
       AUTH_MODE: 'session',
     };
