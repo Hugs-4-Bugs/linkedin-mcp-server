@@ -179,7 +179,7 @@ describe('SQL token vault on PostgreSQL', () => {
 
       const oldId = vaultKeyId(Buffer.from(oldKey, 'base64'));
       const rotatedVault = new SqlTokenVault(rotationExec, newKey, JSON.stringify({ [oldId]: oldKey }));
-      expect(await rotatedVault.rotateAll()).toEqual({ scanned: 1, rotated: 1 });
+      expect(await rotatedVault.rotateAll()).toEqual({ scanned: 1, rotated: 1, remaining: 0 });
       const row = (await rotationExec.query({
         sql: 'SELECT key_id, ciphertext FROM linkedin_tokens WHERE tenant_id = $1',
         params: [tenant.tenantId + '/' + tenant.userId],
