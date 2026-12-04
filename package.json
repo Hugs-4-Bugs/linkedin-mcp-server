@@ -17,7 +17,8 @@
     "verify": "npm run typecheck && npm run lint && npm run build && npm run test && npm run audit",
     "start:stdio": "node dist/mcp/transport/stdio-entry.js",
     "start:http": "node dist/mcp/transport/http-entry.js",
-    "scan:secrets": "bash scripts/secret-scan.sh"
+    "scan:secrets": "bash scripts/secret-scan.sh",
+    "rotate:vault-keys": "node dist/scripts/rotateVaultKeys.js"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
