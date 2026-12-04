@@ -20,8 +20,8 @@ chmod 700 "$BACKUP_DIR"
 cd "$SCRIPT_DIR"
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-final="$BACKUP_DIR/linkedin-mcp-$timestamp.dump.age"
-tmp="$(mktemp "$BACKUP_DIR/.linkedin-mcp-$timestamp.XXXXXX")"
+final="$BACKUP_DIR/linkedin-mcp-$timestamp-$.dump.age"
+tmp="$(mktemp "$BACKUP_DIR/.linkedin-mcp-$timestamp-$.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 
 # pg_dump streams directly into age: plaintext is never written to disk.
