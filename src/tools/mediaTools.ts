@@ -107,6 +107,15 @@ function fail(message: string, code: string): ToolResult {
   };
 }
 
+function failWithDetails(message: string, code: string, details: Record<string, unknown>): ToolResult {
+  const payload = { error: message, code, ...details };
+  return {
+    content: [{ type: 'text', text: JSON.stringify(payload) }],
+    structuredContent: payload,
+    isError: true,
+  };
+}
+
 /** Media capability is fail-closed: config + scope must BOTH hold. */
 function mediaGate(ctx: ToolContext): ToolResult | undefined {
   if (!ctx.config.LINKEDIN_MEDIA_ENABLED) {
@@ -201,7 +210,7 @@ export async function uploadMediaTool(
     // immediately before transfer; never assume a fallback TTL or send
     // payload bytes to an upload session that has already expired.
     if (!Number.isSafeInteger(init.uploadUrlExpiresAt) || init.uploadUrlExpiresAt <= ctx.now()) {
-      return fail('LinkedIn returned an expired or invalid media upload URL. Start a new upload.', 'expired-upload-url');
+      return failWithDetails('LinkedIn returned an expired or invalid media upload URL. Start a new upload.', 'expired-upload-url', { imageUrn: init.imageUrn });
     }
     // 2. transfer the bytes to the SIGNED URL LinkedIn returned.
     const transfer = await provider.transferMedia({
@@ -210,7 +219,7 @@ export async function uploadMediaTool(
       mimeType: input.mimeType,
     });
     if (!transfer.accepted) {
-      return fail('LinkedIn did not confirm acceptance of the media transfer.', 'transfer-rejected');
+      return failWithDetails('LinkedIn did not confirm acceptance of the media transfer.', 'transfer-rejected', { imageUrn: init.imageUrn });
     }
     // 3. bounded readiness poll (AVAILABLE or PROCESSING_FAILED only).
     let status = 'PROCESSING';
@@ -237,13 +246,14 @@ export async function uploadMediaTool(
       });
     }
     if (status !== 'AVAILABLE') {
-      return fail(
+      return failWithDetails(
         `Media did not become available (status: ${status}).`,
         status === 'PROCESSING_FAILED'
           ? 'processing-failed'
           : readinessTimedOut
             ? 'readiness-timeout'
             : 'not-ready',
+        { imageUrn, status },
       );
     }
     return ok({
