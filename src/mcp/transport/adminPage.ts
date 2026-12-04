@@ -330,9 +330,37 @@ function showApp() {
 }
 
 async function doLogout() {
-  await api('/auth/logout', { method: 'POST' });
-  sessionStorage.removeItem('csrf-' + (M.me ? M.me.tenantId : ''));
-  location.reload();
+  const button = $('btn-logout');
+  if (button) button.disabled = true;
+
+  try {
+    // sessionStorage survives a same-tab reload, but recover the value
+    // explicitly in case the in-memory state was cleared by a view reset.
+    const tenantId = M.me ? M.me.tenantId : '';
+    M.csrf = M.csrf || (tenantId ? sessionStorage.getItem('csrf-' + tenantId) : null);
+
+    if (!M.csrf) {
+      throw new Error('The session CSRF token is unavailable. Sign in again in this tab before signing out.');
+    }
+
+    const { status, body } = await api('/auth/logout', { method: 'POST' });
+    if (status !== 200 || body.authenticated !== false) {
+      const reason = typeof body.error === 'string' ? body.error : 'unexpected server response';
+      throw new Error('Sign out failed (HTTP ' + status + '): ' + reason);
+    }
+
+    if (tenantId) sessionStorage.removeItem('csrf-' + tenantId);
+    M.csrf = null;
+    M.me = null;
+    mcpSession = null;
+    // Replace the protected page in history so Back does not leave a stale
+    // authenticated console visible after the server has revoked the session.
+    window.location.replace('/admin');
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown sign out error';
+    window.alert(message);
+    if (button) button.disabled = false;
+  }
 }
 
 function switchView(v) {
