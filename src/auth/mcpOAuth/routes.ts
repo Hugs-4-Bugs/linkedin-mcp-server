@@ -276,13 +276,13 @@ export async function handleMcpOAuthRoutes(
         oauthError(res, 405, 'unsupported_method', 'Use GET or POST.');
         return true;
       }
+      const params: ReadonlyMap<string, string | readonly string[]> = req.method === 'GET'
+        ? new Map(Array.from(url.searchParams.entries()))
+        : await readBody(req);
       if (req.method === 'POST' && !requestOriginMatches(req, deps.issuer)) {
         oauthError(res, 403, 'invalid_request', 'Authorization form origin validation failed.');
         return true;
       }
-      const params: ReadonlyMap<string, string | readonly string[]> = req.method === 'GET'
-        ? new Map(Array.from(url.searchParams.entries()))
-        : await readBody(req);
       const clientId = fieldString(params, 'client_id');
       const redirectUri = fieldString(params, 'redirect_uri');
       const responseType = fieldString(params, 'response_type') || 'code';
