@@ -93,8 +93,9 @@ refuses a non-empty target and never drops a database.
    the configured application role.
 2. If the backup is in S3, copy both the `.dump.age` object and its `.sha256`
    sidecar to a protected local directory using `aws s3 cp`. Retrieve the age
-   identity from its separate secure escrow. Then retrieve the encrypted backup, its `.sha256` sidecar and the age identity
-   from their separate secure locations.
+   identity from its separate secure escrow. For local backups, retrieve the
+   encrypted file, checksum sidecar and age identity from their separate
+   secure locations.
 3. Stop application traffic to the target environment or keep the replacement
    application offline.
 4. For a managed PostgreSQL target, inject `RESTORE_DATABASE_URL` from the
