@@ -171,7 +171,7 @@ describe('operator password reset revocation', () => {
     const exec = new SqliteExecutor(':memory:');
     await applyMigrations(exec);
     const auth = new UserAuthStore(exec);
-    const user = await auth.createUser('reset-operator', 'old-password-123');
+    const user = await auth.createUser('reset-operator', 'old-password-123', 'admin');
     const session = await auth.issueSession(user);
     const apiToken = await auth.issueApiToken(user.tenantId, 'operator-reset');
 
