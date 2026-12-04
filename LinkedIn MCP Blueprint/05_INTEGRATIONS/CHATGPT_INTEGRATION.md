@@ -73,7 +73,15 @@ been deployed yet — see `deploy/README.md` §Manual steps):
 5. Health check before pointing ChatGPT at the server: `GET /healthz`
    (no auth); MCP endpoint is `POST /mcp`. After deploying, run the
    end-to-end deployment verifier against the public origin:
-   `./deploy/verify-deployment.sh https://<hostname> <user> '<password>'`
+   ```bash
+   printf "Admin password: "
+   read -r -s VERIFY_PASSWORD
+   printf "\\n"
+   export VERIFY_PASSWORD
+   VERIFY_USERNAME=<user> ./deploy/verify-deployment.sh https://<hostname>
+   unset VERIFY_PASSWORD
+   ```
+   The verifier sends the password to the authorization form through stdin, not a process argument.
    — 16 checks covering liveness/readiness, both well-known documents,
    DCR, the authorize→consent→MCP-client PKCE token round-trip and a
    bearer-authenticated MCP initialize on `/mcp`.
