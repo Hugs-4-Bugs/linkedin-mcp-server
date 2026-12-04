@@ -49,9 +49,14 @@ const PASSWORD_MIN_LENGTH = 10;
 
 function isValidUsername(value: string): boolean {
   const normalized = value.trim();
-  return normalized.length > 0 &&
-    normalized.length <= USERNAME_MAX_LENGTH &&
-    !/[\u0000-\u001f\u007f-\u009f]/u.test(normalized);
+  if (normalized.length === 0 || normalized.length > USERNAME_MAX_LENGTH) return false;
+  for (const character of normalized) {
+    const codePoint = character.codePointAt(0);
+    if (codePoint !== undefined && ((codePoint >= 0 && codePoint <= 31) || (codePoint >= 127 && codePoint <= 159))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function normalizeUsername(value: string): string {
