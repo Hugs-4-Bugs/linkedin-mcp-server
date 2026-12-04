@@ -19,6 +19,7 @@ import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { SqlScheduledPostStore } from '../../src/scheduling/scheduledPostStore.js';
+import { PostScheduler, type PublishOutcome } from '../../src/scheduling/postScheduler.js';
 
 /** Narrow a claim's generation (fail-loudly if the shape changed). */
 function genOf(c: { claimed: boolean; post?: { leaseGeneration?: number } }): number {
@@ -392,6 +393,41 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
     expect(row?.status).toBe('ambiguous');
     expect(row?.lastError).toContain('outcome unknown');
     expect((await st.claimDue(Date.now(), 'pgt-ambiguous')).claimed).toBe(false);
+  });
+
+  it('a live PG scheduler instance periodically recovers stale work without restart', async () => {
+    const database = pgExec;
+    if (database === undefined) throw new Error('PostgreSQL fixture was not initialized.');
+    await database.execute({ sql: 'DELETE FROM scheduled_posts', params: [] });
+    const ins = await st.insert({ tenantId: 'pgt-periodic-recovery', postText: 'stale before publication', runAtMs: Date.now() - 1000 });
+    const abandoned = await st.claimDue(Date.now(), 'pgt-periodic-recovery');
+    expect(abandoned.claimed).toBe(true);
+    await database.execute({
+      sql: "UPDATE scheduled_posts SET updated_at = now() - interval '10 minutes' WHERE id = $1",
+      params: [ins.id],
+    });
+
+    let executions = 0;
+    const scheduler = new PostScheduler({ exec: database }, {
+      pollMs: 1000,
+      maxAttempts: 3,
+      now: () => Date.now(),
+      recoveryIntervalMs: 1,
+      executor: async (): Promise<PublishOutcome> => {
+        executions += 1;
+        return { published: false, error: 'controlled PG refusal' };
+      },
+    });
+    try {
+      expect(await scheduler.drain()).toBe(1);
+      expect(executions).toBe(1);
+      const row = (await st.list('pgt-periodic-recovery')).find((x) => x.id === ins.id);
+      expect(row?.status).toBe('failed');
+      expect(row?.attempts).toBe(2);
+      expect(row?.lastError).toBe('controlled PG refusal');
+    } finally {
+      scheduler.stop();
+    }
   });
 
   it('two PG scheduler instances: exactly one claim wins', async () => {
