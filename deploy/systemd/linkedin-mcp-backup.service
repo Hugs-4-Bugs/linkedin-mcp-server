@@ -1,0 +1,13 @@
+[Unit]
+Description=Encrypted LinkedIn MCP PostgreSQL backup
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/linkedin-mcp/deploy
+EnvironmentFile=/etc/linkedin-mcp/backup.env
+ExecStart=/opt/linkedin-mcp/deploy/backup-postgres.sh
+UMask=0077
