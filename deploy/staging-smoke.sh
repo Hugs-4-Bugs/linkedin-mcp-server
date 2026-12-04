@@ -5,9 +5,6 @@
 #   printf "Smoke-test password: "; read -r -s SMOKE_PASS; printf "\n"
 #   export SMOKE_PASS; SMOKE_USER=admin ./deploy/staging-smoke.sh https://staging.example.com
 #   unset SMOKE_PASS
-TMP_DIR="$(mktemp -d)"
-HDR_FILE="$TMP_DIR/headers"
-BODY_FILE="$TMP_DIR/body"
 #
 # Verifies TLS, health, security headers, auth enforcement, protocol handshake,
 # OAuth route gating, body cap and console availability. Credentials are
@@ -22,6 +19,10 @@ fi
 USER_NAME="${SMOKE_USER:-}"
 USER_PASS="${SMOKE_PASS:-}"
 unset SMOKE_PASS
+TMP_DIR="$(mktemp -d)"
+HDR_FILE="$TMP_DIR/headers"
+BODY_FILE="$TMP_DIR/body"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
 ok=0; fail=0
 check() { # check <name> <condition-result>
@@ -79,9 +80,9 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
   # 8. login yields a session cookie
   printf '%s' "$USER_PASS" \
     | SMOKE_USER="$USER_NAME" python3 -c 'import json, os, sys; print(json.dumps({"username": os.environ["SMOKE_USER"], "password": sys.stdin.read()}))' \
-    | curl -s -D $HDR_FILE$ -o $BODY_FILE$ --max-time 10 -X POST "$BASE/auth/login" \
+    | curl -s -D "$HDR_FILE" -o "$BODY_FILE" --max-time 10 -X POST "$BASE/auth/login" \
         -H "Origin: $BASE" -H 'content-type: application/json' --data-binary @- || true
-  grep -q 'lkm_session=' $HDR_FILE$ 2>/dev/null
+  grep -q 'lkm_session=' "$HDR_FILE" 2>/dev/null
   check "login issues session cookie" $?
   COOKIE=$(awk -F'lkm_session=' 'NF > 1 { split($2, part, ";"); print part[1]; exit }' "$HDR_FILE")
   if [ -n "$COOKIE" ]; then
@@ -95,7 +96,6 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
       -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}')
     if [ "$code" = "200" ] || [ "$code" = "405" ]; then echo "[PASS] authenticated MCP initialize accepted (got $code)"; else echo "[FAIL] authenticated MCP initialize accepted (got $code)"; fail=$((fail+1)); fi
   fi
-  rm -rf "$TMP_DIR"
   unset USER_NAME USER_PASS
 else
   echo "[SKIP] authenticated checks (set SMOKE_USER and SMOKE_PASS in the environment)"
