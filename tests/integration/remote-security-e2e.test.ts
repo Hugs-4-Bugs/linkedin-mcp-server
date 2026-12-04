@@ -248,6 +248,7 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
       headers: { cookie: `lkm_session=${bob.cookie}` },
     });
     const body = (await state.json()) as Record<string, unknown>;
+    expect(state.headers.get('cache-control')).toBe('no-store');
     expect(body.authenticated).toBe(false);
   });
 
