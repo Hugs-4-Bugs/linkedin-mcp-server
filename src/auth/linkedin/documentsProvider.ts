@@ -4,6 +4,9 @@ import { z } from 'zod';
 export const LINKEDIN_DOCUMENTS_ENDPOINT = 'https://api.linkedin.com/rest/documents';
 // 10 MiB source cap keeps base64 MCP payloads below the default 16 MiB HTTP body limit.
 export const DOCUMENT_MAX_BYTES = 10 * 1024 * 1024;
+export const DOCUMENT_READINESS_TOTAL_TIMEOUT_MS = 60_000;
+export const DOCUMENT_READINESS_POLL_MS = 1_000;
+export const DOCUMENT_READINESS_MAX_POLLS = 10;
 export const DOCUMENT_MIME_TYPES = {
   'application/pdf': 'pdf',
   'application/msword': 'doc',
@@ -31,5 +34,5 @@ export type DocumentStatus = 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PR
 export interface LinkedInDocumentsProvider {
   initialize(input: { accessToken: string; memberSub: string; mimeType: DocumentMimeType }): Promise<DocumentUploadInit>;
   transfer(input: { accessToken: string; uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void>;
-  status(input: { accessToken: string; documentUrn: string }): Promise<DocumentStatus>;
+  status(input: { accessToken: string; documentUrn: string; timeoutMs?: number }): Promise<DocumentStatus>;
 }
