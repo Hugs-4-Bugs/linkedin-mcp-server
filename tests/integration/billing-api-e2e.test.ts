@@ -246,7 +246,7 @@ describe('billing API on the billed server (real HTTP)', () => {
   it('checkout: returns PENDING (no entitlement write); rejects unknown plans fail-closed', async () => {
     const res = await api(PORT_BILLED, '/api/billing/checkout', alice, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(port)}` },
+      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(PORT_BILLED)}` },
       body: JSON.stringify({ planId: 'pro' }),
     });
     expect(res.status).toBe(200);
@@ -259,7 +259,7 @@ describe('billing API on the billed server (real HTTP)', () => {
 
     const bad = await api(PORT_BILLED, '/api/billing/checkout', alice, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(port)}` },
+      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(PORT_BILLED)}` },
       body: JSON.stringify({ planId: 'enterprise' }),
     });
     expect(bad.status).toBe(400);
@@ -316,7 +316,7 @@ describe('billing API on the billed server (real HTTP)', () => {
   it('cancellation: request → verified webhook revokes → summary shows canceled', async () => {
     const req = await api(PORT_BILLED, '/api/billing/cancel', alice, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(port)}` },
+      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(PORT_BILLED)}` },
       body: JSON.stringify({}),
     });
     expect(req.status).toBe(200);
@@ -349,7 +349,7 @@ describe('billing API on the billed server (real HTTP)', () => {
     // bob attempts checkout with an extra tenantId field — must be ignored.
     const res = await api(PORT_BILLED, '/api/billing/checkout', bob, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(port)}` },
+      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(PORT_BILLED)}` },
       body: JSON.stringify({ planId: 'pro', tenantId: alice.tenantId }),
     });
     expect(res.status).toBe(200);
@@ -366,7 +366,7 @@ describe('self-hosted server (billing disabled) — the hard boundary', () => {
     expect(res.status).toBe(404);
     const checkout = await api(PORT_SELFHOST, '/api/billing/checkout', s, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(port)}` },
+      headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(PORT_SELFHOST)}` },
       body: JSON.stringify({ planId: 'pro' }),
     });
     expect(checkout.status).toBe(404);
