@@ -172,6 +172,9 @@ describe('operator password reset revocation', () => {
     await applyMigrations(exec);
     const auth = new UserAuthStore(exec);
     const user = await auth.createUser('reset-operator', 'old-password-123', 'admin');
+    await auth.createUser('reset-member', 'member-password-123');
+    await expect(auth.resetPasswordForOperator('reset-member', 'new-password-456'))
+      .rejects.toMatchObject({ code: 'user-not-found' });
     const session = await auth.issueSession(user);
     const apiToken = await auth.issueApiToken(user.tenantId, 'operator-reset');
 
