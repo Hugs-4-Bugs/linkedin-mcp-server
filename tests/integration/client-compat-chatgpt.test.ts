@@ -14,6 +14,7 @@
  * §Live checklist for the owner-side validation procedure.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -276,6 +277,23 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
     // MCP on the revoked session → 401 (auth middleware rejects)
     const r = await mcpHttp(initializeBody(), { cookie: `lkm_session=${cookie2}` });
     expect(r.status).toBe(401);
+  });
+
+  it('official MCP TypeScript client connects, discovers tools and calls status', async () => {
+    const client = new Client({ name: 'chatgpt-sdk-e2e', version: '1.0.0' });
+    const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
+      requestInit: { headers: { cookie: `lkm_session=${cookie}` } },
+    });
+    try {
+      await client.connect(transport);
+      const discovered = await client.listTools();
+      expect(discovered.tools.map((tool) => tool.name)).toContain('linkedin_status');
+      const result = await client.callTool({ name: 'status', arguments: {} });
+      expect(result.isError).not.toBe(true);
+      expect(JSON.stringify(result)).toContain('linkedin-mcp-server');
+    } finally {
+      await client.close();
+    }
   });
 
   it('reconnect after server restart: fresh handshake + call succeed (same DB)', async () => {
