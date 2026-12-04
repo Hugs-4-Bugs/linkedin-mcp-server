@@ -208,7 +208,7 @@ export async function uploadMediaTool(
       data,
       mimeType: input.mimeType,
     });
-    if (transfer.accepted !== true) {
+    if (!transfer.accepted) {
       return fail('LinkedIn did not confirm acceptance of the media transfer.', 'transfer-rejected');
     }
     // 3. bounded readiness poll (AVAILABLE or PROCESSING_FAILED only).
