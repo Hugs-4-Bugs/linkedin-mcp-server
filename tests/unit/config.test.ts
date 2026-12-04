@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseConfig, ConfigError, LINKEDIN_SCOPES } from '../../src/config/config.js';
+import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 
 describe('config validation', () => {
   it('accepts a minimal local env with defaults', () => {
@@ -29,6 +30,22 @@ describe('config validation', () => {
     expect(() =>
       parseConfig({ ENVIRONMENT: 'production', OAUTH_PROVIDER: 'linkedin', LINKEDIN_CLIENT_ID: 'c', LINKEDIN_CLIENT_SECRET: 's', LINKEDIN_REDIRECT_URI: 'https://example.com/cb', DATABASE_URL: 'postgres://x' }),
     ).toThrow(/TOKEN_VAULT_KEY/);
+  });
+
+  it('requires certificate-verified PostgreSQL TLS in production', () => {
+    const base = {
+      ENVIRONMENT: 'production',
+      OAUTH_PROVIDER: 'linkedin',
+      LINKEDIN_CLIENT_ID: 'client-id',
+      LINKEDIN_CLIENT_SECRET: 'client-secret',
+      LINKEDIN_REDIRECT_URI: 'https://example.com/linkedin/callback',
+      DATABASE_URL: 'postgresql://app@db.example.com:5432/linkedin_mcp',
+      TOKEN_VAULT_KEY: generateVaultKey(),
+      AUTH_MODE: 'session',
+    };
+    expect(() => parseConfig({ ...base, DATABASE_SSL: 'false' })).toThrow(/DATABASE_SSL=true/);
+    expect(() => parseConfig({ ...base, DATABASE_URL: 'sqlite:./prod.db', DATABASE_SSL: 'true' })).toThrow(/PostgreSQL persistence/);
+    expect(parseConfig({ ...base, DATABASE_SSL: 'true' }).DATABASE_SSL).toBe(true);
   });
 
   it('rejects non-loopback bind in local environment', () => {
