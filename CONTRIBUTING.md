@@ -48,7 +48,7 @@ Real-PostgreSQL tests (`tests/integration/pg-integration.test.ts`) auto-provisio
 
 ## Review
 
-Maintainers aim to acknowledge contributions and provide actionable feedback, but response times depend on capacity. Please be respectful and patient. Security-sensitive PRs should explain the threat addressed and identify the regression test(s) that demonstrate the behavior (see `03_SECURITY/THREAT_MODEL.md`).
+Maintainers aim to acknowledge contributions and provide actionable feedback, but response times depend on capacity. Please be respectful and patient. Security-sensitive PRs should explain the threat addressed and identify the regression test(s) that demonstrate the behavior (see [`03_SECURITY/THREAT_MODEL.md`](03_SECURITY/THREAT_MODEL.md)).
 
 ## Security reports
 
