@@ -250,7 +250,7 @@ describe('user auth store (sessions, tokens, audit)', () => {
   it('expired sessions are rejected', async () => {
     let clock = Date.now();
     const store = new UserAuthStore(exec, 1_000, () => clock); // 1s TTL
-    const user = await store.createUser('carol', 'pw-carol');
+    const user = await store.createUser('carol', 'pw-carol-123');
     const s = await store.issueSession(user);
     clock += 5_000;
     const err = await store.resolveSession(s.token).catch((e: unknown) => e as { code?: string });
@@ -258,7 +258,7 @@ describe('user auth store (sessions, tokens, audit)', () => {
   });
   it('API tokens: issue, resolve to tenant, revoke', async () => {
     const store = new UserAuthStore(exec, 3_600_000);
-    const user = await store.createUser('dave', 'pw-dave');
+    const user = await store.createUser('dave', 'pw-dave-123');
     const tok = await store.issueApiToken(user.tenantId, 'ci');
     const who = await store.resolveApiToken(tok);
     expect(who.tenantId).toBe(user.tenantId);
