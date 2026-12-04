@@ -454,7 +454,7 @@ export class UserAuthStore {
       await tx.execute({ sql: 'DELETE FROM entitlements WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM usage_counters WHERE tenant_id = $1', params: [tenantId] });
 
-      await tx.execute({ sql: 'DELETE FROM linkedin_tokens WHERE tenant_id = $1', params: [tenantId] });
+      await tx.execute({ sql: 'DELETE FROM linkedin_tokens WHERE tenant_id = $1', params: [ownerKey] });
       await tx.execute({ sql: 'DELETE FROM publish_operations WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM publish_budgets WHERE tenant_id = $1', params: [tenantId] });
       await tx.execute({ sql: 'DELETE FROM api_tokens WHERE tenant_id = $1', params: [tenantId] });
