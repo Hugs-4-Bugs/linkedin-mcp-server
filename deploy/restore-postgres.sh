@@ -10,13 +10,13 @@ IDENTITY_FILE="${BACKUP_AGE_IDENTITY_FILE:-}"
 TARGET_DB="${RESTORE_DATABASE:-}"
 CONFIRM="${RESTORE_CONFIRM:-}"
 MANAGED_DATABASE_URL="${RESTORE_DATABASE_URL:-}"
-PG_RESTORE_IMAGE="${RESTORE_PG_DUMP_IMAGE:-postgres:17-alpine"
+PG_RESTORE_IMAGE="${RESTORE_PG_DUMP_IMAGE:-postgres:17-alpine}"
 db_tmp=""
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -n "$BACKUP_FILE" && -f "$BACKUP_FILE" ]] || fail "set BACKUP_FILE to an existing encrypted .dump.age file"
 [[ -n "$IDENTITY_FILE" && -f "$IDENTITY_FILE" ]] || fail "set BACKUP_AGE_IDENTITY_FILE to a readable age identity file"
-[[ -n "$TARGET_DB" && "$TARGET_DB" =~ ^[A-Za-z0-9_]{1,63}$ ]] || fail "set RESTORE_DATABASE to a valid database name"
+[[ -n "$TARGET_DB" && "$TARGET_DB" =~ ^[A-Za-z0-9_-]{1,63}$ ]] || fail "set RESTORE_DATABASE to a valid database name"
 [[ "$CONFIRM" == "RESTORE:$TARGET_DB" ]] || fail "set RESTORE_CONFIRM=RESTORE:$TARGET_DB to acknowledge the target"
 command -v age >/dev/null 2>&1 || fail "age is required on the restore host"
 command -v docker >/dev/null 2>&1 || fail "Docker is required"
@@ -83,7 +83,7 @@ const dir = process.env.RESTORE_PG_DUMP_DIR;
 writeFileSync(dir + '/service.conf', service, { mode: 0o600 });
 writeFileSync(dir + '/pgpass', [host, port, database, user, password].map(escapePass).join(':') + '\n', { mode: 0o600 });
 NODE
-  pg_container=(docker run --rm --network host --mount "type=bind,src=$db_tmp,dst=/run/pgrestore,readonly" -e PGSERVICEFILE=/run/pgrestore/service.conf -e PGPASSFILE=/run/pgrestore/pgpass "$PG_RESTORE_IMAGE")
+  pg_container=(docker run --rm -i --network host --mount "type=bind,src=$db_tmp,dst=/run/pgrestore,readonly" -e PGSERVICEFILE=/run/pgrestore/service.conf -e PGPASSFILE=/run/pgrestore/pgpass "$PG_RESTORE_IMAGE")
 fi
 
 # Decrypt and ask PostgreSQL's pg_restore to parse the archive before mutation.
@@ -109,10 +109,10 @@ table_count="$(printf '%s' "$table_count" | tr -d '[:space:]')"
 printf 'Restoring into empty database %s. This operation will create schema and data in that database.\n' "$TARGET_DB"
 if [[ -n "$MANAGED_DATABASE_URL" ]]; then
   age --decrypt --identity "$IDENTITY_FILE" "$BACKUP_FILE" |
-    "${pg_container[@]}" pg_restore --exit-on-error --no-owner --no-acl --dbname="service=restore"
+    "${pg_container[@]}" pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="service=restore"
 else
   age --decrypt --identity "$IDENTITY_FILE" "$BACKUP_FILE" |
-    docker compose exec -T db pg_restore --exit-on-error --no-owner --no-acl --username=lkm --dbname="$TARGET_DB"
+    docker compose exec -T db pg_restore --exit-on-error --single-transaction --no-owner --no-acl --username=lkm --dbname="$TARGET_DB"
 fi
 
 printf 'Restore completed into %s. Run application preflight and smoke tests before directing traffic.\n' "$TARGET_DB"
