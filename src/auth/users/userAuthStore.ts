@@ -335,6 +335,24 @@ export class UserAuthStore {
     };
   }
 
+  /**
+   * Rotate the CSRF token for an already authenticated browser session.
+   * The raw token is never stored; only its digest is persisted. Returning a
+   * fresh token lets the same-origin admin console recover after a reload.
+   */
+  async rotateSessionCsrf(token: string): Promise<string> {
+    const csrfToken = randomBytes(32).toString('base64url');
+    await this.exec.execute({
+      sql: `UPDATE sessions
+            SET csrf_token_hash = $2
+            WHERE token_hash = $1
+              AND revoked_at IS NULL
+              AND expires_at > $3`,
+      params: [tokenDigest(token), tokenDigest(csrfToken), new Date(this.now()).toISOString()],
+    });
+    return csrfToken;
+  }
+
   /** Double-submit CSRF: header token's digest must equal the stored digest. */
   verifyCsrfDigest(storedDigest: string, presented: string | undefined): boolean {
     if (presented === undefined || presented.length === 0) return false;
