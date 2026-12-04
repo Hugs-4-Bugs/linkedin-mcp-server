@@ -52,15 +52,18 @@ const url = new URL(raw);
 if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !url.username || !url.pathname || url.pathname === '/') {
   throw new Error('BACKUP_DATABASE_URL must be a PostgreSQL URL with host, database and user');
 }
+if (process.env.BACKUP_DATABASE_SSL !== 'true') throw new Error('BACKUP_DATABASE_SSL=true is required for managed PostgreSQL backups');
 const quote = (value) => "'" + value.replaceAll('\\', '\\\\').replaceAll("'", "\\'") + "'";
 const escapePass = (value) => value.replaceAll('\\', '\\\\').replaceAll(':', '\\:');
-const ssl = (process.env.BACKUP_DATABASE_SSL ?? 'false').toLowerCase() === 'true';
-const sslmode = ssl ? 'verify-full' : (url.searchParams.get('sslmode') ?? 'prefer');
+const sslmode = 'verify-full';
 const host = url.hostname;
 const port = url.port || '5432';
 const database = decodeURIComponent(url.pathname.slice(1));
 const user = decodeURIComponent(url.username);
 const password = decodeURIComponent(url.password);
+for (const [name, value] of Object.entries({ host, port, database, user, password })) {
+  if (/[\r\n]/.test(value)) throw new Error(`BACKUP_DATABASE_URL ${name} contains a line break`);
+}
 const service = [
   '[backup]',
   'host=' + quote(host),

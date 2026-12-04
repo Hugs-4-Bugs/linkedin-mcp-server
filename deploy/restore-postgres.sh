@@ -62,14 +62,17 @@ if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || !ur
 }
 const database = decodeURIComponent(url.pathname.slice(1));
 if (database !== process.env.RESTORE_DATABASE) throw new Error('RESTORE_DATABASE must match the database in RESTORE_DATABASE_URL');
+if (process.env.RESTORE_DATABASE_SSL !== 'true') throw new Error('RESTORE_DATABASE_SSL=true is required for managed PostgreSQL restores');
 const quote = (value) => "'" + value.replaceAll('\\', '\\\\').replaceAll("'", "\\'") + "'";
 const escapePass = (value) => value.replaceAll('\\', '\\\\').replaceAll(':', '\\:');
-const ssl = (process.env.RESTORE_DATABASE_SSL ?? 'false').toLowerCase() === 'true';
-const sslmode = ssl ? 'verify-full' : (url.searchParams.get('sslmode') ?? 'prefer');
+const sslmode = 'verify-full';
 const host = url.hostname;
 const port = url.port || '5432';
 const user = decodeURIComponent(url.username);
 const password = decodeURIComponent(url.password);
+for (const [name, value] of Object.entries({ host, port, database, user, password })) {
+  if (/[\r\n]/.test(value)) throw new Error(`RESTORE_DATABASE_URL ${name} contains a line break`);
+}
 const service = [
   '[restore]',
   'host=' + quote(host),
