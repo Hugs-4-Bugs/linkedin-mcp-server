@@ -11,7 +11,7 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
     } as ToolContext['config'],
     tenant: { tenantId: 'capability-tenant', userId: 'capability-user' },
     vault: {
-      get: async () => ({
+      get: () => Promise.resolve({
         accessToken: 'mock-access-token',
         expiresAt: now + 60_000,
         scopes: ['openid', 'profile', 'w_member_social'],
