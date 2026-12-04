@@ -162,8 +162,24 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
           'x-restli-protocol-version': '2.0.0',
           'linkedin-version': LINKEDIN_API_VERSION,
         },
+        redirect: 'error',
         signal: controller.signal,
       });
+      // LinkedIn's Images API documents w_member_social as write-only on
+      // versioned gateway calls, while legacy GET /rest/images remains
+      // readable with that scope. Readiness polling is optional read access,
+      // so fall back only on 403 to that documented legacy GET shape.
+      if (resp.status === 403) {
+        resp = await this.fetchImpl(url, {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${input.accessToken}`,
+            'x-restli-protocol-version': '2.0.0',
+          },
+          redirect: 'error',
+          signal: controller.signal,
+        });
+      }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') {
         throw new ProviderError('timeout', 'images status check timed out');
