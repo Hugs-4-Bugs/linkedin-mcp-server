@@ -46,7 +46,7 @@ From the repository:
 
 ```sh
 cd deploy
-BACKUP_AGE_RECIPIENT='age1...' ./backup-postgres.sh
+BACKUP_AGE_RECIPIENT='age1...' bash ./backup-postgres.sh
 ```
 
 The script:
@@ -91,7 +91,7 @@ BACKUP_FILE=/secure/backups/linkedin-mcp-YYYYMMDDTHHMMSSZ.dump.age \
 BACKUP_AGE_IDENTITY_FILE=/secure/keys/backup-age-identity.txt \
 RESTORE_DATABASE=linkedin_mcp_restore \
 RESTORE_CONFIRM=RESTORE:linkedin_mcp_restore \
-./restore-postgres.sh
+bash ./restore-postgres.sh
 ```
 
 5. Restore the matching `TOKEN_VAULT_KEY` from the secret manager. Do not
