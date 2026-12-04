@@ -85,14 +85,14 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
         -H "Origin: $BASE" -H 'content-type: application/json' --data-binary @- || true
   grep -q 'lkm_session=' "$HDR_FILE" 2>/dev/null
   check "login issues session cookie" $?
-  if [ -n "$COOKIE" ]; then
+  if [ -s "$COOKIE_FILE" ]; then
     # 9. authenticated MCP initialize handshake. NOTE: the initialize
     #    request (legacy handshake) must NOT carry MCP-Protocol-Version —
     #    the SDK rejects that combination (-32020 header/body mismatch).
     #    The header is required only on post-initialize requests.
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST "$BASE/mcp" \
       -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
-      -H "cookie: lkm_session=$COOKIE" \
+      -b "$COOKIE_FILE" \
       -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}')
     if [ "$code" = "200" ] || [ "$code" = "405" ]; then echo "[PASS] authenticated MCP initialize accepted (got $code)"; else echo "[FAIL] authenticated MCP initialize accepted (got $code)"; fail=$((fail+1)); fi
   fi
