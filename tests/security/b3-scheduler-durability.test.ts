@@ -209,9 +209,9 @@ describe('periodic stale-lease recovery (#44 §6.2)', () => {
       maxAttempts: 3,
       now: () => Date.now(),
       recoveryIntervalMs: 1,
-      executor: async (): Promise<PublishOutcome> => {
+      executor: (): Promise<PublishOutcome> => {
         executions += 1;
-        return { published: false, error: 'controlled refusal' };
+        return Promise.resolve({ published: false, error: 'controlled refusal' });
       },
     });
     try {
