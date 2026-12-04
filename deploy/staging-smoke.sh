@@ -2,14 +2,14 @@
 # Staging smoke test (M6, issue #11) — run against a DEPLOYED staging host.
 # Usage:
 #   ./deploy/staging-smoke.sh https://staging.example.com
-#   printf "Smoke-test password: "; read -r -s SMOKE_PASS; printf "\\n"
+#   printf "Smoke-test password: "; read -r -s SMOKE_PASS; printf "\n"
 #   export SMOKE_PASS; SMOKE_USER=admin ./deploy/staging-smoke.sh https://staging.example.com
 #   unset SMOKE_PASS
 #
 # Verifies TLS, health, security headers, auth enforcement, protocol handshake,
 # OAuth route gating, body cap and console availability. Credentials are
 # environment/stdin-only; never pass passwords as command-line arguments.
-set -euo pipefail
+set -uo pipefail
 
 BASE="${1:?usage: staging-smoke.sh https://host}"
 if [ "${2:-}" != "" ] || [ "${3:-}" != "" ]; then
