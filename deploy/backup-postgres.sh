@@ -67,10 +67,10 @@ const service = [
   'user=' + quote(user),
   'sslmode=' + quote(sslmode),
   ''
-].join('\\n');
+].join('\n');
 const dir = process.env.BACKUP_PG_DUMP_DIR;
 writeFileSync(dir + '/service.conf', service, { mode: 0o600 });
-writeFileSync(dir + '/pgpass', [host, port, database, user, password].map(escapePass).join(':') + '\\n', { mode: 0o600 });
+writeFileSync(dir + '/pgpass', [host, port, database, user, password].map(escapePass).join(':') + '\n', { mode: 0o600 });
 NODE
   docker run --rm --network host \
     --mount "type=bind,src=$db_tmp,dst=/run/pgbackup,readonly" \
