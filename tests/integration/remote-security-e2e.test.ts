@@ -232,20 +232,25 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
   });
 
   it('authenticated session state rotates and restores a usable CSRF token after a page reload', async () => {
+    // Use a dedicated session: /auth/state rotates its CSRF token, so this
+    // regression must not invalidate the shared alice session used by later tests.
+    const fresh = await login('alice', 'pw-alice-strong');
+    if (fresh.s === undefined) throw new Error('fresh login failed');
+
     const state = await fetch(`${BASE}/auth/state`, {
-      headers: { cookie: `lkm_session=${alice.cookie}` },
+      headers: { cookie: `lkm_session=${fresh.s.cookie}` },
     });
     expect(state.status).toBe(200);
     expect(state.headers.get('cache-control')).toBe('no-store');
     const body = await state.json() as Record<string, unknown>;
     expect(body.authenticated).toBe(true);
     expect(typeof body.csrfToken).toBe('string');
-    expect(body.csrfToken).not.toBe(alice.csrf);
+    expect(body.csrfToken).not.toBe(fresh.s.csrf);
 
     const logout = await fetch(`${BASE}/auth/logout`, {
       method: 'POST',
       headers: {
-        cookie: `lkm_session=${alice.cookie}`,
+        cookie: `lkm_session=${fresh.s.cookie}`,
         origin: BASE,
         'content-type': 'application/json',
         'x-csrf-token': String(body.csrfToken),
