@@ -7,7 +7,7 @@
  * M5: the remote security + product layer:
  *   - auth middleware: session cookie / bearer API token -> authenticated
  *     tenant (AsyncLocalStorage); caller-supplied tenant ids are never read;
- *   - /auth/* routes (login/logout/state) with CSRF double-submit;
+ *   - /auth/login enforces same-origin POSTs; logout uses CSRF double-submit;
  *   - /mcp requires authentication in staging/production (401 otherwise);
  *     local remains open on loopback for M1–M4 compatibility;
  *   - /admin UI page (self-contained, CSP-safe, speaks MCP itself);
@@ -173,6 +173,32 @@ function bearerToken(req: IncomingMessage): string | undefined {
   const h = req.headers.authorization;
   if (typeof h === 'string' && h.startsWith('Bearer ')) return h.slice(7).trim();
   return undefined;
+}
+
+/** Browser POSTs that create a session must originate from this server's UI. */
+function requestOriginMatches(
+  req: IncomingMessage,
+  configuredIssuer: string | undefined,
+  environment: AppConfig['ENVIRONMENT'],
+): boolean {
+  const rawOrigin = req.headers.origin;
+  if (typeof rawOrigin !== 'string') return false;
+  let actualOrigin: string;
+  let expectedOrigin: string;
+  try {
+    actualOrigin = new URL(rawOrigin).origin;
+    if (configuredIssuer !== undefined && configuredIssuer !== '') {
+      expectedOrigin = new URL(configuredIssuer).origin;
+    } else {
+      const host = req.headers.host;
+      if (typeof host !== 'string' || host.length === 0) return false;
+      const scheme = environment === 'local' ? 'http' : 'https';
+      expectedOrigin = new URL(`${scheme}://${host}`).origin;
+    }
+  } catch {
+    return false;
+  }
+  return actualOrigin === expectedOrigin;
 }
 
 /** Security headers applied to every response this process emits. */
@@ -523,6 +549,13 @@ async function handleAuthAndUiRoutes(
     return true;
   }
   if (path === '/auth/login' && req.method === 'POST') {
+    // Login CSRF is distinct from authenticated-session CSRF: no session
+    // cookie exists yet, so bind the browser POST to the configured public
+    // origin (or the canonical request origin in local/session-only mode).
+    if (!requestOriginMatches(req, runtime.config.MCP_OAUTH_ISSUER, runtime.config.ENVIRONMENT)) {
+      jsonError(res, 403, 'origin validation failed');
+      return true;
+    }
     try {
       const body = await readJsonBody(req, maxBodyBytes(runtime.config));
       const username = typeof String(body.username) === 'string' ? String(body.username) : '';
