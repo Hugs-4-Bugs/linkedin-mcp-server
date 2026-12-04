@@ -433,7 +433,7 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
       expect(row?.attempts).toBe(2);
       expect(row?.lastError).toBe('controlled PG refusal');
     } finally {
-      scheduler.stop();
+      await scheduler.stop();
     }
   });
 
