@@ -231,37 +231,6 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
     expect(resp.status).toBe(400);
   });
 
-  it('logout remains successful when the audit-log write fails after session revocation', async () => {
-    const triggerDb = new SqliteExecutor(DB_PATH);
-    await triggerDb.execute({
-      sql: `CREATE TRIGGER fail_logout_audit
-            BEFORE INSERT ON audit_log
-            WHEN NEW.action = 'logout'
-            BEGIN SELECT RAISE(ABORT, 'audit store unavailable'); END`,
-      params: [],
-    });
-
-    try {
-      const resp = await fetch(`${BASE}/auth/logout`, {
-        method: 'POST',
-        headers: authHeaders(alice),
-      });
-      expect(resp.status).toBe(200);
-      expect(resp.headers.get('cache-control')).toBe('no-store');
-      expect(resp.headers.get('set-cookie')).toContain('Max-Age=0');
-      expect(await resp.json()).toEqual({ authenticated: false });
-
-      const state = await fetch(`${BASE}/auth/state`, {
-        headers: { cookie: `lkm_session=${alice.cookie}` },
-      });
-      expect(state.status).toBe(200);
-      expect(await state.json()).toEqual({ authenticated: false });
-    } finally {
-      await triggerDb.execute({ sql: 'DROP TRIGGER IF EXISTS fail_logout_audit', params: [] });
-      await triggerDb.close();
-    }
-  });
-
   it('logout revokes the session (CSRF-protected)', async () => {
     // without CSRF header → 403
     const noCsrf = await fetch(`${BASE}/auth/logout`, {
@@ -391,6 +360,39 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
     // (tokens/passwords are digested before storage; plaintext never logged)
     const logProbe = await fetch(`${BASE}/healthz`);
     expect(logProbe.status).toBe(200);
+  });
+
+  it('logout remains successful when the audit-log write fails after session revocation', async () => {
+    const triggerDb = new SqliteExecutor(DB_PATH);
+    await triggerDb.execute({
+      sql: `CREATE TRIGGER fail_logout_audit
+            BEFORE INSERT ON audit_log
+            WHEN NEW.action = 'logout'
+            BEGIN SELECT RAISE(ABORT, 'audit store unavailable'); END`,
+      params: [],
+    });
+
+    try {
+      const fresh = await login('alice', 'pw-alice-strong');
+      if (fresh.s === undefined) throw new Error('fresh login failed');
+      const resp = await fetch(`${BASE}/auth/logout`, {
+        method: 'POST',
+        headers: authHeaders(fresh.s),
+      });
+      expect(resp.status).toBe(200);
+      expect(resp.headers.get('cache-control')).toBe('no-store');
+      expect(resp.headers.get('set-cookie')).toContain('Max-Age=0');
+      expect(await resp.json()).toEqual({ authenticated: false });
+
+      const state = await fetch(`${BASE}/auth/state`, {
+        headers: { cookie: `lkm_session=${alice.cookie}` },
+      });
+      expect(state.status).toBe(200);
+      expect(await state.json()).toEqual({ authenticated: false });
+    } finally {
+      await triggerDb.execute({ sql: 'DROP TRIGGER IF EXISTS fail_logout_audit', params: [] });
+      await triggerDb.close();
+    }
   });
 
   it('rate limiting kicks in above the per-IP budget', async () => {
