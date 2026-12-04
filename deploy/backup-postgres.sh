@@ -62,7 +62,7 @@ const database = decodeURIComponent(url.pathname.slice(1));
 const user = decodeURIComponent(url.username);
 const password = decodeURIComponent(url.password);
 for (const [name, value] of Object.entries({ host, port, database, user, password })) {
-  if (/[\\r\\n]/.test(value)) throw new Error(`BACKUP_DATABASE_URL ${name} contains a line break`);
+  if (/[\r\n]/.test(value)) throw new Error(`BACKUP_DATABASE_URL ${name} contains a line break`);
 }
 const service = [
   '[backup]',
