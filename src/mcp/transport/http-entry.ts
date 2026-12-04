@@ -644,7 +644,7 @@ async function handleAuthAndUiRoutes(
     // a page refresh does not leave the user authenticated but unable to POST
     // protected actions such as logout. Never expose a token for bearer auth.
     let csrfToken: string | undefined;
-    if (auth.via === 'session' && authStore !== undefined) {
+    if (auth.via === 'session') {
       const cookie = cookieValue(req, sessionCookieName);
       if (cookie !== undefined) {
         csrfToken = await authStore.rotateSessionCsrf(cookie);
