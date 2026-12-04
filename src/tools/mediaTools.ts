@@ -27,6 +27,7 @@ import {
   MEDIA_MAX_BASE64_LENGTH,
   MEDIA_READINESS_MAX_POLLS,
   MEDIA_READINESS_POLL_MS,
+  MEDIA_READINESS_TOTAL_TIMEOUT_MS,
   isValidImageUrn,
 } from '../auth/linkedin/mediaProvider.js';
 import { ProviderError } from '../auth/linkedin/provider.js';
@@ -213,20 +214,36 @@ export async function uploadMediaTool(
     }
     // 3. bounded readiness poll (AVAILABLE or PROCESSING_FAILED only).
     let status = 'PROCESSING';
+    let readinessTimedOut = false;
     const imageUrn: string = init.imageUrn;
+    const readinessDeadline = ctx.now() + MEDIA_READINESS_TOTAL_TIMEOUT_MS;
     for (let i = 0; i < MEDIA_READINESS_MAX_POLLS; i++) {
-      const r = await provider.getMediaStatus({ accessToken, imageUrn });
+      const remainingMs = readinessDeadline - ctx.now();
+      if (remainingMs <= 0) {
+        readinessTimedOut = true;
+        break;
+      }
+      const r = await provider.getMediaStatus({ accessToken, imageUrn, timeoutMs: remainingMs });
       status = r.status;
       if (status === 'AVAILABLE' || status === 'PROCESSING_FAILED' || status === 'UNAVAILABLE') break;
-      // Non-terminal processing: bounded wait (real provider timing).
+      // Never let slow individual reads multiply into an unbounded lifecycle.
+      const waitMs = Math.min(MEDIA_READINESS_POLL_MS, readinessDeadline - ctx.now());
+      if (waitMs <= 0) {
+        readinessTimedOut = true;
+        break;
+      }
       await new Promise((r2) => {
-        setTimeout(r2, MEDIA_READINESS_POLL_MS);
+        setTimeout(r2, waitMs);
       });
     }
     if (status !== 'AVAILABLE') {
       return fail(
         `Media did not become available (status: ${status}).`,
-        status === 'PROCESSING_FAILED' ? 'processing-failed' : 'not-ready',
+        status === 'PROCESSING_FAILED'
+          ? 'processing-failed'
+          : readinessTimedOut
+            ? 'readiness-timeout'
+            : 'not-ready',
       );
     }
     return ok({
