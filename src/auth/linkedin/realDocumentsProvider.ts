@@ -8,9 +8,10 @@ import { LINKEDIN_API_VERSION } from './realProvider.js';
 export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider {
   constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000) {}
 
-  private async request(url: string, init: RequestInit, label: string): Promise<Response> {
+  private async request(url: string, init: RequestInit, label: string, timeoutMs = this.timeoutMs): Promise<Response> {
     const controller = new AbortController();
-    const timer = setTimeout(() => { controller.abort(); }, this.timeoutMs);
+    const boundedTimeoutMs = Math.max(1, Math.min(timeoutMs, this.timeoutMs));
+    const timer = setTimeout(() => { controller.abort(); }, boundedTimeoutMs);
     try {
       return await this.fetchImpl(url, { ...init, signal: controller.signal });
     } catch (err) {
@@ -46,11 +47,11 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
     throw new ProviderError('http-status', `documents transfer returned ${String(resp.status)} (outcome unknown)`, resp.status);
   }
 
-  async status(input: { accessToken: string; documentUrn: string }): Promise<DocumentStatus> {
+  async status(input: { accessToken: string; documentUrn: string; timeoutMs?: number }): Promise<DocumentStatus> {
     if (!DOCUMENT_URN_PATTERN.test(input.documentUrn)) throw new ProviderError('invalid-response', 'invalid document URN');
     const resp = await this.request(`${LINKEDIN_DOCUMENTS_ENDPOINT}/${encodeURIComponent(input.documentUrn)}`, {
       method: 'GET', redirect: 'error', headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION },
-    }, 'documents status');
+    }, 'documents status', input.timeoutMs);
     if (resp.status === 404) return 'UNAVAILABLE';
     if (resp.status >= 400 && resp.status < 500) throw new ProviderError('write-rejected', `documents status refused (${String(resp.status)})`, resp.status);
     if (resp.status >= 500) throw new ProviderError('http-status', `documents status returned ${String(resp.status)}`, resp.status);
