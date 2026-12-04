@@ -83,6 +83,38 @@ Monitor the exit status and verify that a new artifact and checksum arrive at
 the off-host destination every day. Do not treat a log line alone as proof of
 a recoverable backup.
 
+## Optional daily schedule (systemd)
+
+Backups are **not** run on deploy, application startup, CI, or every migration.
+The script is an explicit one-shot operation. For a Linux production host, an
+operator may opt into the supplied systemd timer, which runs at most once per
+day at 02:00 host-local time plus up to 30 minutes of jitter. Missed runs are
+started after the host returns because the timer is persistent.
+
+Install once (adjust the deployment root if it is not `/opt/linkedin-mcp`):
+
+```sh
+sudo install -d -m 0700 /etc/linkedin-mcp
+sudo install -m 0600 /dev/null /etc/linkedin-mcp/backup.env
+sudoedit /etc/linkedin-mcp/backup.env
+# Set BACKUP_AGE_RECIPIENT, BACKUP_DIR, BACKUP_RETENTION_DAYS and,
+# for managed PostgreSQL, BACKUP_DATABASE_URL + BACKUP_DATABASE_SSL=true.
+# For off-host S3 replication, also set BACKUP_S3_URI and configure the
+# host's short-lived AWS identity / IAM role. Never put static AWS keys here.
+sudo install -m 0644 systemd/linkedin-mcp-backup.service /etc/systemd/system/
+sudo install -m 0644 systemd/linkedin-mcp-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now linkedin-mcp-backup.timer
+systemctl list-timers linkedin-mcp-backup.timer
+```
+
+The service intentionally uses an explicit secret file and does not run a
+backup as part of deployment. To run a one-time backup manually, invoke
+`./backup-postgres.sh` with the required environment. To disable scheduled
+backups, run `sudo systemctl disable --now linkedin-mcp-backup.timer`.
+The timer does not perform restore drills; restores remain a separate,
+operator-confirmed operation against a separately provisioned empty database.
+
 ## Restore drill / recovery
 
 Restore only into a **new or otherwise empty database**. Do not point this
