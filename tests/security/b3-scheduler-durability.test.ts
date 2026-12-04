@@ -85,7 +85,7 @@ describe('watchdog timeout truthfulness (#41 §4.3)', () => {
     }))[0];
     expect(String(row?.status)).toBe('scheduled');
     expect(String(row?.last_error)).toBe('db glitch');
-    sched.stop();
+    await sched.stop();
     await exec2.close();
   });
 });
