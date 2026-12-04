@@ -102,7 +102,7 @@ export interface AuthUser {
 
 export interface SessionInfo {
   user: AuthUser;
-  csrfToken: string;
+  csrfTokenDigest: string;
   expiresAt: number;
 }
 
@@ -303,7 +303,7 @@ export class UserAuthStore {
         tenantId: String(row.tenant_id),
         role: String(row.role),
       },
-      csrfToken: String(row.csrf_token_hash), // digest handle for compare
+      csrfTokenDigest: String(row.csrf_token_hash),
       expiresAt: exp,
     };
   }
