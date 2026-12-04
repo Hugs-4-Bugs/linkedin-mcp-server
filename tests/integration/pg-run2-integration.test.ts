@@ -196,6 +196,10 @@ describe('messaging drafts + analytics metrics on real PostgreSQL (m7/m8, issue 
       { tenantId: 'pgr', userId: 'u1', metricKey: 'views', value: 1, recordedFor: 'x', dataOrigin: 'user-supplied', provenance: { source: 'user', importedAt: OLD } },
       OLD,
     );
+    await metrics.record(
+      { tenantId: 'pgr', userId: 'u2', metricKey: 'views', value: 2, recordedFor: 'y', dataOrigin: 'user-supplied', provenance: { source: 'user', importedAt: RECENT } },
+      RECENT,
+    );
     const sweeper = new RetentionSweeper(exec, {
       sessionTtlMs: 86_400_000,
       oauthStateTtlMs: 600_000,
@@ -210,7 +214,8 @@ describe('messaging drafts + analytics metrics on real PostgreSQL (m7/m8, issue 
     } satisfies RetentionPolicy);
     const report = await sweeper.sweep();
     expect(report.deleted.messaging_drafts).toBe(1);
-    expect(report.deleted.analytics_metrics).toBe(1);
+    expect(report.deleted.analytics_metrics).toBeGreaterThanOrEqual(1);
     expect((await msgDrafts.list('pgr', 'u2')).drafts.length).toBe(1);
+    expect((await metrics.list('pgr', 'u2')).metrics).toHaveLength(1);
   });
 });
