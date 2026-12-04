@@ -17,7 +17,8 @@
 # - Without: read-only probes only (healthz/ready/well-known/register).
 #
 # Exits non-zero if any check fails; prints one PASS/FAIL line
-# per check. No secrets are printed or stored.
+# per check. Secrets are never printed or passed in process arguments;
+# transient bearer config is private and deleted automatically on exit.
 set -u
 umask 077
 
