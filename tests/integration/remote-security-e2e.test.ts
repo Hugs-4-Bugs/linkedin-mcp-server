@@ -75,7 +75,7 @@ interface Session {
 async function login(username: string, password: string): Promise<{ status: number; s?: Session; body: Record<string, unknown> }> {
   const resp = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: BASE },
     body: JSON.stringify({ username, password }),
   });
   const body = (await resp.json()) as Record<string, unknown>;
@@ -255,7 +255,7 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
     const big = 'x'.repeat(2 * 1024 * 1024); // 2 MiB > default 1 MiB cap
     const resp = await fetch(`${BASE}/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({ username: big, password: 'x' }),
     });
     expect(resp.status).toBe(413);
