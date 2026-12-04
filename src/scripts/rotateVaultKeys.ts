@@ -16,7 +16,14 @@ async function main(): Promise<void> {
   if (config.TOKEN_VAULT_KEY === undefined) throw new Error('TOKEN_VAULT_KEY must be the new active key');
   const exec: SqlExecutor = config.DATABASE_URL.startsWith('sqlite:')
     ? new SqliteExecutor(config.DATABASE_URL.slice('sqlite:'.length) || ':memory:')
-    : new PostgresExecutor({ url: config.DATABASE_URL, max: 2 });
+    : new PostgresExecutor({
+      url: config.DATABASE_URL,
+      max: Math.min(config.DATABASE_POOL_MAX, 2),
+      connectionTimeoutMs: config.DATABASE_CONNECTION_TIMEOUT_MS,
+      idleTimeoutMs: config.DATABASE_IDLE_TIMEOUT_MS,
+      statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+      ...(config.DATABASE_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+    });
   try {
     await applyMigrations(exec);
     const vault = new SqlTokenVault(exec, config.TOKEN_VAULT_KEY, config.TOKEN_VAULT_PREVIOUS_KEYS);
