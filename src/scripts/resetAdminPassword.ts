@@ -35,7 +35,10 @@ async function main(): Promise<void> {
 
     console.log(`Password successfully reset for: ${username}`);
     console.log(`Active sessions revoked: ${String(result.revokedSessions)}`);
-    console.log('Existing user and tenant identity preserved.');
+    console.log(`API tokens revoked: ${String(result.revokedApiTokens)}`);
+    console.log(`MCP OAuth tokens revoked: ${String(result.revokedOAuthTokens)}`);
+    console.log(`Pending OAuth authorization codes deleted: ${String(result.deletedOAuthCodes)}`);
+    console.log('Existing user, tenant identity and LinkedIn connection preserved.');
   } finally {
     await runtime.close();
   }
