@@ -14,11 +14,11 @@
  * No duplicate execution: the claim transition is the idempotency
  * boundary; retries re-enter through claimDue, never by re-submitting.
  * A provider 'unknown outcome' failure (network cut after submission)
- * marks the row failed — the duplicate-content ledger protects a
- * re-submit at the tool layer anyway (ADR-016: no auto-retry).
+ * marks the row ambiguous and is never retried (ADR-016: no auto-retry).
  *
- * Restart survival: rows live in SQL; recoverInterrupted() at startup
- * recovers rows a crashed worker left in 'running'.
+ * Restart and live-instance survival: rows live in SQL; recoverInterrupted()
+ * runs at startup and periodically to reclaim stale 'running' leases while
+ * converting stale 'publishing' leases to ambiguous (never blind-retry).
  */
 import { createLogger } from '../observability/logger.js';
 import type { AppRuntime } from '../mcp/serverFactory.js';
@@ -202,7 +202,7 @@ export class PostScheduler {
     }
   }
 
-  /** Startup recovery: re-schedule rows a crash left 'running'. */
+  /** Recover stale leases: requeue pre-publication crashes; fence publishing as ambiguous. */
   async recover(): Promise<number> {
     const n = await this.store.recoverInterrupted(2 * this.executionTimeoutMs + 30_000);
     this.lastRecoveryAtMs = this.opts.now();
