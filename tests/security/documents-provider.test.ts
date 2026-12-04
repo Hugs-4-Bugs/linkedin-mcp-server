@@ -19,7 +19,7 @@ describe('LinkedIn Documents API provider safety', () => {
 
   it('honors a shorter readiness-status timeout instead of using the provider default', async () => {
     const fetcher = vi.fn((_url: string | URL, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      init.signal?.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
     }));
     const provider = new LinkedInRealDocumentsProvider(fetcher, 5_000);
     await expect(provider.status({ accessToken: 'secret', documentUrn: 'urn:li:document:abc_123', timeoutMs: 1 }))
