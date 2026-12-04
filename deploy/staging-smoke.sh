@@ -10,6 +10,7 @@
 # OAuth route gating, body cap and console availability. Credentials are
 # environment/stdin-only; never pass passwords as command-line arguments.
 set -uo pipefail
+umask 077
 
 BASE="${1:?usage: staging-smoke.sh https://host}"
 if [ "${2:-}" != "" ] || [ "${3:-}" != "" ]; then
