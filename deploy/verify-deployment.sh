@@ -6,20 +6,26 @@
 # (PKCE S256) and a bearer-authenticated MCP initialize on /mcp.
 #
 # Usage:
-#   ./verify-deployment.sh https://your-host.example.com [username] [password]
+#   ./verify-deployment.sh https://your-host.example.com
+#   VERIFY_USERNAME=admin VERIFY_PASSWORD=<secret> ./verify-deployment.sh https://your-host.example.com
 #
-# - With username+password: also drives authorize (inline sign-in +
-#   consent via form POSTs) and the token exchange, proving the full
-#   connector handshake against the live host.
+# - With VERIFY_USERNAME + VERIFY_PASSWORD: also drives authorize (inline
+#   sign-in + consent) and token exchange against the live host. The password
+#   is piped to curl on stdin; it is never a command-line argument.
 # - Without: read-only probes only (healthz/ready/well-known/register).
 #
 # Exits non-zero on the first failed check; prints one PASS/FAIL line
 # per check. No secrets are printed or stored.
 set -u
 
-BASE="${1:?usage: verify-deployment.sh <base-url> [username] [password]}"
-USER_NAME="${2:-}"
-USER_PASS="${3:-}"
+BASE="${1:?usage: verify-deployment.sh <base-url>}"
+if [ "${3:-}" != "" ]; then
+  echo "Do not pass passwords as command-line arguments; set VERIFY_PASSWORD in the environment." >&2
+  exit 2
+fi
+USER_NAME="${VERIFY_USERNAME:-${2:-}}"
+USER_PASS="${VERIFY_PASSWORD:-}"
+unset VERIFY_PASSWORD
 BASE="${BASE%/}"
 
 PASS=0; FAIL=0
@@ -68,9 +74,10 @@ check "401 carries WWW-Authenticate resource_metadata" "1" "$(printf '%s' "$WWW"
 if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
   VERIFIER="deploymentverifierdeploymentverifierdeploymentverifier42"
   CHALLENGE="$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
-  AUTH_PARAMS="client_id=$CLIENT_ID&redirect_uri=https%3A%2F%2Fchatgpt.com%2Fconnector_platform_oauth_redirect&response_type=code&code_challenge=$CHALLENGE&code_challenge_method=S256&state=verify"
-  # inline sign-in + consent in one POST (the cold-connector flow)
-  LOCATION="$(curl -s -o /dev/null -w '%{redirect_url}' -X POST "$BASE/oauth/authorize" \
+  # inline sign-in + consent in one POST (the cold-connector flow). Password
+  # is supplied through stdin so it is absent from curl's process arguments.
+  LOCATION="$(printf '%s' "$USER_PASS" | curl -s -o /dev/null -w '%{redirect_url}' -X POST "$BASE/oauth/authorize" \
+    -H "Origin: $BASE" \
     -H 'content-type: application/x-www-form-urlencoded' \
     --data-urlencode "client_id=$CLIENT_ID" \
     --data-urlencode "redirect_uri=https://chatgpt.com/connector_platform_oauth_redirect" \
@@ -79,7 +86,7 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
     --data-urlencode "code_challenge_method=S256" \
     --data-urlencode "state=verify" \
     --data-urlencode "username=$USER_NAME" \
-    --data-urlencode "password=$USER_PASS" \
+    --data-urlencode "password@-" \
     --data-urlencode "consent=yes")"
   CODE="$(printf '%s' "$LOCATION" | grep -oE 'code=[^&]*' | cut -d= -f2)"
   check "authorize round-trip issues a code" "1" "$([ -n "$CODE" ] && echo 1 || echo 0)"
@@ -105,6 +112,7 @@ else
   echo "NOTE  credentials not supplied: authorize/token/bearer steps skipped (read-only probes only)"
 fi
 
+unset USER_PASS
 echo
 echo "result: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
