@@ -295,7 +295,7 @@ async function authenticate(
   if (cookie !== undefined) {
     try {
       const session = await parts.authStore.resolveSession(cookie);
-      return { tenantId: session.user.tenantId, via: 'session', csrf: session.csrfToken };
+      return { tenantId: session.user.tenantId, via: 'session', csrf: session.csrfTokenDigest };
     } catch {
       return null;
     }
