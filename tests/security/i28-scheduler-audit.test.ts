@@ -183,7 +183,7 @@ describe('issue #28 — scheduled publish writes the SAME audit row + tool metri
       },
     );
     await bare.drain();
-    bare.stop(); // returns void
+    await bare.stop(); // waits for any active drain
     const after = (await auditRows(tenantId)).length;
     expect(after).toBe(before); // no audit row from the unaudited path
   }, 30_000);
