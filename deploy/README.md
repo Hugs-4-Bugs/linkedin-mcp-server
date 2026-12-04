@@ -10,7 +10,7 @@ runbooks; the first real deployment is a manual owner action (§Manual steps).
 ```
 Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333) ──> Postgres 17
                                                  │
-                                                 ├── /mcp       MCP (session or bearer auth)
+                                                 ├── /mcp       MCP (OAuth 2.1 bearer / session / API bearer)
                                                  ├── /admin     console UI
                                                  ├── /auth/*    login/logout/state
                                                  ├── /linkedin/* OAuth 3LO routes
@@ -36,8 +36,10 @@ Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333)
    `PUBLIC_HOSTNAME`, `POSTGRES_PASSWORD`, LinkedIn credentials,
    `TOKEN_VAULT_KEY` (32-byte base64: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`).
 3. `cd deploy && docker compose up -d`.
-4. Create the first console user (keep the DB URL identical):
-   `docker compose exec app node dist/scripts/bootstrapAdmin.js <username> '<password>'`
+4. Create the first console user (keep the DB URL identical). Enter the password at a hidden prompt inside the container; do not pass it as a command argument:
+   ```sh
+   docker compose exec app sh -lc 'printf "Admin password: "; read -r -s BOOTSTRAP_ADMIN_PASSWORD; printf "\\n"; export BOOTSTRAP_ADMIN_PASSWORD; node dist/scripts/bootstrapAdmin.js <username>; unset BOOTSTRAP_ADMIN_PASSWORD'
+   ```
 5. Open `https://<hostname>/admin`, sign in, Connect LinkedIn, publish.
 
 ## Operations
@@ -46,14 +48,17 @@ Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333)
   `node dist/scripts/preflight.js` — validates env shape, secret strength,
   DB reachability and applies/verifies migrations. Compose deployments:
   set `PREFLIGHT_COMPOSE=1` to also check `POSTGRES_PASSWORD`.
-- **Post-deploy smoke** (run against the live host URL):
-  `./deploy/staging-smoke.sh https://<host> [user] [pass]` — 10 checks:
-  TLS/health/security headers/401 enforcement/console/body cap/login/
-  authenticated MCP initialize. All must pass before connector testing.
+- **Post-deploy smoke** (run against the live host URL). Read the password silently; the script passes it to the login request over stdin, never as an argument:
+  ```sh
+  printf "Smoke-test password: "; read -r -s SMOKE_PASS; printf "\\n"
+  export SMOKE_PASS
+  SMOKE_USER=<username> ./deploy/staging-smoke.sh https://<host>
+  unset SMOKE_PASS
+  ```
+  The script performs TLS/health/security-header/401/console/body-cap/login/authenticated-MCP checks. All must pass before connector testing.
 - **Health**: `GET /healthz` → `{ok, backend, env}` (also the container
   HEALTHCHECK).
-- **Graceful shutdown**: SIGTERM/SIGINT → stop accepting → close DB pool →
-  exit 0 (10 s hard cap).
+- **Graceful shutdown**: SIGTERM/SIGINT → stop accepting → drain in-flight scheduler/publishing work → close DB pool → exit 0 (10 s hard cap).
 - **Migrations**: automatic at startup; a new migration = new entry in
   `src/storage/migrations.ts` (both dialects) + deployment note.
 - **Backups**: `pg_dump` nightly (see `07_OPERATIONS/BACKUP_AND_RECOVERY.md`);
@@ -69,18 +74,12 @@ Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333)
 ## Security posture (enforced in code, verified by
 `tests/integration/remote-security-e2e.test.ts`)
 
-- `/mcp` and OAuth routes require authentication whenever persistent
-  storage is active (401 otherwise); local dev loopback without
-  `DATABASE_URL` stays open for the M1–M4 workflow.
-- Tenant identity derives ONLY from the session credential / API token
-  (AsyncLocalStorage to the tool layer); caller-supplied tenant headers are
-  never read.
-- Session tokens + CSRF tokens stored as SHA-256 digests; passwords scrypt
-  (N=16384); uniform 401 messages (no user enumeration).
-- Security headers (CSP `default-src 'none'`, nosniff, DENY, no-referrer),
-  per-IP rate limit, request body cap (413), bounded mock-consent redirects.
-- LinkedIn tokens sealed AES-256-GCM before storage (DB never sees
-  plaintext); disconnect deletes rows.
+- `/mcp` requires a valid session or bearer credential whenever persistent storage is active (401 otherwise). OAuth discovery, dynamic registration and authorization entrypoints are intentionally public protocol endpoints; token exchange requires a valid client/code/PKCE proof, while browser login and consent POSTs are same-origin checked. LinkedIn connection routes require a session. Local dev loopback without `DATABASE_URL` stays open for the M1–M4 workflow.
+- Tenant identity derives ONLY from the authenticated session, API token or MCP OAuth principal (AsyncLocalStorage to the tool layer); caller-supplied tenant headers are never read.
+- Server-side session, API, MCP OAuth and CSRF token values are stored as SHA-256 digests; passwords use scrypt (N=16384); authentication errors are uniform.
+- Browser login and OAuth authorization/consent POSTs validate same-origin Origin; logout uses a session-bound CSRF digest.
+- Security headers (CSP `default-src 'none'`, nosniff, DENY, no-referrer), per-IP rate limit, request body cap (413), bounded consent redirects.
+- LinkedIn tokens sealed AES-256-GCM before storage (DB never sees plaintext); disconnect deletes the connected owner's row. Operator password reset revokes sessions, API tokens and MCP OAuth grants while preserving the LinkedIn connection; account erasure removes the vault row and tenant-owned application records.
 - Production config fail-fast: mock auth or mock OAuth provider or missing
   persistence/vault key → startup error, not a silent fallback.
 
