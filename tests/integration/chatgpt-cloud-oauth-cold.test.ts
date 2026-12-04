@@ -21,6 +21,7 @@
  *      with a generic error and NEVER issue a code.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { createHash } from 'node:crypto';
@@ -315,6 +316,23 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     const result = call.json?.result as { content?: { text?: string }[] } | undefined;
     const text = result?.content?.[0]?.text ?? '';
     expect(text).toContain('linkedin-mcp-server');
+
+    // Exercise the official MCP client transport with the actual OAuth 2.1
+    // access token minted above (not a console cookie or API token).
+    const sdkClient = new Client({ name: 'chatgpt-oauth-sdk-e2e', version: '1.0.0' });
+    const sdkTransport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
+      authProvider: { token: () => Promise.resolve(access) },
+    });
+    try {
+      await sdkClient.connect(sdkTransport);
+      const discovered = await sdkClient.listTools();
+      expect(discovered.tools.map((tool) => tool.name)).toContain('linkedin_status');
+      const sdkCall = await sdkClient.callTool({ name: 'status', arguments: {} });
+      expect(sdkCall.isError).not.toBe(true);
+      expect(JSON.stringify(sdkCall)).toContain('linkedin-mcp-server');
+    } finally {
+      await sdkClient.close();
+    }
   });
 
   it('adversarial: consent without a session or credentials returns login page, not 500', async () => {
