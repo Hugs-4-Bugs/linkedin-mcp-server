@@ -572,6 +572,7 @@ async function handleAuthAndUiRoutes(
       const secure = runtime.config.ENVIRONMENT === 'local' ? '' : '; Secure';
       res.writeHead(200, {
         'content-type': 'application/json',
+        'cache-control': 'no-store',
         'set-cookie': `${runtime.config.SESSION_COOKIE_NAME}=${session.token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(Math.floor(runtime.config.SESSION_TTL_SECONDS))}${secure}`,
       });
       res.end(JSON.stringify({
@@ -620,11 +621,11 @@ async function handleAuthAndUiRoutes(
   }
   if (path === '/auth/state' && req.method === 'GET') {
     if (auth === null) {
-      res.writeHead(200, { 'content-type': 'application/json' });
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify({ authenticated: false }));
       return true;
     }
-    res.writeHead(200, { 'content-type': 'application/json' });
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
     res.end(JSON.stringify({
       authenticated: true,
       tenantId: auth.tenantId,
