@@ -86,7 +86,7 @@ beforeAll(async () => {
 
   const resp = await fetch(`http://127.0.0.1:${String(PORT_SELFHOST)}/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: `http://127.0.0.1:${String(PORT_SELFHOST)}` },
     body: JSON.stringify({ username: 'selfhost', password: PW }),
   });
   const body = (await resp.json()) as Record<string, unknown>;
