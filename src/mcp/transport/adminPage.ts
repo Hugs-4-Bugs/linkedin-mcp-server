@@ -315,7 +315,8 @@ async function boot() {
   const { body } = await api('/auth/state');
   if (!body.authenticated) { $('anon').style.display = ''; return; }
   M.me = body;
-  M.csrf = sessionStorage.getItem('csrf-' + body.tenantId) || null;
+  M.csrf = body.csrfToken || sessionStorage.getItem('csrf-' + body.tenantId) || null;
+  if (body.csrfToken) sessionStorage.setItem('csrf-' + body.tenantId, body.csrfToken);
   try { await mcpInitialize(); } catch (e) { toast('MCP session failed: ' + e.message, 'err'); }
   showApp();
 }
