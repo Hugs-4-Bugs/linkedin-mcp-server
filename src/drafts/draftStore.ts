@@ -28,14 +28,15 @@ const DRAFT_ID_PATTERN = /^[0-9a-f]{24}$/;
 
 /** Typed bound assertion shared by create() (store-level §3.2 gate). */
 function assertDraftInput(input: { tenantId: string; userId: string; text: string; title?: string | undefined }): void {
-  if (input.text.length < 1 || input.text.length > DRAFT_TEXT_MAX) {
-    throw new DraftError(`Draft text must be 1..${String(DRAFT_TEXT_MAX)} characters.`, 'invalid-input');
+  if (input.text.length < 1 || input.text.length > DRAFT_TEXT_MAX || input.text.trim().length === 0) {
+    throw new DraftError(`Draft text must be 1..${String(DRAFT_TEXT_MAX)} non-blank characters.`, 'invalid-input');
   }
   if (input.title !== undefined && input.title.length > DRAFT_TITLE_MAX) {
     throw new DraftError(`Draft title must be at most ${String(DRAFT_TITLE_MAX)} characters.`, 'invalid-input');
   }
-  if (input.tenantId.length === 0 || input.userId.length === 0) {
-    throw new DraftError('Draft ownership identifiers are required.', 'invalid-input');
+  if (input.tenantId.length === 0 || input.userId.length === 0 ||
+      input.tenantId.length > 256 || input.userId.length > 256) {
+    throw new DraftError('Draft ownership identifiers must be 1..256 characters.', 'invalid-input');
   }
 }
 
@@ -157,6 +158,9 @@ export class SqlDraftStore {
     id = randomDraftId(),
   ): Promise<DraftRow> {
     assertDraftInput(input);
+    if (!DRAFT_ID_PATTERN.test(id)) {
+      throw new DraftError('Draft id is malformed.', 'invalid-input');
+    }
     await this.exec.execute({
       sql: `INSERT INTO drafts (id, tenant_id, user_id, text, title, version, created_at, updated_at)
             VALUES ($1, $2, $3, $4, $5, 1, $6, $6)`,
@@ -196,9 +200,9 @@ export class SqlDraftStore {
     // row's composite "iso\x00id" — opaque to the caller, stable ordering.
     const params: unknown[] = [tenantId, userId, limit + 1];
     let where = '';
-    if (opts.cursor !== undefined && opts.cursor !== '') {
-      // Owner-bound, validated cursor; forged/cross-owner/malformed are
-      // rejected BEFORE any query (fail-closed).
+    if (opts.cursor !== undefined) {
+      // Owner-bound, validated cursor; forged/cross-owner/malformed (including
+      // an empty string) are rejected BEFORE any query (fail-closed).
       const c = decodeCursor(opts.cursor, this.cursorSecret, tenantId, userId);
       where = ` AND (updated_at, id) < ($4, $5)`;
       params.push(c.updatedAt, c.id);
@@ -237,8 +241,15 @@ export class SqlDraftStore {
   ): Promise<DraftRow> {
     // Store-level bounds (issue #44 §3.2): same enforcement at the
     // persistence boundary as create().
-    if (patch.text !== undefined && (patch.text.length < 1 || patch.text.length > DRAFT_TEXT_MAX)) {
-      throw new DraftError(`Draft text must be 1..${String(DRAFT_TEXT_MAX)} characters.`, 'invalid-input');
+    if (!DRAFT_ID_PATTERN.test(id)) {
+      throw new DraftError('Draft id is malformed.', 'invalid-input');
+    }
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 1) {
+      throw new DraftError('expectedVersion must be a positive integer.', 'invalid-input');
+    }
+    if (patch.text !== undefined &&
+        (patch.text.length < 1 || patch.text.length > DRAFT_TEXT_MAX || patch.text.trim().length === 0)) {
+      throw new DraftError(`Draft text must be 1..${String(DRAFT_TEXT_MAX)} non-blank characters.`, 'invalid-input');
     }
     if (patch.title !== undefined && patch.title !== null && patch.title.length > DRAFT_TITLE_MAX) {
       throw new DraftError(`Draft title must be at most ${String(DRAFT_TITLE_MAX)} characters.`, 'invalid-input');
