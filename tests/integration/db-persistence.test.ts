@@ -17,10 +17,9 @@ import {
   SqlPublishBudget,
 } from '../../src/auth/linkedin/sqlPublishStores.js';
 import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
-import { LOCAL_DEV_TENANT, type TenantContext } from '../../src/identity/tenant.js';
+import { LOCAL_DEV_TENANT, tenantKey, type TenantContext } from '../../src/identity/tenant.js';
 import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 import { fingerprintPostText } from '../../src/auth/linkedin/postOperationStore.js';
-import { tenantKey } from '../../src/identity/tenant.js';
 
 const OTHER: TenantContext = { tenantId: 'tenant-other', userId: 'tenant-other' };
 const KEY = generateVaultKey(); // same key across the restart simulation
@@ -65,35 +64,39 @@ describe('persistent token vault (encrypted at rest)', () => {
     expect(got).toEqual(tokens);
   });
   it('rotates legacy ciphertext using a previous key without losing token data', async () => {
-    const oldKey = generateVaultKey();
-    const newKey = generateVaultKey();
-    const tenant: TenantContext = { tenantId: 'tenant-key-rotation', userId: 'rotation-user' };
-    const original = {
-      accessToken: 'rotation-token-canary',
-      expiresAt: Date.now() + 60_000,
-      scopes: ['openid', 'profile'],
-      memberSub: 'member-rotation',
-    };
-    await new SqlTokenVault(exec, oldKey).put(tenant, original);
-    await exec.execute({
-      sql: "UPDATE linkedin_tokens SET key_id = 'legacy' WHERE tenant_id = $1",
-      params: [tenantKey(tenant)],
-    });
+    const rotationExec = new SqliteExecutor(join(dir, 'rotation.db'));
+    try {
+      await applyMigrations(rotationExec);
+      const oldKey = generateVaultKey();
+      const newKey = generateVaultKey();
+      const tenant: TenantContext = { tenantId: 'tenant-key-rotation', userId: 'rotation-user' };
+      const original = {
+        accessToken: 'rotation-token-canary',
+        expiresAt: Date.now() + 60_000,
+        scopes: ['openid', 'profile'],
+        memberSub: 'member-rotation',
+      };
+      await new SqlTokenVault(rotationExec, oldKey).put(tenant, original);
+      await rotationExec.execute({
+        sql: "UPDATE linkedin_tokens SET key_id = 'legacy' WHERE tenant_id = $1",
+        params: [tenantKey(tenant)],
+      });
 
-    const oldId = vaultKeyId(Buffer.from(oldKey, 'base64'));
-    const rotatedVault = new SqlTokenVault(exec, newKey, JSON.stringify({ [oldId]: oldKey }));
-    const result = await rotatedVault.rotateAll();
-    expect(result.rotated).toBe(1);
+      const oldId = vaultKeyId(Buffer.from(oldKey, 'base64'));
+      const rotatedVault = new SqlTokenVault(rotationExec, newKey, JSON.stringify({ [oldId]: oldKey }));
+      const result = await rotatedVault.rotateAll();
+      expect(result).toEqual({ scanned: 1, rotated: 1 });
 
-    const row = (await exec.query({
-      sql: 'SELECT key_id, ciphertext FROM linkedin_tokens WHERE tenant_id = $1',
-      params: [tenantKey(tenant)],
-    }))[0];
-    expect(String(row.key_id)).toBe(vaultKeyId(Buffer.from(newKey, 'base64')));
-    expect(String(row.ciphertext)).not.toContain(original.accessToken);
-    expect(await rotatedVault.get(tenant)).toEqual(original);
-
-    await exec.execute({ sql: 'DELETE FROM linkedin_tokens WHERE tenant_id = $1', params: [tenantKey(tenant)] });
+      const row = (await rotationExec.query({
+        sql: 'SELECT key_id, ciphertext FROM linkedin_tokens WHERE tenant_id = $1',
+        params: [tenantKey(tenant)],
+      }))[0];
+      expect(String(row.key_id)).toBe(vaultKeyId(Buffer.from(newKey, 'base64')));
+      expect(String(row.ciphertext)).not.toContain(original.accessToken);
+      expect(await rotatedVault.get(tenant)).toEqual(original);
+    } finally {
+      await rotationExec.close();
+    }
   });
 
   it('stores ONLY ciphertext: no plaintext token in the table', async () => {
