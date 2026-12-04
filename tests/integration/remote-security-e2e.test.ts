@@ -251,6 +251,17 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
     expect(body.authenticated).toBe(false);
   });
 
+  it('rejects login POSTs without a same-origin browser Origin', async () => {
+    const resp = await fetch(`${BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://attacker.example' },
+      body: JSON.stringify({ username: 'alice', password: 'correct-password' }),
+    });
+    expect(resp.status).toBe(403);
+    const body = await resp.json() as Record<string, unknown>;
+    expect(body.error).toBe('origin validation failed');
+  });
+
   it('request body over the cap is refused (413)', async () => {
     const big = 'x'.repeat(2 * 1024 * 1024); // 2 MiB > default 1 MiB cap
     const resp = await fetch(`${BASE}/auth/login`, {
