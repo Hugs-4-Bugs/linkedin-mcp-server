@@ -276,14 +276,16 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
   const tokens = await ctx.vault.get(ctx.tenant).catch(() => undefined);
   const scopes: readonly string[] = tokens?.scopes ?? [];
   const connected = tokens !== undefined && tokens.expiresAt > ctx.now();
+  const liveLinkedInProvider = ctx.config.OAUTH_PROVIDER === 'linkedin';
   const has = (s: string): boolean => scopes.includes(s);
 
   const report: CapabilityReport[] = [
     {
       capability: 'text-post-publishing',
-      status: connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection',
-      detail:
-        connected && has('w_member_social')
+      status: !liveLinkedInProvider ? 'disabled' : connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection',
+      detail: !liveLinkedInProvider
+        ? 'Mock OAuth provider is active: text publishing is simulated and does not reach LinkedIn. Configure OAUTH_PROVIDER=linkedin with approved credentials for live publishing.'
+        : connected && has('w_member_social')
           ? 'Connected account can publish text posts via the official LinkedIn Posts API (w_member_social granted).'
           : connected
             ? 'Connected, but the w_member_social scope was not granted by this connection.'
@@ -292,14 +294,18 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
     },
     {
       capability: 'profile-reading',
-      status: connected ? (has('openid') || has('profile') ? 'available' : 'requires-scope') : 'requires-connection',
-      detail: 'Reads the connected account\u2019s own profile via OIDC userinfo. Self-profile only.',
+      status: !liveLinkedInProvider ? 'disabled' : connected ? (has('openid') || has('profile') ? 'available' : 'requires-scope') : 'requires-connection',
+      detail: !liveLinkedInProvider
+        ? 'Mock OAuth provider is active: profile data is simulated and does not come from LinkedIn. Configure OAUTH_PROVIDER=linkedin for live OIDC userinfo.'
+        : 'Reads the connected account\u2019s own profile via OIDC userinfo. Self-profile only.',
       requiredScope: 'openid',
     },
     {
       capability: 'granted-scope-visibility',
       status: 'available',
-      detail: 'linkedin_list_granted_scopes reports the scopes actually granted by the connection.',
+      detail: liveLinkedInProvider
+        ? 'linkedin_list_granted_scopes reports the scopes actually granted by the LinkedIn connection.'
+        : 'linkedin_list_granted_scopes reports the stored mock scope set; these are simulated and are not LinkedIn-granted permissions.',
     },
     {
       capability: 'persistent-drafts',
@@ -319,15 +325,20 @@ export async function capabilitiesTool(ctx: ToolContext): Promise<ToolResult> {
     },
     {
       capability: 'image-post-publishing',
-      status: ctx.config.LINKEDIN_MEDIA_ENABLED ? (connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection') : 'disabled',
-      detail:
-        ctx.config.LINKEDIN_MEDIA_ENABLED
-          ? connected
-            ? has('w_member_social')
-              ? 'Image publishing via the official Images API lifecycle (initializeUpload, binary transfer, readiness, content.media publish).'
-              : 'Media publishing enabled but the w_member_social scope was not granted by this connection.'
-            : 'Media publishing enabled; connect an account with w_member_social first.'
-          : 'Media publishing is disabled on this deployment (LINKEDIN_MEDIA_ENABLED unset); requires LinkedIn app media-upload access.',
+      status: !ctx.config.LINKEDIN_MEDIA_ENABLED || !liveLinkedInProvider || ctx.mediaProvider === undefined
+        ? 'disabled'
+        : connected ? (has('w_member_social') ? 'available' : 'requires-scope') : 'requires-connection',
+      detail: !ctx.config.LINKEDIN_MEDIA_ENABLED
+        ? 'Media publishing is disabled on this deployment (LINKEDIN_MEDIA_ENABLED unset); requires LinkedIn app media-upload access.'
+        : !liveLinkedInProvider
+          ? 'Mock OAuth provider is active: image upload and publishing are simulated and do not reach LinkedIn.'
+          : ctx.mediaProvider === undefined
+            ? 'Media publishing is enabled but the real Images API provider is not configured.'
+            : connected
+              ? has('w_member_social')
+                ? 'Image publishing via the official Images API lifecycle (initializeUpload, binary transfer, readiness, content.media publish).'
+                : 'Media publishing enabled but the w_member_social scope was not granted by this connection.'
+              : 'Media publishing enabled; connect an account with w_member_social first.',
       requiredScope: 'w_member_social',
     },
     {
