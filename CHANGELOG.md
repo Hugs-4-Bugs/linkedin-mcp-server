@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased — 2026-12-04] — authentication, deployment and release hardening
+
+- Login and MCP OAuth authorization form POSTs enforce same-origin Origin checks; bounded request parsing occurs before rejection so oversized bodies retain deterministic 413 behavior.
+- Session-state responses are non-cacheable and do not disclose stored CSRF digests. Console UI retains the raw CSRF value only in tab-scoped session storage.
+- Operator password reset is restricted to admin accounts, reads the new password from the environment (never argv), and revokes sessions, API tokens, MCP OAuth grants and pending authorization state while preserving the LinkedIn connection.
+- Admin bootstrap also reads its password from the environment only. The operator runbook documents hidden-prompt usage.
+- Account erasure includes encrypted LinkedIn token-vault rows and outreach data, uses the composite owner key where required, and verifies that other tenants' vault records survive.
+- Media readiness is deadline-bounded and reports the existing media URN on processing failure; scheduler shutdown drains in-flight work before database closure.
+- SQLite and PostgreSQL migration startup is serialized across instances.
+- Deployment smoke/verifier scripts use private temporary files, clean up on exit, and keep credentials/OAuth codes/bearer values out of process arguments.
+- CI now syntax-checks deployment and maintenance shell scripts in addition to typecheck, lint, build, tests, dependency audit and secret scan.
+- Security/privacy/commercial/trademark documents now distinguish current AGPL self-hosting from any future hosted service; hosted terms remain a non-effective draft.
+
+
+
 ## [Unreleased — 2026-12-03] — workflow completion and Batch 1/2 hardening
 
 ### Added
