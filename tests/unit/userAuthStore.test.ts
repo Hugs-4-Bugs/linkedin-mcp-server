@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SqliteExecutor } from '../../src/storage/sqliteExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
 import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
+import { SqlTokenVault } from '../../src/auth/linkedin/sqlTokenVault.js';
+import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
 
 describe('UserAuthStore account erasure', () => {
   it('deletes tenant-owned records across newer product tables atomically', async () => {
@@ -11,6 +13,16 @@ describe('UserAuthStore account erasure', () => {
     const user = await auth.createUser('erase-me', 'test-password');
     const other = await auth.createUser('keep-me', 'test-password');
     const session = await auth.issueSession(user);
+    const vault = new SqlTokenVault(exec, generateVaultKey());
+    const tenantContext = { tenantId: user.tenantId, userId: user.id };
+    await vault.put(tenantContext, {
+      accessToken: 'encrypted-linkedin-token',
+      expiresAt: Date.now() + 60_000,
+      scopes: ['w_member_social'],
+    });
+    await expect(vault.get(tenantContext)).resolves.toMatchObject({
+      accessToken: 'encrypted-linkedin-token',
+    });
 
     await exec.execute({
       sql: 'INSERT INTO scheduled_posts (id, tenant_id, post_text, run_at) VALUES ($1, $2, $3, $4)',
@@ -59,6 +71,7 @@ describe('UserAuthStore account erasure', () => {
 
     await expect(auth.deleteUser(user.id)).resolves.toBe(1);
     await expect(auth.resolveSession(session.token)).rejects.toThrow();
+    await expect(vault.get(tenantContext)).resolves.toBeUndefined();
     const checks = [
       ['scheduled_posts', 'tenant_id', user.tenantId],
       ['jobs', 'tenant_id', user.tenantId],
