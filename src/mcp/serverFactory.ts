@@ -374,7 +374,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
   }
-  const vault = new SqlTokenVault(exec, vaultKey);
+  const vault = new SqlTokenVault(exec, vaultKey, config.TOKEN_VAULT_PREVIOUS_KEYS);
   const stateStore = new SqlOAuthStateStore(exec, config.OAUTH_STATE_TTL_SECONDS * 1000);
   const connection = new LinkedInConnectionService(config, provider, vault, () => Date.now(), stateStore);
   const postOps = new SqlPostOperationStore(
