@@ -384,3 +384,18 @@ describe('store-level malformed input rejection (#44 §3.2)', () => {
       .rejects.toMatchObject({ code: 'invalid-input' });
   });
 });
+
+
+describe('owner-bound pagination cursors', () => {
+  it('rejects a signed cursor when reused by another tenant or user', async () => {
+    await store.create({ tenantId: 'cursor-owner-tenant', userId: 'cursor-owner-user', text: 'first' }, '2026-12-01T00:00:00.000Z');
+    await store.create({ tenantId: 'cursor-owner-tenant', userId: 'cursor-owner-user', text: 'second' }, '2026-12-01T00:01:00.000Z');
+    const page = await store.list('cursor-owner-tenant', 'cursor-owner-user', { limit: 1 });
+    const cursor = page.nextCursor;
+    expect(cursor).toBeTruthy();
+    await expect(store.list('other-tenant', 'cursor-owner-user', { limit: 1, cursor: cursor ?? undefined }))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.list('cursor-owner-tenant', 'other-user', { limit: 1, cursor: cursor ?? undefined }))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+  });
+});
