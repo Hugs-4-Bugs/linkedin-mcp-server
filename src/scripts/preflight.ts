@@ -72,7 +72,8 @@ function checkSecretStrength(): CheckResult {
 }
 
 async function checkDb(): Promise<CheckResult> {
-  const url = process.env.DATABASE_URL;
+  const config = loadConfig();
+  const url = config.DATABASE_URL;
   if (url === undefined) {
     return { name: 'database', ok: false, detail: 'DATABASE_URL not set' };
   }
@@ -85,7 +86,14 @@ async function checkDb(): Promise<CheckResult> {
   try {
     const { PostgresExecutor } = await import('../storage/postgresExecutor.js');
     const { applyMigrations } = await import('../storage/migrations.js');
-    const exec = new PostgresExecutor({ url, max: 2, statementTimeoutMs: 5_000 });
+    const exec = new PostgresExecutor({
+      url,
+      max: Math.min(config.DATABASE_POOL_MAX, 2),
+      statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+      connectionTimeoutMs: config.DATABASE_CONNECTION_TIMEOUT_MS,
+      idleTimeoutMs: config.DATABASE_IDLE_TIMEOUT_MS,
+      ...(config.DATABASE_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+    });
     try {
       const ran = await applyMigrations(exec);
       return { name: 'database', ok: true, detail: `reachable; migrations ${ran.length === 0 ? 'already applied' : `applied: ${ran.join(', ')}`}` };
