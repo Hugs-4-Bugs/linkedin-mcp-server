@@ -114,9 +114,11 @@ connection and enables certificate-verified TLS by default.
    docker compose -f docker-compose.cloud.yml run --rm --entrypoint node app dist/scripts/preflight.js
    docker compose -f docker-compose.cloud.yml up -d
    ```
-6. Bootstrap the first admin with the same production environment and
-   database URL. Use the hidden password prompt procedure from the
-   self-hosted setup above; never pass the password as an argument.
+6. Bootstrap the first admin against the cloud stack (run from `deploy/`).
+   Enter the password at the hidden prompt; never pass it as an argument:
+   ```sh
+   docker compose -f docker-compose.cloud.yml exec app sh -lc 'printf "Admin username: "; read -r ADMIN_USER; printf "Admin password: "; read -r -s BOOTSTRAP_ADMIN_PASSWORD; printf "\\n"; export BOOTSTRAP_ADMIN_PASSWORD; node dist/scripts/bootstrapAdmin.js "$ADMIN_USER"; unset BOOTSTRAP_ADMIN_PASSWORD'
+   ```
 7. Run `staging-smoke.sh` and `verify-deployment.sh` against the HTTPS
    origin, then connect the ChatGPT and Claude clients as described in the
    integration checklists.
