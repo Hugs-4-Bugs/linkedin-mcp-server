@@ -113,7 +113,7 @@ describe('account creation input bounds', () => {
     const auth = new UserAuthStore(exec);
 
     await expect(auth.createUser('   ', 'test-password')).rejects.toThrow(/username/);
-    await expect(auth.createUser('bad\\nname', 'test-password')).rejects.toThrow(/control characters/);
+    await expect(auth.createUser('bad\nname', 'test-password')).rejects.toThrow(/control characters/);
     await expect(auth.createUser('x'.repeat(129), 'test-password')).rejects.toThrow(/username/);
     await expect(auth.createUser('weak-user', 'short')).rejects.toThrow(/at least 10 characters/);
 
