@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolContext } from './toolContext.js';
 import type { ToolResult } from './connectionTools.js';
 import { reportPostText } from './postValidation.js';
-import { DocumentUploadInputSchema, DOCUMENT_MAX_BYTES, DOCUMENT_URN_PATTERN, type DocumentStatus } from '../auth/linkedin/documentsProvider.js';
+import { DocumentUploadInputSchema, DOCUMENT_MAX_BYTES, DOCUMENT_URN_PATTERN, DOCUMENT_READINESS_MAX_POLLS, DOCUMENT_READINESS_POLL_MS, DOCUMENT_READINESS_TOTAL_TIMEOUT_MS, type DocumentStatus } from '../auth/linkedin/documentsProvider.js';
 import { ProviderError } from '../auth/linkedin/provider.js';
 import { validateBase64Encoding, validateBase64PayloadLength } from '../auth/linkedin/mediaProvider.js';
 import { PostOperationStore, fingerprintPostText } from '../auth/linkedin/postOperationStore.js';
@@ -61,14 +61,19 @@ function validFile(data: Uint8Array, mime: string): boolean {
   return false;
 }
 
-async function waitForReady(provider: NonNullable<ToolContext['documentsProvider']>, accessToken: string, documentUrn: string): Promise<DocumentStatus> {
+async function waitForReady(provider: NonNullable<ToolContext['documentsProvider']>, accessToken: string, documentUrn: string): Promise<{ status: DocumentStatus; timedOut: boolean }> {
   let status: DocumentStatus = 'WAITING_UPLOAD';
-  for (let attempt = 0; attempt < 10; attempt += 1) {
-    status = await provider.status({ accessToken, documentUrn });
-    if (status === 'AVAILABLE' || status === 'PROCESSING_FAILED' || status === 'UNAVAILABLE') return status;
-    await new Promise<void>(resolve => setTimeout(resolve, 1000));
+  const deadline = Date.now() + DOCUMENT_READINESS_TOTAL_TIMEOUT_MS;
+  for (let attempt = 0; attempt < DOCUMENT_READINESS_MAX_POLLS; attempt += 1) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return { status, timedOut: true };
+    status = await provider.status({ accessToken, documentUrn, timeoutMs: remainingMs });
+    if (status === 'AVAILABLE' || status === 'PROCESSING_FAILED' || status === 'UNAVAILABLE') return { status, timedOut: false };
+    const waitMs = Math.min(DOCUMENT_READINESS_POLL_MS, deadline - Date.now());
+    if (waitMs <= 0) return { status, timedOut: true };
+    await new Promise<void>(resolve => setTimeout(resolve, waitMs));
   }
-  return status;
+  return { status, timedOut: Date.now() >= deadline };
 }
 
 export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof DocumentUploadInputSchema>): Promise<ToolResult> {
@@ -97,8 +102,8 @@ export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof
   try {
     const init = await provider.initialize({ accessToken: tokens.accessToken, memberSub: tokens.memberSub, mimeType: input.mimeType });
     await provider.transfer({ accessToken: tokens.accessToken, uploadUrl: init.uploadUrl, data: new Uint8Array(data), mimeType: input.mimeType });
-    const status = await waitForReady(provider, tokens.accessToken, init.documentUrn);
-    if (status !== 'AVAILABLE') return fail(`LinkedIn document is not ready (status: ${status}).`, 'document-not-ready');
+    const readiness = await waitForReady(provider, tokens.accessToken, init.documentUrn);
+    if (readiness.status !== 'AVAILABLE') return fail(`LinkedIn document is not ready (status: ${readiness.status}).`, readiness.timedOut ? 'readiness-timeout' : 'document-not-ready');
     return ok({ uploaded: true, documentUrn: init.documentUrn, title: input.title, status: 'AVAILABLE' });
   } catch (err) {
     if (err instanceof ProviderError) return fail(err.message, ['timeout', 'network', 'http-status'].includes(err.code) ? 'ambiguous' : err.code);
