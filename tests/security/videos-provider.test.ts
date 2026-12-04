@@ -24,7 +24,7 @@ describe('LinkedIn Videos API multipart provider', () => {
 
   it('honors a shorter readiness-status timeout instead of using the provider default', async () => {
     const fetcher = vi.fn((_url: string | URL, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
-      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      init.signal?.addEventListener('abort', () => { reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
     }));
     const provider = new LinkedInRealVideosProvider(fetcher, 5_000);
     await expect(provider.status({ accessToken: 'secret', videoUrn: 'urn:li:video:abc_123', timeoutMs: 1 }))
