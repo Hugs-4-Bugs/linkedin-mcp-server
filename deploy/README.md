@@ -61,9 +61,12 @@ Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333)
 - **Graceful shutdown**: SIGTERM/SIGINT → stop accepting → drain in-flight scheduler/publishing work → close DB pool → exit 0 (10 s hard cap).
 - **Migrations**: automatic at startup; a new migration = new entry in
   `src/storage/migrations.ts` (both dialects) + deployment note.
-- **Backups**: `pg_dump` nightly (see `07_OPERATIONS/BACKUP_AND_RECOVERY.md`);
-  the vault key must be backed up SEPARATELY — tokens are unrecoverable
-  without it.
+- **Backups**: use `deploy/backup-postgres.sh` for age-encrypted custom-format
+  PostgreSQL dumps and SHA-256 sidecars; schedule it nightly and copy artifacts
+  off-host. Use `deploy/restore-postgres.sh` only with a separate, empty restore
+  database. See `07_OPERATIONS/BACKUP_AND_RECOVERY.md`. The matching vault key
+  and age identity must be escrowed separately — tokens/backups are unrecoverable
+  without their respective keys. No schedule or restore drill is active by default.
 - **Rollback**: redeploy the previous image; schema is additive-only per
   migration policy; never downgrade across destructive migrations.
 - **Resource/cost estimate** (single small VM, 2 vCPU/2 GB): app ~150–250 MB
