@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PeriodicSweeper } from '../../src/storage/retention.js';
-import type { SqlExecutor, SqlStatement, SqlResult } from '../../src/storage/sqlExecutor.js';
+import type { SqlExecutor, SqlResult } from '../../src/storage/sqlExecutor.js';
 
 class BlockingExecutor implements SqlExecutor {
   readonly kind = 'sqlite' as const;
