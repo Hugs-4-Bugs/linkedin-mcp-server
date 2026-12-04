@@ -11,9 +11,9 @@ Do not intentionally collect unrelated personal information. LinkedIn-derived co
 | Data class | Storage and retention behavior |
 |---|---|
 | OAuth states | Expired states are deleted; configured default lifetime is 10 minutes. |
-| Sessions | Deleted after their stored expiration timestamp; default session lifetime is 8 hours. |
-| API tokens | Revoked tokens are eligible for deletion after the default 24-hour grace period. |
-| LinkedIn credentials | Stored in the token vault; disconnect deletes the tenant's stored token row. |
+| Sessions | Session token values are stored as digests; deleted after their stored expiration timestamp; default session lifetime is 8 hours. |
+| API tokens | Token values are stored as digests; revoked tokens are eligible for deletion after the default 24-hour grace period. |
+| LinkedIn credentials | Encrypted in the token vault using the configured vault key; disconnect deletes the connected owner's stored token row. |
 | Publish operation records | Ended records are deleted after the default 10-minute duplicate-operation window. |
 | Audit records | Default retention is 90 days. Audit records are intended to contain actor/action identifiers rather than LinkedIn content. |
 | Publish budget records | Orphaned budget records are deleted after the default 24-hour window. |
@@ -36,12 +36,17 @@ Sweep logs report deletion counts and data-class names rather than deleted row c
 ## Deletion semantics
 
 - LinkedIn disconnect deletes the tenant's stored LinkedIn token row.
-- User account removal deletes the user's associated records covered by the account-removal transaction, including sessions, API tokens, vault data and relevant application records.
-- Deletion is tenant-scoped; tests verify that another tenant's data remains intact.
+- User account removal atomically deletes the user's associated records, including sessions, API tokens, encrypted LinkedIn token-vault data, MCP OAuth grants and authorization codes, pending LinkedIn OAuth state, drafts, jobs, research, outreach, metrics, scheduled posts, publishing records, billing metadata and audit records.
+- Deletion is tenant/user-scoped; tests verify that another tenant's data, including encrypted LinkedIn tokens, remains intact.
 - Expired records are deleted according to the retention sweep rules.
 - Billing records such as webhook replay-protection records are not automatically deleted by the RetentionSweeper.
 
 Deletion from application storage does not necessarily remove copies retained by external providers, backups, infrastructure logs or other systems outside this application's control.
+
+
+## Authentication and connected-client tokens
+
+Console session tokens, API tokens and MCP OAuth access/refresh tokens are stored as digests rather than reusable plaintext values. LinkedIn OAuth credentials are encrypted at rest in the token vault. Password reset revokes sessions, API tokens and MCP OAuth grants, deletes pending MCP authorization codes and clears pending LinkedIn OAuth state; it deliberately preserves the user's connected LinkedIn credential. Account removal deletes the encrypted LinkedIn credential and all associated application records.
 
 ## Data Security
 
