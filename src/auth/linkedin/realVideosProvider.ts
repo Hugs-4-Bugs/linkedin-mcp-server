@@ -8,6 +8,9 @@ export const LINKEDIN_VIDEOS_ENDPOINT = 'https://api.linkedin.com/rest/videos';
 export const VIDEO_MIN_BYTES = 75 * 1024;
 export const VIDEO_MAX_BYTES = 10 * 1024 * 1024;
 export const VIDEO_PART_BYTES = 4 * 1024 * 1024;
+export const VIDEO_READINESS_TOTAL_TIMEOUT_MS = 60_000;
+export const VIDEO_READINESS_POLL_MS = 1_500;
+export const VIDEO_READINESS_MAX_POLLS = 20;
 export const VIDEO_URN_PATTERN = /^urn:li:video:[A-Za-z0-9_-]+$/;
 
 export const VideoUploadInputSchema = z.object({
@@ -24,9 +27,10 @@ export type VideoStatus = 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PROCE
 export class LinkedInRealVideosProvider {
   constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000) {}
 
-  private async request(url: string, init: RequestInit, label: string): Promise<Response> {
+  private async request(url: string, init: RequestInit, label: string, timeoutMs = this.timeoutMs): Promise<Response> {
     const controller = new AbortController();
-    const timer = setTimeout(() => { controller.abort(); }, this.timeoutMs);
+    const boundedTimeoutMs = Math.max(1, Math.min(timeoutMs, this.timeoutMs));
+    const timer = setTimeout(() => { controller.abort(); }, boundedTimeoutMs);
     try { return await this.fetchImpl(url, { ...init, signal: controller.signal }); }
     catch (err) {
       if (err instanceof Error && err.name === 'AbortError') throw new ProviderError('timeout', `${label} timed out (outcome unknown)`);
@@ -88,12 +92,12 @@ export class LinkedInRealVideosProvider {
     if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos finalizeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
   }
 
-  async status(input: { accessToken: string; videoUrn: string }): Promise<VideoStatus> {
+  async status(input: { accessToken: string; videoUrn: string; timeoutMs?: number }): Promise<VideoStatus> {
     if (!VIDEO_URN_PATTERN.test(input.videoUrn)) throw new ProviderError('invalid-response', 'invalid video URN');
     const resp = await this.request(`${LINKEDIN_VIDEOS_ENDPOINT}/${encodeURIComponent(input.videoUrn)}`, {
       method: 'GET', redirect: 'error',
       headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION },
-    }, 'videos status');
+    }, 'videos status', input.timeoutMs);
     if (resp.status === 404) return 'UNAVAILABLE';
     if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos status returned ${String(resp.status)}`, resp.status);
     let body: { status?: unknown };
