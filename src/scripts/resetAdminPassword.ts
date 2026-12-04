@@ -7,7 +7,7 @@ async function main(): Promise<void> {
 
   if (!username || !password) {
     throw new Error(
-      'Usage: RESET_ADMIN_PASSWORD=<password> node --env-file=.env dist/scripts/resetAdminPassword.js <username>',
+      'Set RESET_ADMIN_PASSWORD securely in the environment, then run node --env-file=.env dist/scripts/resetAdminPassword.js <username>',
     );
   }
 
