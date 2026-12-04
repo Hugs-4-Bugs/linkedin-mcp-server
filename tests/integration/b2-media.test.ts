@@ -335,6 +335,26 @@ describe('text-only publish regression (mock)', () => {
 });
 
 
+describe('signed upload URL expiry enforcement', () => {
+  it('refuses an expired provider URL before transferring any image bytes', async () => {
+    const media = new LinkedInMockMediaProvider();
+    const initialize = media.initializeMediaUpload.bind(media);
+    media.initializeMediaUpload = async (input) => ({
+      ...await initialize(input),
+      uploadUrlExpiresAt: Date.now() - 1,
+    });
+    const transfer = vi.spyOn(media, 'transferMedia');
+    const result = await uploadMediaTool(ctx({ mediaProvider: media }), {
+      kind: 'image',
+      mimeType: 'image/png',
+      sizeBytes: BYTES.byteLength,
+      dataBase64: BYTES_B64,
+    });
+    expect(JSON.parse(result.content[0]?.text ?? '{}').code).toBe('expired-upload-url');
+    expect(transfer).not.toHaveBeenCalled();
+  });
+});
+
 describe('real Images API write transport safety', () => {
   it('initializeUpload refuses redirects and never follows a redirect target', async () => {
     const seen: { url: string; init: RequestInit }[] = [];
@@ -351,4 +371,18 @@ describe('real Images API write transport safety', () => {
     expect(seen[0]?.init.redirect).toBe('error');
     expect(seen[0]?.url).toContain('/rest/images?action=initializeUpload');
   });
+
+  it('fails closed when initializeUpload omits or returns an expired uploadUrlExpiresAt', async () => {
+    for (const value of [
+      { uploadUrl: 'https://www.linkedin.com/dms-uploads/abc?sig=secret', image: 'urn:li:image:abc' },
+      { uploadUrlExpiresAt: Date.now() - 1, uploadUrl: 'https://www.linkedin.com/dms-uploads/abc?sig=secret', image: 'urn:li:image:abc' },
+    ]) {
+      const fetchImpl = (async () => new Response(JSON.stringify({ value }), { status: 200 })) as unknown as typeof fetch;
+      const provider = new LinkedInRealMediaProvider(fetchImpl);
+      await expect(provider.initializeMediaUpload({
+        accessToken: 'test-token', memberSub: 'member-1', mimeType: 'image/png',
+      })).rejects.toMatchObject({ code: 'invalid-response' });
+    }
+  });
+
 });
