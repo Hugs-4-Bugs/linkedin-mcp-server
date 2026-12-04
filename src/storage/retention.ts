@@ -86,7 +86,7 @@ export class RetentionSweeper {
     policy: Partial<RetentionPolicy> = {},
   ) {
     const requestedMetricRetentionMs = policy.metricRetentionMs;
-    const metricRetentionMs = requestedMetricRetentionMs === undefined || requestedMetricRetentionMs <= 0
+    const metricRetentionMs = requestedMetricRetentionMs === undefined || !Number.isFinite(requestedMetricRetentionMs) || requestedMetricRetentionMs <= 0
       ? DEFAULT_RETENTION_POLICY.metricRetentionMs
       : Math.min(requestedMetricRetentionMs, 48 * 60 * 60 * 1_000);
     this.policy = { ...DEFAULT_RETENTION_POLICY, ...policy, metricRetentionMs };
