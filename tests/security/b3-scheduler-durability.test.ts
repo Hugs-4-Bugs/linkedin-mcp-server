@@ -230,7 +230,7 @@ describe('periodic stale-lease recovery (#44 §6.2)', () => {
       expect(Number(row?.attempts)).toBe(2);
       expect(String(row?.last_error)).toBe('controlled refusal');
     } finally {
-      scheduler.stop();
+      await scheduler.stop();
       await db.close();
     }
   }, 30_000);
