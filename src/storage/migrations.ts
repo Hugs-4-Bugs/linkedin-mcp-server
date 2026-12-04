@@ -779,7 +779,6 @@ export const MIGRATIONS: readonly Migration[] = [
 
 ];
 
-/** Apply all pending migrations idempotently. */
 /** Advisory-lock key shared by all instances of this server. */
 const MIGRATION_LOCK_KEY = 0x4c4b4d;
 
