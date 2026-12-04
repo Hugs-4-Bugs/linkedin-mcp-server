@@ -31,3 +31,6 @@ tmp/
 # Local SQLite database and temporary pre-change backups
 linkedin-mcp.db
 *.before-loopback-oauth
+
+# Encrypted database backups are operator-managed artifacts, never source.
+deploy/backups/
