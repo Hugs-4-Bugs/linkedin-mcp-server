@@ -628,6 +628,8 @@ async function handleAuthAndUiRoutes(
     res.end(JSON.stringify({
       authenticated: true,
       tenantId: auth.tenantId,
+      username: auth.user?.username ?? null,
+      csrfToken: auth.session?.csrfToken ?? null,
       via: auth.via,
     }));
     return true;
