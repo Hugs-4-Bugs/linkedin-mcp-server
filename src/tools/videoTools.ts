@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolContext } from './toolContext.js';
 import type { ToolResult } from './connectionTools.js';
 import { reportPostText } from './postValidation.js';
-import { VIDEO_MAX_BYTES, VIDEO_MIN_BYTES, VIDEO_URN_PATTERN, VideoUploadInputSchema, type VideoStatus } from '../auth/linkedin/realVideosProvider.js';
+import { VIDEO_MAX_BYTES, VIDEO_MIN_BYTES, VIDEO_URN_PATTERN, VIDEO_READINESS_MAX_POLLS, VIDEO_READINESS_POLL_MS, VIDEO_READINESS_TOTAL_TIMEOUT_MS, VideoUploadInputSchema, type VideoStatus } from '../auth/linkedin/realVideosProvider.js';
 import { ProviderError } from '../auth/linkedin/provider.js';
 import { validateBase64Encoding, validateBase64PayloadLength } from '../auth/linkedin/mediaProvider.js';
 import { PostOperationStore, fingerprintPostText } from '../auth/linkedin/postOperationStore.js';
@@ -46,14 +46,19 @@ function isMp4(data: Uint8Array): boolean {
   return data.length >= 12 && new TextDecoder().decode(data.slice(4, 8)) === 'ftyp';
 }
 
-async function waitForReady(provider: NonNullable<ToolContext['videosProvider']>, accessToken: string, videoUrn: string): Promise<VideoStatus> {
+async function waitForReady(provider: NonNullable<ToolContext['videosProvider']>, accessToken: string, videoUrn: string): Promise<{ status: VideoStatus; timedOut: boolean }> {
   let status: VideoStatus = 'WAITING_UPLOAD';
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    status = await provider.status({ accessToken, videoUrn });
-    if (status === 'AVAILABLE' || status === 'PROCESSING_FAILED' || status === 'UNAVAILABLE') return status;
-    await new Promise<void>(resolve => setTimeout(resolve, 1500));
+  const deadline = Date.now() + VIDEO_READINESS_TOTAL_TIMEOUT_MS;
+  for (let attempt = 0; attempt < VIDEO_READINESS_MAX_POLLS; attempt += 1) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) return { status, timedOut: true };
+    status = await provider.status({ accessToken, videoUrn, timeoutMs: remainingMs });
+    if (status === 'AVAILABLE' || status === 'PROCESSING_FAILED' || status === 'UNAVAILABLE') return { status, timedOut: false };
+    const waitMs = Math.min(VIDEO_READINESS_POLL_MS, deadline - Date.now());
+    if (waitMs <= 0) return { status, timedOut: true };
+    await new Promise<void>(resolve => setTimeout(resolve, waitMs));
   }
-  return status;
+  return { status, timedOut: Date.now() >= deadline };
 }
 
 export async function uploadVideoTool(ctx: ToolContext, input: z.infer<typeof VideoUploadInputSchema>): Promise<ToolResult> {
@@ -80,8 +85,8 @@ export async function uploadVideoTool(ctx: ToolContext, input: z.infer<typeof Vi
     const init = await provider.initialize({ accessToken: tokens.accessToken, memberSub: tokens.memberSub, sizeBytes: data.length });
     const uploadedPartIds = await provider.uploadParts({ instructions: init.instructions, data: new Uint8Array(data) });
     await provider.finalize({ accessToken: tokens.accessToken, videoUrn: init.videoUrn, uploadToken: init.uploadToken, uploadedPartIds });
-    const status = await waitForReady(provider, tokens.accessToken, init.videoUrn);
-    if (status !== 'AVAILABLE') return fail(`LinkedIn video is not ready (status: ${status}).`, 'video-not-ready');
+    const readiness = await waitForReady(provider, tokens.accessToken, init.videoUrn);
+    if (readiness.status !== 'AVAILABLE') return fail(`LinkedIn video is not ready (status: ${readiness.status}).`, readiness.timedOut ? 'readiness-timeout' : 'video-not-ready');
     return ok({ uploaded: true, videoUrn: init.videoUrn, title: input.title, status: 'AVAILABLE' });
   } catch (err) {
     if (err instanceof ProviderError) return fail(err.message, ['timeout', 'network', 'http-status'].includes(err.code) ? 'ambiguous' : err.code);
