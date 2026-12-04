@@ -7,7 +7,9 @@
 #
 # Usage:
 #   ./verify-deployment.sh https://your-host.example.com
-#   VERIFY_USERNAME=admin VERIFY_PASSWORD=<secret> ./verify-deployment.sh https://your-host.example.com
+#   printf "Admin password: "; read -r -s VERIFY_PASSWORD; printf "\\n"
+#   export VERIFY_PASSWORD; VERIFY_USERNAME=admin ./verify-deployment.sh https://your-host.example.com
+#   unset VERIFY_PASSWORD
 #
 # - With VERIFY_USERNAME + VERIFY_PASSWORD: also drives authorize (inline
 #   sign-in + consent) and token exchange against the live host. The password
