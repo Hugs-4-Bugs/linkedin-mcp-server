@@ -233,6 +233,13 @@ describe('operator password reset revocation', () => {
       params: [ownerKey],
     });
     expect(stateRows).toHaveLength(0);
+    const auditRows = await exec.query({
+      sql: "SELECT actor, action, detail FROM audit_log WHERE tenant_id = $1 AND action = 'password-reset'",
+      params: [user.tenantId],
+    });
+    expect(auditRows).toHaveLength(1);
+    expect(auditRows[0]).toMatchObject({ actor: 'reset-operator', action: 'password-reset' });
+    expect(String(auditRows[0]?.detail)).toContain('sessions, API tokens and OAuth grants revoked');
     await exec.close();
   });
 });
