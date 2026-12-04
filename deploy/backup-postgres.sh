@@ -23,8 +23,8 @@ chmod 700 "$BACKUP_DIR"
 cd "$SCRIPT_DIR"
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-final="$BACKUP_DIR/linkedin-mcp-$timestamp-$.dump.age"
-tmp="$(mktemp "$BACKUP_DIR/.linkedin-mcp-$timestamp-$.XXXXXX")"
+final="$BACKUP_DIR/linkedin-mcp-$timestamp-$(date +%s%N).dump.age"
+tmp="$(mktemp "$BACKUP_DIR/.linkedin-mcp-$timestamp.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
 
 # pg_dump streams directly into age: plaintext is never written to disk.
@@ -51,6 +51,28 @@ find "$BACKUP_DIR" -maxdepth 1 -type f -name 'linkedin-mcp-*.dump.age' -mtime "+
 while IFS= read -r -d '' old; do
   rm -f -- "$old" "$old.sha256"
 done
+
+# Optional off-host S3 copy. Prefer an instance/task IAM role; never store static AWS keys here.
+if [[ -n "$S3_URI" ]]; then
+  command -v aws >/dev/null 2>&1 || fail "BACKUP_S3_URI is set but AWS CLI is not installed"
+  [[ "$S3_URI" == s3://* && "$S3_URI" != *\?* ]] || fail "BACKUP_S3_URI must be an s3://bucket/prefix URI"
+  s3_path="${S3_URI#s3://}"
+  bucket="${s3_path%%/*}"
+  prefix=""
+  if [[ "$s3_path" == */* ]]; then prefix="${s3_path#*/}"; fi
+  [[ "$bucket" =~ ^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$ ]] || fail "BACKUP_S3_URI contains an invalid bucket name"
+  if [[ -n "$prefix" ]]; then prefix="${prefix%/}/"; fi
+  key="${prefix}$(basename "$final")"
+  sse_args=(--sse aws:kms)
+  if [[ -n "$S3_KMS_KEY_ID" ]]; then sse_args+=(--sse-kms-key-id "$S3_KMS_KEY_ID"); fi
+  aws s3 cp "$final" "s3://$bucket/$key" --only-show-errors "${sse_args[@]}"
+  aws s3 cp "$final.sha256" "s3://$bucket/$key.sha256" --only-show-errors "${sse_args[@]}"
+  remote_size="$(aws s3api head-object --bucket "$bucket" --key "$key" --query ContentLength --output text)"
+  local_size="$(wc -c < "$final")"
+  local_size="${local_size//[[:space:]]/}"
+  [[ "$remote_size" == "$local_size" ]] || fail "remote S3 backup size does not match local artifact"
+  printf "Off-host encrypted copy verified by size: s3://%s/%s\n" "$bucket" "$key"
+fi
 
 printf 'Encrypted PostgreSQL backup created: %s\n' "$final"
 printf 'SHA-256 sidecar: %s.sha256\n' "$final"

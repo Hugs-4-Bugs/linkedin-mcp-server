@@ -46,7 +46,7 @@ From the repository:
 
 ```sh
 cd deploy
-BACKUP_AGE_RECIPIENT='age1...' bash ./backup-postgres.sh
+BACKUP_AGE_RECIPIENT='age1...' BACKUP_S3_URI='s3://your-bucket/linkedin-mcp' bash ./backup-postgres.sh
 ```
 
 The script:
@@ -56,8 +56,13 @@ The script:
   (default 30 days).
 
 Optional settings: `BACKUP_DIR` and `BACKUP_RETENTION_DAYS`. Copy completed
-backup and checksum files to an access-controlled off-host destination. The
-script does not configure cron, cloud storage, alerting or off-site replication.
+backup and checksum files to an access-controlled off-host destination. For
+AWS S3, set `BACKUP_S3_URI=s3://bucket/prefix`; the script uses server-side
+SSE-KMS encryption, uploads the checksum sidecar, and verifies the remote
+object length. It requires AWS CLI plus an instance/task IAM role (or another
+short-lived credential provider). Configure an S3 lifecycle policy separately;
+local retention does not delete remote objects. The script does not configure
+cron, alerting or bucket lifecycle policies.
 
 Example nightly cron entry (replace the recipient and absolute repository path;
 ensure cron has a restricted environment and the Docker daemon permissions it
@@ -79,7 +84,9 @@ refuses a non-empty target and never drops a database.
 
 1. Provision a replacement PostgreSQL service and an empty database owned by
    the configured application role.
-2. Retrieve the encrypted backup, its `.sha256` sidecar and the age identity
+2. If the backup is in S3, copy both the `.dump.age` object and its `.sha256`
+   sidecar to a protected local directory using `aws s3 cp`. Retrieve the age
+   identity from its separate secure escrow. Then retrieve the encrypted backup, its `.sha256` sidecar and the age identity
    from their separate secure locations.
 3. Stop application traffic to the target environment or keep the replacement
    application offline.
