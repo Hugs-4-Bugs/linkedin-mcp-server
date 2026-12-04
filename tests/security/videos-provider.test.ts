@@ -22,6 +22,16 @@ describe('LinkedIn Videos API multipart provider', () => {
     expect(result.instructions).toHaveLength(1);
   });
 
+  it('honors a shorter readiness-status timeout instead of using the provider default', async () => {
+    const fetcher = vi.fn((_url: string | URL, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    }));
+    const provider = new LinkedInRealVideosProvider(fetcher, 5_000);
+    await expect(provider.status({ accessToken: 'secret', videoUrn: 'urn:li:video:abc_123', timeoutMs: 1 }))
+      .rejects.toMatchObject({ code: 'timeout' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('uploads exact byte ranges and captures ETags in part order', async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 200, headers: { etag: '"part-1"' } })));
     const provider = new LinkedInRealVideosProvider(fetcher);
