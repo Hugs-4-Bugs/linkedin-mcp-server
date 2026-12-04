@@ -103,10 +103,17 @@ describe('capability gating (fail-closed)', () => {
   });
 
   it('capability catalog reports image publishing honestly in both states', async () => {
-    const on = await capabilitiesTool(ctx());
+    const liveMediaProvider = {} as NonNullable<ToolContext['mediaProvider']>;
+    const on = await capabilitiesTool(ctx({
+      config: { OAUTH_PROVIDER: 'linkedin', LINKEDIN_MEDIA_ENABLED: true } as ToolContext['config'],
+      mediaProvider: liveMediaProvider,
+    }));
     const capsOn = (on.structuredContent as { capabilities: { capability: string; status: string }[] }).capabilities;
     expect(Object.fromEntries(capsOn.map((x) => [x.capability, x.status]))['image-post-publishing']).toBe('available');
-    const off = await capabilitiesTool(ctx({ config: { LINKEDIN_MEDIA_ENABLED: false } as ToolContext['config'] }));
+    const off = await capabilitiesTool(ctx({
+      config: { OAUTH_PROVIDER: 'linkedin', LINKEDIN_MEDIA_ENABLED: false } as ToolContext['config'],
+      mediaProvider: liveMediaProvider,
+    }));
     const capsOff = (off.structuredContent as { capabilities: { capability: string; status: string }[] }).capabilities;
     expect(Object.fromEntries(capsOff.map((x) => [x.capability, x.status]))['image-post-publishing']).toBe('disabled');
   });
