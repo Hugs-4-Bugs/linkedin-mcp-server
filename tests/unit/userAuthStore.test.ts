@@ -126,3 +126,62 @@ describe('account creation input bounds', () => {
     await exec.close();
   });
 });
+
+
+describe('operator password reset revocation', () => {
+  it('revokes sessions, API tokens and MCP OAuth grants atomically', async () => {
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const auth = new UserAuthStore(exec);
+    const user = await auth.createUser('reset-operator', 'old-password-123');
+    const session = await auth.issueSession(user);
+    const apiToken = await auth.issueApiToken(user.tenantId, 'operator-reset');
+
+    await exec.execute({
+      sql: `INSERT INTO mcp_oauth_tokens
+        (id, kind, token_hash, tenant_id, user_id, client_id, scope, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      params: [
+        'reset-oauth-token', 'access', 'reset-oauth-hash', user.tenantId, user.id,
+        'reset-client', 'mcp', new Date(Date.now() + 60_000).toISOString(),
+      ],
+    });
+    await exec.execute({
+      sql: `INSERT INTO mcp_oauth_codes
+        (code_hash, client_id, tenant_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      params: [
+        'reset-code-hash', 'reset-client', user.tenantId, user.id,
+        'https://client.example/callback', 'mcp', 'challenge', 'S256',
+        new Date(Date.now() + 60_000).toISOString(),
+      ],
+    });
+
+    const result = await auth.resetPasswordForOperator(' reset-operator ', 'new-password-456');
+    expect(result).toMatchObject({
+      userId: user.id,
+      revokedSessions: 1,
+      revokedApiTokens: 1,
+      revokedOAuthTokens: 1,
+      deletedOAuthCodes: 1,
+    });
+    await expect(auth.resolveSession(session.token)).rejects.toMatchObject({ code: 'session-revoked' });
+    await expect(auth.resolveApiToken(apiToken)).rejects.toMatchObject({ code: 'session-revoked' });
+    await expect(auth.verifyCredential('reset-operator', 'old-password-123'))
+      .rejects.toMatchObject({ code: 'invalid-credentials' });
+    await expect(auth.verifyCredential('reset-operator', 'new-password-456'))
+      .resolves.toMatchObject({ id: user.id });
+
+    const oauthRows = await exec.query({
+      sql: 'SELECT revoked_at FROM mcp_oauth_tokens WHERE id = $1',
+      params: ['reset-oauth-token'],
+    });
+    expect(oauthRows[0]?.revoked_at).not.toBeNull();
+    const codeRows = await exec.query({
+      sql: 'SELECT code_hash FROM mcp_oauth_codes WHERE code_hash = $1',
+      params: ['reset-code-hash'],
+    });
+    expect(codeRows).toHaveLength(0);
+    await exec.close();
+  });
+});
