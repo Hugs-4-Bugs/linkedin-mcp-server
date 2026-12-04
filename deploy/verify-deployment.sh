@@ -16,11 +16,15 @@
 #   is piped to curl on stdin; it is never a command-line argument.
 # - Without: read-only probes only (healthz/ready/well-known/register).
 #
-# Exits non-zero on the first failed check; prints one PASS/FAIL line
+# Exits non-zero if any check fails; prints one PASS/FAIL line
 # per check. No secrets are printed or stored.
 set -u
+umask 077
 
 BASE="${1:?usage: verify-deployment.sh <base-url>}"
+TMP_DIR="$(mktemp -d)"
+AUTH_CONFIG="$TMP_DIR/auth.conf"
+trap 'rm -rf "$TMP_DIR"' EXIT
 if [ "${2:-}" != "" ] || [ "${3:-}" != "" ]; then
   echo "Do not pass credentials as command-line arguments; set VERIFY_USERNAME and VERIFY_PASSWORD in the environment." >&2
   exit 2
@@ -59,7 +63,7 @@ check "AS metadata advertises PKCE S256" "1" "$(printf '%s' "$AS_JSON" | grep -c
 
 # --- dynamic client registration (RFC 7591) ---
 REG_JSON="$(curl -s -X POST "$BASE/oauth/register" -H 'content-type: application/json' \
-  -d '{"client_name":"deployment-verifier","redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],"grant_types":["authorization_code","refresh_token"]}')"
+  -d '{"client_name":"deployment-verifier","redirect_uris":["$REDIRECT_URI"],"grant_types":["authorization_code","refresh_token"]}')"
 CLIENT_ID="$(json_field "$REG_JSON" client_id)"
 CLIENT_SECRET="$(json_field "$REG_JSON" client_secret)"
 check "DCR issues a client id" "1" "$([ -n "$CLIENT_ID" ] && echo 1 || echo 0)"
@@ -74,6 +78,7 @@ check "401 carries WWW-Authenticate resource_metadata" "1" "$(printf '%s' "$WWW"
 
 # --- full handshake (only with credentials) ---
 if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
+  REDIRECT_URI="$REDIRECT_URI"
   VERIFIER="deploymentverifierdeploymentverifierdeploymentverifier42"
   CHALLENGE="$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
   # inline sign-in + consent in one POST (the cold-connector flow). Password
@@ -82,7 +87,7 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
     -H "Origin: $BASE" \
     -H 'content-type: application/x-www-form-urlencoded' \
     --data-urlencode "client_id=$CLIENT_ID" \
-    --data-urlencode "redirect_uri=https://chatgpt.com/connector_platform_oauth_redirect" \
+    --data-urlencode "redirect_uri=$REDIRECT_URI" \
     --data-urlencode "response_type=code" \
     --data-urlencode "code_challenge=$CHALLENGE" \
     --data-urlencode "code_challenge_method=S256" \
@@ -94,19 +99,19 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
   check "authorize round-trip issues a code" "1" "$([ -n "$CODE" ] && echo 1 || echo 0)"
   check "authorize redirect carries iss (RFC 9207)" "1" "$(printf '%s' "$LOCATION" | grep -c 'iss=')"
 
-  TOKEN_JSON="$(curl -s -X POST "$BASE/oauth/token" -H 'content-type: application/x-www-form-urlencoded' \
-    --data-urlencode "grant_type=authorization_code" \
-    --data-urlencode "client_id=$CLIENT_ID" \
-    --data-urlencode "client_secret=$CLIENT_SECRET" \
-    --data-urlencode "code=$CODE" \
-    --data-urlencode "redirect_uri=https://chatgpt.com/connector_platform_oauth_redirect" \
-    --data-urlencode "code_verifier=$VERIFIER")"
+  # Keep the client secret, authorization code and PKCE verifier out of
+  # curl's process arguments: the form body is piped through stdin.
+  TOKEN_JSON="$(printf 'grant_type=authorization_code&client_id=%s&client_secret=%s&code=%s&redirect_uri=%s&code_verifier=%s' \
+    "$CLIENT_ID" "$CLIENT_SECRET" "$CODE" "$REDIRECT_URI" "$VERIFIER" \
+    | curl -s -X POST "$BASE/oauth/token" -H 'content-type: application/x-www-form-urlencoded' --data-binary @-)"
   ACCESS="$(json_field "$TOKEN_JSON" access_token)"
   check "token exchange issues a bearer token" "1" "$([ -n "$ACCESS" ] && echo 1 || echo 0)"
+  printf 'header = "Authorization: Bearer %s"\\n' "$ACCESS" > "$AUTH_CONFIG"
+  unset TOKEN_JSON ACCESS CLIENT_SECRET CODE VERIFIER
 
-  # bearer-authenticated MCP initialize — what ChatGPT does per call
-  INIT_STATUS="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE/mcp" \
-    -H "authorization: Bearer $ACCESS" \
+  # bearer-authenticated MCP initialize — the token is read from a private
+  # temporary curl config file, not exposed in curl's process arguments.
+  INIT_STATUS="$(curl -s -o /dev/null -w '%{http_code}' --config "$AUTH_CONFIG" -X POST "$BASE/mcp" \
     -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
     -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"verifier","version":"1"}}}')"
   check "bearer initialize on /mcp succeeds" "200" "$INIT_STATUS"
