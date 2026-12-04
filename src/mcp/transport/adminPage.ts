@@ -315,7 +315,11 @@ async function boot() {
   const { body } = await api('/auth/state');
   if (!body.authenticated) { $('anon').style.display = ''; return; }
   M.me = body;
-  M.csrf = sessionStorage.getItem('csrf-' + body.tenantId) || null;
+  // /auth/state rehydrates the current session's CSRF token after a reload.
+  // Prefer the server-issued value and refresh the tab-scoped cache.
+  M.csrf = typeof body.csrfToken === 'string' ? body.csrfToken
+    : (sessionStorage.getItem('csrf-' + body.tenantId) || null);
+  if (M.csrf) sessionStorage.setItem('csrf-' + body.tenantId, M.csrf);
   try { await mcpInitialize(); } catch (e) { toast('MCP session failed: ' + e.message, 'err'); }
   showApp();
 }
