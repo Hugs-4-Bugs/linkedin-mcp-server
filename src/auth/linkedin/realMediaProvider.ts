@@ -34,12 +34,9 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     });
     let resp: Response;
     const controller = new AbortController();
-    const timeoutMs = typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs)
-      ? Math.max(1, Math.min(this.statusTimeoutMs, input.timeoutMs))
-      : this.statusTimeoutMs;
     const timer = setTimeout(() => {
       controller.abort();
-    }, timeoutMs);
+    }, this.transferTimeoutMs);
     try {
       resp = await this.fetchImpl(`${LINKEDIN_IMAGES_ENDPOINT}?action=initializeUpload`, {
         method: 'POST',
@@ -154,9 +151,12 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     const url = `${LINKEDIN_IMAGES_ENDPOINT}/${encodeURIComponent(input.imageUrn)}`;
     let resp: Response;
     const controller = new AbortController();
+    const timeoutMs = typeof input.timeoutMs === 'number' && Number.isFinite(input.timeoutMs)
+      ? Math.max(1, Math.min(this.statusTimeoutMs, input.timeoutMs))
+      : this.statusTimeoutMs;
     const timer = setTimeout(() => {
       controller.abort();
-    }, this.statusTimeoutMs);
+    }, timeoutMs);
     try {
       resp = await this.fetchImpl(url, {
         method: 'GET',
