@@ -13,7 +13,7 @@ FROM node:24-alpine AS run
 WORKDIR /app
 ENV NODE_ENV=production
 # app user (alpine): no root at runtime
-RUN addgroup -S app && adduser -S app -G app
+RUN apk add --no-cache ca-certificates && addgroup -S app && adduser -S app -G app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 COPY --from=build /app/dist ./dist
