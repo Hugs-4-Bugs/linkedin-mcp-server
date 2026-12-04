@@ -119,7 +119,7 @@ async function startServer(): Promise<ChildProcess> {
 async function login(u: string, p: string): Promise<string> {
   const resp = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: BASE },
     body: JSON.stringify({ username: u, password: p }),
   });
   const setCookie = resp.headers.get('set-cookie') ?? '';
@@ -260,7 +260,7 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
     // that session row — a csrf from a different session is correctly 403).
     const loginResp = await fetch(`${BASE}/auth/login`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({ username: 'gptuser', password: 'chatgpt-compat-test-pw' }),
     });
     const setCookie = loginResp.headers.get('set-cookie') ?? '';
