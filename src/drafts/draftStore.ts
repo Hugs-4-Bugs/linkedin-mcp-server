@@ -70,6 +70,9 @@ function decodeCursor(raw: string, secret: Uint8Array, tenantId: string, userId:
   let actual: Buffer;
   try {
     actual = Buffer.from(signature, 'base64url');
+    if (actual.toString('base64url') !== signature) {
+      throw new Error('non-canonical signature encoding');
+    }
   } catch {
     throw new DraftError('Malformed pagination cursor (bad signature encoding).', 'invalid-input');
   }
