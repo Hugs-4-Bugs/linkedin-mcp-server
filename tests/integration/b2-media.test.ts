@@ -391,7 +391,7 @@ describe('real Images API write transport safety', () => {
       { uploadUrl: 'https://www.linkedin.com/dms-uploads/abc?sig=secret', image: 'urn:li:image:abc' },
       { uploadUrlExpiresAt: Date.now() - 1, uploadUrl: 'https://www.linkedin.com/dms-uploads/abc?sig=secret', image: 'urn:li:image:abc' },
     ]) {
-      const fetchImpl = (async () => new Response(JSON.stringify({ value }), { status: 200 })) as unknown as typeof fetch;
+      const fetchImpl = (() => Promise.resolve(new Response(JSON.stringify({ value }), { status: 200 }))) as unknown as typeof fetch;
       const provider = new LinkedInRealMediaProvider(fetchImpl);
       await expect(provider.initializeMediaUpload({
         accessToken: 'test-token', memberSub: 'member-1', mimeType: 'image/png',
