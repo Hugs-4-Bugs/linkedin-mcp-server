@@ -74,7 +74,7 @@ async function startServer(): Promise<ChildProcess> {
 async function login(u: string, p: string): Promise<string> {
   const resp = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: BASE },
     body: JSON.stringify({ username: u, password: p }),
   });
   const setCookie = resp.headers.get('set-cookie') ?? '';
@@ -192,7 +192,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
   it('RFC 7591 dynamic client registration succeeds (https redirect URIs)', async () => {
     const resp = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({
         client_name: 'ChatGPT connector',
         redirect_uris: [REDIRECT_URI],
@@ -213,7 +213,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const redirectUri = 'https://claude.ai/api/mcp/auth_callback';
     const registration = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({
         client_name: 'Claude remote MCP connector',
         redirect_uris: [redirectUri],
@@ -289,7 +289,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
   it('authorization refuses a client that did not register authorization_code', async () => {
     const registration = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({
         client_name: 'refresh-only client',
         redirect_uris: [REDIRECT_URI],
@@ -316,7 +316,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
   it('DCR rejects unsupported scopes instead of silently registering them', async () => {
     const response = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({
         client_name: 'unsupported-scope client',
         redirect_uris: [REDIRECT_URI],
@@ -332,7 +332,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
   it('DCR refuses non-https or fragment redirect URIs (no open-redirect surface)', async () => {
     const resp = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({ redirect_uris: ['http://evil.example/callback'] }),
     });
     expect(resp.status).toBe(400);
@@ -349,7 +349,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
 
     const response = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', origin: BASE },
       body: JSON.stringify({
         client_name: 'local-inspector-test',
         redirect_uris: redirectUris,
