@@ -413,9 +413,9 @@ describePG('lease generations on real PostgreSQL (§2.1–§2.3)', () => {
       maxAttempts: 3,
       now: () => Date.now(),
       recoveryIntervalMs: 1,
-      executor: async (): Promise<PublishOutcome> => {
+      executor: (): Promise<PublishOutcome> => {
         executions += 1;
-        return { published: false, error: 'controlled PG refusal' };
+        return Promise.resolve({ published: false, error: 'controlled PG refusal' });
       },
     });
     try {
