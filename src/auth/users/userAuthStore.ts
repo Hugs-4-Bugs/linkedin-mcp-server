@@ -441,6 +441,9 @@ export class UserAuthStore {
       await tx.execute({ sql: 'DELETE FROM drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
       await tx.execute({ sql: 'DELETE FROM messaging_drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
       await tx.execute({ sql: 'DELETE FROM analytics_metrics WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM outreach_events WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM outreach_drafts WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
+      await tx.execute({ sql: 'DELETE FROM outreach_prospects WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
       await tx.execute({ sql: 'DELETE FROM oauth_states WHERE tenant_id = $1', params: [ownerKey] });
       await tx.execute({ sql: 'DELETE FROM mcp_oauth_codes WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
       await tx.execute({ sql: 'DELETE FROM mcp_oauth_tokens WHERE tenant_id = $1 AND user_id = $2', params: [tenantId, userId] });
