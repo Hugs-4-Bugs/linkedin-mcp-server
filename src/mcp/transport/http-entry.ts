@@ -630,7 +630,6 @@ async function handleAuthAndUiRoutes(
       authenticated: true,
       tenantId: auth.tenantId,
       username: auth.user?.username ?? null,
-      csrfToken: auth.session?.csrfToken ?? null,
       via: auth.via,
     }));
     return true;
