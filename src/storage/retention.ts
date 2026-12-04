@@ -184,39 +184,51 @@ export class RetentionSweeper {
  */
 export class PeriodicSweeper {
   private timer: NodeJS.Timeout | undefined;
+  private inFlight: Promise<void> | undefined;
+  private stopped = false;
 
   private constructor(
     private readonly sweeper: RetentionSweeper,
     private readonly intervalMs: number,
   ) {}
 
+  /** Coalesce overlapping ticks and retain the active promise for shutdown. */
+  private run(label: 'initial' | 'periodic'): Promise<void> {
+    if (this.stopped) return Promise.resolve();
+    if (this.inFlight !== undefined) return this.inFlight;
+    const work = this.sweeper.sweep()
+      .catch((err: unknown) => {
+        log.warn(label === 'initial' ? 'initial retention sweep failed' : 'retention sweep failed', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+      .finally(() => {
+        if (this.inFlight === work) this.inFlight = undefined;
+      });
+    this.inFlight = work;
+    return work;
+  }
+
   static start(exec: SqlExecutor, intervalMs: number, policy: Partial<RetentionPolicy>): PeriodicSweeper {
     const handle = new PeriodicSweeper(new RetentionSweeper(exec, policy), intervalMs);
-    // initial sweep immediately (boot), then on the interval.
-    void handle.sweeper.sweep().catch((err: unknown) => {
-      log.warn('initial retention sweep failed', {
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
-    handle.timer = setInterval(
-      () => {
-        void handle.sweeper.sweep().catch((err: unknown) => {
-          log.warn('retention sweep failed', {
-            error: err instanceof Error ? err.message : String(err),
-          });
-        });
-      },
-      intervalMs,
-    );
+    // Initial sweep immediately (boot), then on the interval. A slow sweep
+    // is coalesced rather than overlapped by subsequent timer ticks.
+    void handle.run('initial');
+    handle.timer = setInterval(() => {
+      void handle.run('periodic');
+    }, intervalMs);
     // Don't hold the process open just for the sweeper (unref'd timer).
     handle.timer.unref();
     return handle;
   }
 
-  stop(): void {
+  /** Stop future ticks and wait until the active sweep has released the DB. */
+  async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer !== undefined) {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    await this.inFlight;
   }
 }
