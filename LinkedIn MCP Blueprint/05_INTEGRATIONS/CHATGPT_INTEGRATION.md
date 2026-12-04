@@ -62,7 +62,7 @@ been deployed yet — see `deploy/README.md` §Manual steps):
    Set `TOKEN_VAULT_KEY` (32-byte base64) and staging/production config
    fail-fast rules per `src/config/config.ts`.
 3. Create the first console user:
-   `node dist/scripts/bootstrapAdmin.js <username> '<password>'` (same
+   Set `BOOTSTRAP_ADMIN_PASSWORD` securely in the environment, then run `node dist/scripts/bootstrapAdmin.js <username>` against the same `DATABASE_URL`. Never pass passwords as command-line arguments; see `LinkedIn MCP Blueprint/07_OPERATIONS/ADMIN_BOOTSTRAP_AND_RESET.md`.
    `DATABASE_URL`).
 4. LinkedIn connection: create a LinkedIn Developer app, enable the
    self-serve OIDC + posting products you are granted, set the redirect
@@ -133,7 +133,7 @@ static bearer (console API token) instead of OAuth.
   PKCE token → bearer tools/call; wrong credentials re-render the
   login page without issuing a code).
 - **Deployment verification against a live origin:**
-  `./deploy/verify-deployment.sh https://<hostname> [user] [password]`
+  `VERIFY_USERNAME=<user> ./deploy/verify-deployment.sh https://<hostname>` (set `VERIFY_PASSWORD` securely in the environment after a hidden prompt; never pass credentials as arguments).
   (16 checks: liveness, readiness, RFC 9728/8414 documents, DCR,
   authorize+consent+PKCE token round-trip, bearer initialize on `/mcp`).
 - Full gate: `npm run verify` (typecheck, lint, build, all tests,
