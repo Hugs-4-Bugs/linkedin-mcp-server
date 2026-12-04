@@ -19,6 +19,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: shell script syntax
+        run: bash -n deploy/*.sh scripts/*.sh
       - name: typecheck
         run: npm run typecheck
       - name: lint
