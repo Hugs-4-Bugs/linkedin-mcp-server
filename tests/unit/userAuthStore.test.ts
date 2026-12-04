@@ -37,6 +37,18 @@ describe('UserAuthStore account erasure', () => {
       params: ['metric-1', user.tenantId, user.id, 'views', 10, '2026-12-01'],
     });
     await exec.execute({
+      sql: 'INSERT INTO outreach_prospects (id, tenant_id, user_id, company_name, website, domain_hash, source_url, source_name, retrieved_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      params: ['prospect-1', user.tenantId, user.id, 'Example Co', 'https://example.test', 'domain-hash', 'https://example.test/about', 'website', new Date().toISOString()],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO outreach_drafts (id, prospect_id, tenant_id, user_id, channel, body) VALUES ($1, $2, $3, $4, $5, $6)',
+      params: ['outreach-draft-1', 'prospect-1', user.tenantId, user.id, 'email', 'private outreach body'],
+    });
+    await exec.execute({
+      sql: 'INSERT INTO outreach_events (id, prospect_id, tenant_id, user_id, event_type) VALUES ($1, $2, $3, $4, $5)',
+      params: ['outreach-event-1', 'prospect-1', user.tenantId, user.id, 'draft-created'],
+    });
+    await exec.execute({
       sql: 'INSERT INTO mcp_oauth_codes (code_hash, client_id, tenant_id, user_id, redirect_uri, scope, code_challenge, code_challenge_method, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       params: ['code-hash', 'client', user.tenantId, user.id, 'https://client.test/cb', 'mcp', 'challenge', 'S256', new Date(Date.now() + 60_000).toISOString()],
     });
@@ -54,6 +66,9 @@ describe('UserAuthStore account erasure', () => {
       ['drafts', 'tenant_id', user.tenantId],
       ['messaging_drafts', 'tenant_id', user.tenantId],
       ['analytics_metrics', 'tenant_id', user.tenantId],
+      ['outreach_events', 'tenant_id', user.tenantId],
+      ['outreach_drafts', 'tenant_id', user.tenantId],
+      ['outreach_prospects', 'tenant_id', user.tenantId],
       ['mcp_oauth_codes', 'tenant_id', user.tenantId],
       ['mcp_oauth_tokens', 'tenant_id', user.tenantId],
     ] as const;
