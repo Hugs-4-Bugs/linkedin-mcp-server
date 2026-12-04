@@ -11,6 +11,7 @@
  * account; see 05_INTEGRATIONS/CLAUDE_INTEGRATION.md §Live checklist.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -311,6 +312,23 @@ describe('Claude connector compatibility — Streamable HTTP protocol surface', 
     expect(text).not.toContain('sqlite');
     expect(text).not.toContain('DATABASE_URL');
     expect(text).not.toContain('7XrXNyNp');
+  });
+
+  it('official MCP TypeScript client connects, discovers tools and calls status', async () => {
+    const client = new Client({ name: 'claude-sdk-e2e', version: '1.0.0' });
+    const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
+      requestInit: { headers: { cookie: `lkm_session=${cookie}` } },
+    });
+    try {
+      await client.connect(transport);
+      const discovered = await client.listTools();
+      expect(discovered.tools.map((tool) => tool.name)).toContain('linkedin_status');
+      const result = await client.callTool({ name: 'status', arguments: {} });
+      expect(result.isError).not.toBe(true);
+      expect(JSON.stringify(result)).toContain('linkedin-mcp-server');
+    } finally {
+      await client.close();
+    }
   });
 
   it('reconnect: a NEW initialize after server restart gets a fresh session and works', async () => {
