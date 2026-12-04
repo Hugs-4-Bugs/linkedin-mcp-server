@@ -145,8 +145,9 @@ credentials, or switch DNS/traffic.
   set the new key as `TOKEN_VAULT_KEY`, add the old key id/key pair to
   `TOKEN_VAULT_PREVIOUS_KEYS`, deploy the new configuration, and run
   `npm run build && npm run rotate:vault-keys` against the target database.
-  Verify the reported rotated count and exercise `linkedin_status` before
-  removing the previous key from the secret manager. The command uses
+  Verify the command reports `remaining=0` and exercise `linkedin_status` before
+  removing the previous key from the secret manager. If any rows remain, keep
+  every previous key configured, drain old writers, and rerun the command. The command uses
   compare-and-swap updates so concurrent token refreshes are not overwritten.
 - Back up the database and both key versions before rotating. The keyring only
   supports LinkedIn token ciphertext; changing the draft cursor HMAC secret
