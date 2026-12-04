@@ -176,7 +176,7 @@ export class SqlTokenVault implements TokenVault {
    * active key with compare-and-swap predicates so concurrent token updates
    * are never overwritten. Returns only aggregate counts, never token data.
    */
-  async rotateAll(): Promise<{ scanned: number; rotated: number }> {
+  async rotateAll(): Promise<{ scanned: number; rotated: number; remaining: number }> {
     const rows = await this.exec.query({
       sql: 'SELECT tenant_id, ciphertext, iv, key_id FROM linkedin_tokens ORDER BY tenant_id',
     }) as unknown as readonly VaultRow[];
@@ -187,8 +187,13 @@ export class SqlTokenVault implements TokenVault {
       if (decrypted.sourceKeyId === this.keyring.activeId && row.key_id === this.keyring.activeId) continue;
       if (await this.rewrap(tenantId, row, decrypted)) rotated += 1;
     }
-    log.info('vault key rotation pass completed', { backend: this.exec.kind, scanned: rows.length, rotated });
-    return { scanned: rows.length, rotated };
+    const remainingRows = await this.exec.query({
+      sql: 'SELECT COUNT(*) AS count FROM linkedin_tokens WHERE key_id <> $1 OR key_id IS NULL',
+      params: [this.keyring.activeId],
+    });
+    const remaining = Number((remainingRows[0] as { count?: unknown } | undefined)?.count ?? 0);
+    log.info('vault key rotation pass completed', { backend: this.exec.kind, scanned: rows.length, rotated, remaining });
+    return { scanned: rows.length, rotated, remaining };
   }
 
   async delete(tenant: TenantContext): Promise<void> {
