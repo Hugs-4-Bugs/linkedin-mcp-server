@@ -23,7 +23,7 @@ cd "$SCRIPT_DIR"
 # Verify ciphertext integrity when the backup sidecar is present.
 if [[ -f "$BACKUP_FILE.sha256" ]]; then
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum --check "$BACKUP_FILE.sha256"
+    (cd "$(dirname "$BACKUP_FILE")" && sha256sum --check "$(basename "$BACKUP_FILE").sha256")
   elif command -v shasum >/dev/null 2>&1; then
     expected="$(awk '{print $1}' "$BACKUP_FILE.sha256")"
     actual="$(shasum -a 256 "$BACKUP_FILE" | awk '{print $1}')"
@@ -42,7 +42,7 @@ age --decrypt --identity "$IDENTITY_FILE" "$BACKUP_FILE" |
 # The target must already exist and contain no user tables. No DROP DATABASE,
 # --clean, or --if-exists is used by this restore path.
 table_count="$(docker compose exec -T db psql --username=lkm --dbname="$TARGET_DB" --no-psqlrc --tuples-only --no-align \
-  --command "SELECT COUNT(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')")"
+  --command "SELECT (SELECT COUNT(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')) + (SELECT COUNT(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public') + (SELECT COUNT(*) FROM pg_namespace WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'public'))")"
 table_count="$(printf '%s' "$table_count" | tr -d '[:space:]')"
 [[ "$table_count" == "0" ]] || fail "target database is not empty (user tables: $table_count)"
 
