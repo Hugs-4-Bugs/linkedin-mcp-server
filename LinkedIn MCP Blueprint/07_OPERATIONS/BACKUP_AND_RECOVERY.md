@@ -90,7 +90,10 @@ refuses a non-empty target and never drops a database.
    from their separate secure locations.
 3. Stop application traffic to the target environment or keep the replacement
    application offline.
-4. Run the restore with explicit target and confirmation:
+4. For a managed PostgreSQL target, inject `RESTORE_DATABASE_URL` from the
+   secret manager, pointing to the already-created empty restore database;
+   set `RESTORE_DATABASE_SSL=true`. The URL's database name must match
+   `RESTORE_DATABASE`. Then run the restore with explicit target and confirmation:
 
 ```sh
 cd deploy
@@ -111,8 +114,13 @@ bash ./restore-postgres.sh
 7. Only after the owner accepts the drill should traffic be switched to the
    replacement environment.
 
-The restore script validates the encrypted artifact checksum, asks PostgreSQL
-to parse the archive before restore, and requires an empty target database.
+For managed PostgreSQL, also set `RESTORE_DATABASE_URL`,
+`RESTORE_DATABASE_SSL=true`, and optionally `RESTORE_PG_DUMP_IMAGE` (default
+`postgres:17-alpine`). The URL is kept out of process arguments and written
+only into temporary mode-0600 libpq files. The restore script validates the
+encrypted artifact checksum, asks PostgreSQL to parse the archive before
+restore, and requires an empty target database. The restore runs in a single
+transaction and never drops the database.
 It does not provision infrastructure, restore secret-manager contents, rotate
 credentials, or switch DNS/traffic.
 
