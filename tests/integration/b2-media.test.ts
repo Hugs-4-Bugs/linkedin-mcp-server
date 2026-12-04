@@ -361,6 +361,8 @@ describe('bounded readiness deadline', () => {
       dataBase64: BYTES_B64,
     });
     expect(JSON.parse(result.content[0]?.text ?? '{}').code).toBe('readiness-timeout');
+    expect(result.structuredContent?.imageUrn).toMatch(/^urn:li:image:/);
+    expect(result.structuredContent?.status).toBe('PROCESSING');
   });
 });
 
