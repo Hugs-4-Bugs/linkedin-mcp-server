@@ -18,6 +18,24 @@ import { createLogger } from '../observability/logger.js';
 
 const log = createLogger('storage:migrations');
 
+// SQLite DatabaseSync calls are synchronous. Serialize migration attempts
+// within one Node process so a second connection never blocks the event loop
+// while the first connection is waiting to resume its transaction. The
+// sentinel write below remains the cross-process lock.
+let sqliteMigrationQueue: Promise<void> = Promise.resolve();
+
+async function withSqliteMigrationMutex<T>(work: () => Promise<T>): Promise<T> {
+  const previous = sqliteMigrationQueue;
+  let release!: () => void;
+  sqliteMigrationQueue = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+}
+
 export interface Migration {
   readonly id: number;
   readonly name: string;
@@ -789,7 +807,7 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
         )`;
   const ran: string[] = [];
 
-  await exec.with(async (tx) => {
+  const apply = async (): Promise<void> => exec.with(async (tx) => {
     if (exec.kind === 'postgres') {
       await tx.query({
         sql: 'SELECT pg_advisory_xact_lock($1)',
@@ -842,6 +860,8 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
       ran.push(`m${String(migration.id)}:${migration.name}`);
     }
   });
+  if (exec.kind === 'sqlite') await withSqliteMigrationMutex(apply);
+  else await apply();
 
   if (ran.length > 0) {
     log.info('migrations applied', { count: ran.length, backend: exec.kind });
