@@ -90,6 +90,11 @@ const ConfigSchema = z.object({
   // DATABASE_URL: postgres://... (staging/prod persistence) or
   // sqlite:file (local dev persistence). Unset = in-memory (M2–M4 behavior).
   DATABASE_URL: z.string().min(1).optional(),
+  DATABASE_SSL: envBoolean(false),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(8),
+  DATABASE_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
+  DATABASE_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
+  DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
   // Auth mode for the remote HTTP surface: 'session' (real, SQL-backed) or
   // 'mock' (deterministic tests only — REJECTED in staging/production).
   AUTH_MODE: z.enum(['session', 'mock']).default('session'),
