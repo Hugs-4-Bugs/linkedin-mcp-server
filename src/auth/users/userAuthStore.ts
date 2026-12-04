@@ -51,7 +51,7 @@ function isValidUsername(value: string): boolean {
   const normalized = value.trim();
   return normalized.length > 0 &&
     normalized.length <= USERNAME_MAX_LENGTH &&
-    !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(normalized);
+    !/[\u0000-\u001f\u007f-\u009f]/u.test(normalized);
 }
 
 function normalizeUsername(value: string): string {
