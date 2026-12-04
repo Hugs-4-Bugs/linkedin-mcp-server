@@ -414,6 +414,32 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
 
   let authCode: string;
 
+  it('rejects cross-origin consent POSTs even when a valid session cookie is present', async () => {
+    const verifier = 'cross-origin-consent-verifier-2026-12-04';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const resp = await fetch(`${BASE}/oauth/authorize`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        origin: 'https://attacker.example',
+        cookie: `lkm_session=${sessionCookie}`,
+      },
+      body: new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        response_type: 'code',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        state: 'cross-origin-consent',
+        consent: 'yes',
+      }).toString(),
+      redirect: 'manual',
+    });
+    expect(resp.status).toBe(403);
+    const body = await resp.json() as Record<string, unknown>;
+    expect(body.error).toBe('invalid_request');
+  });
+
   it('consent=yes issues a one-time code via redirect with iss (RFC 9207)', async () => {
     const verifier = 'verifier-verifier-verifier-verifier-verifier-verifier-1234';
     const challenge = createHash('sha256').update(verifier).digest('base64url');
