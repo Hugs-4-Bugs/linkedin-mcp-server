@@ -131,11 +131,14 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
   let child: ChildProcess;
   let cookie: string;
   let sessionId: string | null;
+  let apiToken: string;
 
   beforeAll(async () => {
     const exec = new SqliteExecutor(DB_PATH);
     await applyMigrations(exec);
-    await new UserAuthStore(exec, 3_600_000).createUser('gptuser', 'chatgpt-compat-test-pw');
+    const auth = new UserAuthStore(exec, 3_600_000);
+    const user = await auth.createUser('gptuser', 'chatgpt-compat-test-pw');
+    apiToken = await auth.issueApiToken(user.tenantId, 'chatgpt-sdk-e2e');
     await exec.close();
     child = await startServer();
     cookie = await login('gptuser', 'chatgpt-compat-test-pw');
@@ -282,7 +285,7 @@ describe('ChatGPT MCP connector compatibility — Streamable HTTP protocol surfa
   it('official MCP TypeScript client connects, discovers tools and calls status', async () => {
     const client = new Client({ name: 'chatgpt-sdk-e2e', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
-      requestInit: { headers: { cookie: `lkm_session=${cookie}` } },
+      requestInit: { headers: { authorization: `Bearer ${apiToken}` } },
     });
     try {
       await client.connect(transport);
