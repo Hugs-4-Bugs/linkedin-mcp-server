@@ -17,9 +17,9 @@ Claude clients reach this server through either supported transport:
 - **Local (stdio)** — `node dist/mcp/transport/stdio-entry.js` as the
   command in a Claude local-connector configuration.
 
-Auth on HTTP is per-request (cookie session / bearer). Unauthenticated
-requests get 401 before any protocol handling; invalid sessions get safe
-JSON-RPC protocol errors.
+Auth on HTTP is per-request (OAuth 2.1 bearer when `MCP_OAUTH_ISSUER` is configured, or cookie session / bearer in supported deployments). The server's MCP OAuth implementation is client-agnostic and supports dynamic client registration, authorization code + PKCE S256, refresh-token rotation and revocation. Automated tests cover the shared OAuth protocol and Claude-compatible Streamable HTTP behavior; they do **not** prove a live Claude account handshake. Live OAuth onboarding must be verified against the deployed HTTPS endpoint with the operator's Claude account.
+
+Unauthenticated requests get 401 before any protocol handling; invalid sessions get safe JSON-RPC protocol errors.
 
 ## Server setup
 
