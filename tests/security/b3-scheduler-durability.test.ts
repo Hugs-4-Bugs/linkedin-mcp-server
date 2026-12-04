@@ -189,32 +189,36 @@ describe('periodic stale-lease recovery (#44 §6.2)', () => {
     const db = new SqliteExecutor(join(DIR, 'periodic-recovery.db'));
     await applyMigrations(db);
     const store = new SqlScheduledPostStore(db, { maxAttempts: 3 });
-    const inserted = await store.insert({
-      tenantId: 'periodic-recovery-tenant',
-      postText: 'stale pre-publication work',
-      runAtMs: Date.now() - 1_000,
-    });
-    const abandoned = await store.claimDue(Date.now());
-    expect(abandoned.claimed).toBe(true);
-    // Simulate a worker that crashed after claim but before the publication
-    // boundary. The server process and its scheduler remain alive.
-    await db.execute({
-      sql: `UPDATE scheduled_posts SET updated_at = '2000-01-01T00:00:00.000Z' WHERE id = $1`,
-      params: [inserted.id],
-    });
-
+    let clock = Date.now();
     let executions = 0;
     const scheduler = new PostScheduler({ exec: db }, {
       pollMs: 1_000,
       maxAttempts: 3,
-      now: () => Date.now(),
-      recoveryIntervalMs: 1,
+      now: () => clock,
+      recoveryIntervalMs: 30_000,
       executor: (): Promise<PublishOutcome> => {
         executions += 1;
         return Promise.resolve({ published: false, error: 'controlled refusal' });
       },
     });
     try {
+      // This is the live instance's boot recovery. A worker crashes later,
+      // after the scheduler is already running.
+      await scheduler.recover();
+      const inserted = await store.insert({
+        tenantId: 'periodic-recovery-tenant',
+        postText: 'stale pre-publication work',
+        runAtMs: clock - 1_000,
+      });
+      const abandoned = await store.claimDue(clock);
+      expect(abandoned.claimed).toBe(true);
+      await db.execute({
+        sql: `UPDATE scheduled_posts SET updated_at = '2000-01-01T00:00:00.000Z' WHERE id = $1`,
+        params: [inserted.id],
+      });
+      clock += 31_000;
+      // The next periodic drain must recover the abandoned lease without
+      // requiring this already-live process to restart.
       const drained = await scheduler.drain();
       expect(drained).toBe(1);
       expect(executions).toBe(1);
