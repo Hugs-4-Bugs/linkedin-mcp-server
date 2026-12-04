@@ -470,24 +470,25 @@ The source tree and tests are the definitive description of implementation. This
 - Client compatibility is version-dependent; test each client and document its limitations.
 - This software is provided without warranty under its license.
 
-## Recent engineering program (verified 2026-11-28)
+## Current engineering status (updated 2026-12-04)
 
-Follow-up adversarial audit + remediation merged to `develop`:
+Recent implementation and hardening on `develop` includes:
 
-- **P0**: scheduled posts now pass the same billing entitlement/quota gate as manual publishes (scheduler previously bypassed it entirely).
-- **Autonomy tiers** are enforced at tool dispatch — unclassified tools fail closed; tier-C tools require explicit `confirm: true`.
-- **Cancel/claim race** closed (cancelled posts can no longer publish); scheduler ticks are crash-safe; execution watchdog bounds each fire.
-- **Webhook dedupe** derives from signed content (unauthenticated header no longer trusted); `engines` floor corrected to `>=22.5.0`.
-- **LinkedIn OAuth:** standard three-legged authorization-code flow with single-use tenant-bound CSRF state; no LinkedIn PKCE parameters for current self-serve access. **MCP client OAuth:** the separate ChatGPT/remote-MCP authorization server uses OAuth 2.1 with PKCE S256. Per-client rate limiting is proxy-aware via `HTTP_TRUSTED_PROXY`; username-enumeration timing equalized; publish-ledger budget-exhaustion no longer strands content as 'in-flight'.
-- Full suite: **420 tests / 36 files** green on clean build; typecheck/lint/build/secret scan clean.
+- Media upload readiness is bounded by a total deadline; failure responses preserve the media URN so callers can recover without blindly re-uploading.
+- Scheduler shutdown drains in-flight work before database closure.
+- SQLite and PostgreSQL migration startup is serialized to prevent concurrent instances from racing the migration ledger.
+- Browser login and MCP OAuth authorization-form POSTs enforce same-origin checks.
+- Password reset revokes sessions, API tokens and MCP OAuth grants, and clears pending authorization codes and LinkedIn OAuth state.
+- Account erasure covers encrypted LinkedIn token-vault rows and tenant-owned outreach, job, draft, analytics, publishing and billing records.
+- Username bounds, password-strength requirements and privacy deletion tests have been strengthened.
 
-Test command and environment: `npm ci && npm run build && npx vitest run` on Node 24.
+The exact test count and quality-gate result are intentionally not hard-coded here; the current `develop` GitHub Actions run is the source of truth. Protocol-level Claude/ChatGPT compatibility is covered by automated tests. Live client-account onboarding and owner-specific LinkedIn app entitlements still require validation against a deployed HTTPS endpoint and the operator's own approved LinkedIn application.
 
 ## Contributing
 
 Contributions are welcome, including small documentation fixes, focused tests, reproducible bug fixes and developer-experience improvements. Start with [CONTRIBUTING.md](CONTRIBUTING.md): find or propose a bounded issue, comment before starting to avoid duplicate work, and open an early draft PR if you would like feedback before completing every check. Public contributions should use pull requests; task-specific maintainer/agent instructions are not contributor policy.
 
-For security vulnerabilities, use the private reporting process in [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md), not a public issue.
+For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and the detailed [security policy](03_SECURITY/SECURITY_POLICY.md); do not open a public issue.
 
 ## Documentation portal
 
@@ -497,12 +498,15 @@ A public, static developer and security-transparency portal is maintained in [`d
 
 - [CONTRIBUTING.md](CONTRIBUTING.md) — development, test gates and DCO sign-off.
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — community conduct.
-- [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md) — vulnerability reporting and security scope.
+- [SECURITY.md](SECURITY.md) and [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md) — private vulnerability reporting and detailed security scope.
+- [PRIVACY.md](PRIVACY.md) and [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) — self-hosted data handling, retention and deletion behavior.
+- [TERMS_OF_SERVICE.md](TERMS_OF_SERVICE.md) — clearly marked draft for any future hosted service; not currently effective.
+- [COMMERCIAL.md](COMMERCIAL.md) and [OPEN_SOURCE_AND_CLOUD.md](OPEN_SOURCE_AND_CLOUD.md) — AGPL, network-source and potential commercial licensing model.
+- [TRADEMARKS.md](TRADEMARKS.md) — third-party marks and project branding boundaries.
 - [NOTICE](NOTICE) — attribution/notices.
 - [LICENSE](LICENSE) — AGPL-3.0-or-later.
 - [CHANGELOG.md](CHANGELOG.md) — release history.
-- [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release controls, where present.
-- [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) — retention and data handling.
+- [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release controls.
 - [LinkedIn MCP Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md) — ChatGPT connector integration: verified protocol-level behaviors and owner-side live checklist.
 - [LinkedIn MCP Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md) — Claude integration (remote HTTP + stdio): verified behaviors and owner-side live checklist.
 - [LinkedIn MCP Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md) — per-client compatibility matrix with evidence links.
@@ -513,7 +517,7 @@ Contribution policy and code of conduct are maintained in their own documents; t
 
 This project is licensed under the **GNU Affero General Public License v3.0 or later (AGPL-3.0-or-later)**. See [LICENSE](LICENSE) for the complete terms and [NOTICE](NOTICE) for additional notices.
 
-Network users of a modified AGPL-covered version are entitled to the Corresponding Source under the license's terms. Hosted commercial operation, trademark rights and any separate commercial agreements are distinct from the open-source license; see the repository's applicable legal and branding documents.
+Network users of a modified AGPL-covered version are entitled to the Corresponding Source under the license's terms. Hosted commercial operation, trademark rights and any separate commercial agreements are distinct from the open-source license; see [COMMERCIAL.md](COMMERCIAL.md), [OPEN_SOURCE_AND_CLOUD.md](OPEN_SOURCE_AND_CLOUD.md) and [TRADEMARKS.md](TRADEMARKS.md). The hosted-service terms document is a draft only; no official hosted service is represented as launched.
 
 ---
 
