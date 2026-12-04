@@ -21,8 +21,8 @@ class BlockingExecutor implements SqlExecutor {
 
   private readonly blocked: Promise<void>;
 
-  async query(_statement: SqlStatement): Promise<SqlResult> {
-    return [];
+  query(_statement: SqlStatement): Promise<SqlResult> {
+    return Promise.resolve([]);
   }
 
   async execute(_statement: SqlStatement): Promise<number> {
@@ -35,12 +35,13 @@ class BlockingExecutor implements SqlExecutor {
     return 0;
   }
 
-  async with<T>(body: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+  with<T>(body: (tx: SqlExecutor) => Promise<T>): Promise<T> {
     return body(this);
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
     this.closed = true;
+    return Promise.resolve();
   }
 
   release(): void {
