@@ -205,7 +205,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     // Submit credentials inline — still no cookie.
     const afterLogin = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
       body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-pw-1' }).toString(),
     });
     expect(afterLogin.status).toBe(200);
@@ -235,7 +235,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
 
     const afterLogin = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
       body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-pw-1' }).toString(),
     });
     const consentHtml = await afterLogin.text();
@@ -252,7 +252,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     const consent = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
       headers: {
-        'content-type': 'application/x-www-form-urlencoded',
+        'content-type': 'application/x-www-form-urlencoded', origin: BASE,
         cookie,
       },
       body: new URLSearchParams({
@@ -271,7 +271,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
 
     const tokenResp = await fetch(`${BASE}/oauth/token`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
         client_id: clientId,
@@ -323,7 +323,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
 
     const resp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
       body: new URLSearchParams({
         client_id: clientId,
         redirect_uri: REDIRECT_URI,
@@ -348,7 +348,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const resp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
       body: new URLSearchParams({
         client_id: clientId,
         redirect_uri: REDIRECT_URI,
