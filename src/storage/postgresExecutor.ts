@@ -9,6 +9,7 @@
  * never appears in logs (the executor logs only `kind`).
  */
 import { Pool, type PoolClient, type QueryResult } from 'pg';
+import type { ConnectionOptions } from 'node:tls';
 import { createLogger } from '../observability/logger.js';
 import type { SqlExecutor, SqlResult, SqlStatement } from './sqlExecutor.js';
 
@@ -21,6 +22,9 @@ export interface PostgresExecutorOptions {
   max?: number;
   /** Startup statement timeout applied per query (ms, default 10000). */
   statementTimeoutMs?: number;
+  connectionTimeoutMs?: number;
+  idleTimeoutMs?: number;
+  ssl?: boolean | ConnectionOptions;
 }
 
 function toPg(st: SqlStatement): { text: string; values: unknown[] } {
@@ -37,7 +41,9 @@ export class PostgresExecutor implements SqlExecutor {
       connectionString: opts.url,
       max: opts.max ?? 8,
       // Fail fast rather than hang when the DB is unreachable.
-      connectionTimeoutMillis: 10_000,
+      connectionTimeoutMillis: opts.connectionTimeoutMs ?? 10_000,
+      idleTimeoutMillis: opts.idleTimeoutMs ?? 30_000,
+      ...(opts.ssl !== undefined ? { ssl: opts.ssl } : {}),
     });
     this.statementTimeoutMs = opts.statementTimeoutMs ?? 10_000;
     // Per-statement timeout so a wedged query cannot hold a checkout forever.
