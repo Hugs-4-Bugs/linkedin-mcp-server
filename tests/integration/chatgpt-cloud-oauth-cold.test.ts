@@ -321,7 +321,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     // access token minted above (not a console cookie or API token).
     const sdkClient = new Client({ name: 'chatgpt-oauth-sdk-e2e', version: '1.0.0' });
     const sdkTransport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
-      authProvider: { token: async () => access },
+      authProvider: { token: () => Promise.resolve(access) },
     });
     try {
       await sdkClient.connect(sdkTransport);
