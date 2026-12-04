@@ -52,6 +52,26 @@ const count = async (sql: string, params: unknown[] = []): Promise<number> => {
 };
 
 describe('per-class TTL sweeps', () => {
+  it('caps analytics retention at 48 hours even when a longer override is supplied', async () => {
+    const now = Date.now();
+    await exec.execute({
+      sql: `INSERT INTO analytics_metrics (id, tenant_id, user_id, metric_key, value, recorded_for, data_origin, provenance, created_at)
+            VALUES ('metric-expired', 't-metric', 'u-metric', 'impressions', 10, 'post', 'user-supplied', '{}', $1)`,
+      params: [new Date(now - 49 * 60 * 60 * 1_000).toISOString()],
+    });
+    await exec.execute({
+      sql: `INSERT INTO analytics_metrics (id, tenant_id, user_id, metric_key, value, recorded_for, data_origin, provenance, created_at)
+            VALUES ('metric-recent', 't-metric', 'u-metric', 'impressions', 20, 'post', 'user-supplied', '{}', $1)`,
+      params: [new Date(now - 47 * 60 * 60 * 1_000).toISOString()],
+    });
+    const conservative = new RetentionSweeper(exec, { metricRetentionMs: 365 * 86_400_000 });
+    const report = await conservative.sweep(now);
+    expect(report.deleted.analytics_metrics).toBe(1);
+    expect(await count(`SELECT id FROM analytics_metrics WHERE id = 'metric-expired'`)).toBe(0);
+    expect(await count(`SELECT id FROM analytics_metrics WHERE id = 'metric-recent'`)).toBe(1);
+    await exec.execute({ sql: 'DELETE FROM analytics_metrics WHERE tenant_id = $1', params: ['t-metric'] });
+  });
+
   it('expired sessions are deleted; live sessions survive', async () => {
     const store = new UserAuthStore(exec, 3_600_000);
     const u = await store.createUser('sess-user', 'sess-pass-123');
