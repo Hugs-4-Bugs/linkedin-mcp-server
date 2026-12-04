@@ -16,6 +16,7 @@ command -v docker >/dev/null 2>&1 || fail "Docker is required"
 [[ "$RETENTION_DAYS" =~ ^[1-9][0-9]{0,3}$ ]] || fail "BACKUP_RETENTION_DAYS must be an integer from 1 to 9999"
 
 mkdir -p "$BACKUP_DIR"
+BACKUP_DIR="$(cd "$BACKUP_DIR" && pwd)"
 chmod 700 "$BACKUP_DIR"
 cd "$SCRIPT_DIR"
 
@@ -34,9 +35,9 @@ trap - EXIT
 chmod 600 "$final"
 
 if command -v sha256sum >/dev/null 2>&1; then
-  sha256sum "$final" > "$final.sha256"
+  (cd "$BACKUP_DIR" && sha256sum "$(basename "$final")" > "$(basename "$final").sha256")
 elif command -v shasum >/dev/null 2>&1; then
-  shasum -a 256 "$final" > "$final.sha256"
+  (cd "$BACKUP_DIR" && shasum -a 256 "$(basename "$final")" > "$(basename "$final").sha256")
 else
   rm -f "$final"
   fail "sha256sum or shasum is required"
