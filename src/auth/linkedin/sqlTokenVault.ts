@@ -179,7 +179,7 @@ export class SqlTokenVault implements TokenVault {
   async rotateAll(): Promise<{ scanned: number; rotated: number }> {
     const rows = await this.exec.query({
       sql: 'SELECT tenant_id, ciphertext, iv, key_id FROM linkedin_tokens ORDER BY tenant_id',
-    }) as VaultRow[];
+    }) as unknown as readonly VaultRow[];
     let rotated = 0;
     for (const row of rows) {
       const tenantId = String(row.tenant_id);
