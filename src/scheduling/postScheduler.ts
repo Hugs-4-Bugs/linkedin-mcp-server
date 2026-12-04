@@ -143,6 +143,8 @@ function withTimeout<T>(p: Promise<T>, ms: number | undefined, label: string): P
 export class PostScheduler {
   private timer: NodeJS.Timeout | undefined;
   private running = false;
+  private stopped = false;
+  private drainInFlight: Promise<number> | undefined;
   private readonly store: SqlScheduledPostStore;
   private readonly recoveryIntervalMs: number;
   private lastRecoveryAtMs: number | undefined;
@@ -166,8 +168,9 @@ export class PostScheduler {
 
   /** Start the worker loop (idempotent). */
   start(): void {
-    if (this.timer !== undefined) return;
+    if (this.stopped || this.timer !== undefined) return;
     const tick = (): void => {
+      if (this.stopped) return;
       // Issue #25: a tick error (DB hiccup, pool exhaustion) must NEVER
       // surface as an unhandled rejection — Node >=15 default-terminates
       // the process on those. Log and let the next tick retry.
@@ -180,10 +183,22 @@ export class PostScheduler {
     log.info('scheduler started', { pollMs: this.opts.pollMs });
   }
 
-  stop(): void {
+  /** Stop future claims and drain the active pass before the DB closes. */
+  async stop(): Promise<void> {
+    this.stopped = true;
     if (this.timer !== undefined) {
       clearInterval(this.timer);
       this.timer = undefined;
+    }
+    const active = this.drainInFlight;
+    if (active !== undefined) {
+      try {
+        await active;
+      } catch (err) {
+        log.error('scheduler drain failed during shutdown', {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
   }
 
@@ -196,27 +211,36 @@ export class PostScheduler {
   }
 
 /** One poll pass: claim due posts until none remain, execute each. */
-  async drain(): Promise<number> {
-    if (this.running) return 0; // re-entrancy guard: one drain at a time
+  drain(): Promise<number> {
+    if (this.stopped || this.running) return Promise.resolve(0); // single-flight + shutdown guard
     this.running = true;
-    let executed = 0;
-    try {
-      // Startup recovery alone is insufficient in a multi-instance service:
-      // another live instance must eventually reclaim a worker that crashes
-      // AFTER this process has already booted. Recovery is conditional and
-      // lease-fenced in the store, so concurrent instances can safely race.
-      const now = this.opts.now();
-      if (this.lastRecoveryAtMs === undefined || now - this.lastRecoveryAtMs >= this.recoveryIntervalMs) {
-        await this.recover();
-      }
-      for (let i = 0; i < 100; i++) { // hard bound per tick
-        const claim = await this.store.claimDue(this.opts.now());
-        if (!claim.claimed || claim.post === undefined) break;
-        executed += 1;
-        await this.executeOne(claim.post.id, claim.post.tenantId, claim.post.postText, claim.post.leaseGeneration);
-      }
-    } finally {
+    const work = this.drainLoop();
+    this.drainInFlight = work;
+    return work.finally(() => {
       this.running = false;
+      if (this.drainInFlight === work) this.drainInFlight = undefined;
+    });
+  }
+
+  private async drainLoop(): Promise<number> {
+    let executed = 0;
+    // Startup recovery alone is insufficient in a multi-instance service:
+    // another live instance must eventually reclaim a worker that crashes
+    // AFTER this process has already booted. Recovery is conditional and
+    // lease-fenced in the store, so concurrent instances can safely race.
+    const now = this.opts.now();
+    if (this.lastRecoveryAtMs === undefined || now - this.lastRecoveryAtMs >= this.recoveryIntervalMs) {
+      await this.recover();
+    }
+    for (let i = 0; i < 100; i++) { // hard bound per tick
+      if (this.stopped) break;
+      const claim = await this.store.claimDue(this.opts.now());
+      if (!claim.claimed || claim.post === undefined) break;
+      // A claim already returned by the DB is treated as in-flight work:
+      // stop() waits for this pass (or its bounded execution timeout) before
+      // allowing the runtime to close the persistence connection.
+      executed += 1;
+      await this.executeOne(claim.post.id, claim.post.tenantId, claim.post.postText, claim.post.leaseGeneration);
     }
     return executed;
   }
