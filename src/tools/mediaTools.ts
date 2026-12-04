@@ -196,6 +196,12 @@ export async function uploadMediaTool(
       memberSub,
       mimeType: input.mimeType,
     });
+    // The signed URL is short-lived. Check the provider's actual expiry
+    // immediately before transfer; never assume a fallback TTL or send
+    // payload bytes to an upload session that has already expired.
+    if (!Number.isSafeInteger(init.uploadUrlExpiresAt) || init.uploadUrlExpiresAt <= ctx.now()) {
+      return fail('LinkedIn returned an expired or invalid media upload URL. Start a new upload.', 'expired-upload-url');
+    }
     // 2. transfer the bytes to the SIGNED URL LinkedIn returned.
     await provider.transferMedia({
       uploadUrl: init.uploadUrl,
