@@ -21,11 +21,11 @@ class BlockingExecutor implements SqlExecutor {
 
   private readonly blocked: Promise<void>;
 
-  query(_statement: SqlStatement): Promise<SqlResult> {
+  query(): Promise<SqlResult> {
     return Promise.resolve([]);
   }
 
-  async execute(_statement: SqlStatement): Promise<number> {
+  async execute(): Promise<number> {
     if (this.first) {
       this.first = false;
       this.announceStarted();
