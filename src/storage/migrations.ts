@@ -762,10 +762,19 @@ export const MIGRATIONS: readonly Migration[] = [
 ];
 
 /** Apply all pending migrations idempotently. */
+/** Advisory-lock key shared by all instances of this server. */
+const MIGRATION_LOCK_KEY = 0x4c4b4d;
+
+/**
+ * Apply all pending migrations under one cross-process lock.
+ *
+ * PostgreSQL uses a transaction-scoped advisory lock. SQLite uses a
+ * reserved sentinel write inside the transaction to acquire its database
+ * write lock before checking migration state. The check happens AFTER the
+ * lock, so two instances starting against an empty database cannot both
+ * decide the same migration is pending.
+ */
 export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
-  // Bootstrap: the tracking table itself is created unconditionally (IF
-  // NOT EXISTS), in the executor's dialect, so a fresh database can be
-  // introspected before any migration exists.
   const bootstrap =
     exec.kind === 'postgres'
       ? `CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -778,37 +787,62 @@ export async function applyMigrations(exec: SqlExecutor): Promise<string[]> {
           name TEXT NOT NULL,
           applied_at TEXT NOT NULL DEFAULT (datetime('now'))
         )`;
-  await exec.execute({ sql: bootstrap });
-  const applied = new Set<number>();
-  const rows = await exec.query({ sql: 'SELECT id FROM schema_migrations' });
-  for (const row of rows) {
-    applied.add(Number(row.id));
-  }
   const ran: string[] = [];
-  for (const m of MIGRATIONS) {
-    if (applied.has(m.id)) continue;
-    const stmts = (exec.kind === 'postgres' ? m.postgres : m.sqlite).map((sql) => ({ sql }));
-    await exec.with(async (tx) => {
-      for (const st of stmts) {
+
+  await exec.with(async (tx) => {
+    if (exec.kind === 'postgres') {
+      await tx.query({
+        sql: 'SELECT pg_advisory_xact_lock($1)',
+        params: [MIGRATION_LOCK_KEY],
+      });
+    }
+
+    await tx.execute({ sql: bootstrap });
+
+    if (exec.kind === 'sqlite') {
+      // BEGIN is deferred. This sentinel write acquires SQLite's database
+      // write lock and holds it until the outer transaction commits.
+      await tx.execute({
+        sql: "INSERT OR IGNORE INTO schema_migrations (id, name) VALUES (-1, '__migration_lock__')",
+      });
+      await tx.execute({ sql: 'DELETE FROM schema_migrations WHERE id = -1' });
+    }
+
+    for (const migration of MIGRATIONS) {
+      const existing = await tx.query({
+        sql: 'SELECT id FROM schema_migrations WHERE id = $1',
+        params: [migration.id],
+      });
+      if (existing.length > 0) continue;
+
+      const statements = (exec.kind === 'postgres' ? migration.postgres : migration.sqlite)
+        .map((sql) => ({ sql }));
+      for (const statement of statements) {
         try {
-          await tx.execute(st);
+          await tx.execute(statement);
         } catch (err) {
-          // Idempotency guard: SQLite's ALTER TABLE ADD COLUMN has no
-          // IF NOT EXISTS (pre-3.35); a re-run after a partial apply
-          // reports 'duplicate column name'. The migration's effect
-          // already exists — skip that statement, not the migration.
-          const msg = err instanceof Error ? err.message : String(err);
-          if ((m.id === 5 || m.id === 10 || m.id === 11 || m.id === 12) && msg.includes('duplicate column')) continue;
+          // SQLite has no ALTER TABLE ADD COLUMN IF NOT EXISTS on all
+          // supported versions. A legacy partial apply may already contain
+          // the column; tolerate only that precise idempotency case.
+          const message = err instanceof Error ? err.message : String(err);
+          if (
+            exec.kind === 'sqlite' &&
+            (migration.id === 5 || migration.id === 10 || migration.id === 11 || migration.id === 12) &&
+            message.includes('duplicate column')
+          ) {
+            continue;
+          }
           throw err;
         }
       }
       await tx.execute({
         sql: 'INSERT INTO schema_migrations (id, name) VALUES ($1, $2)',
-        params: [m.id, m.name],
+        params: [migration.id, migration.name],
       });
-    });
-    ran.push(`m${String(m.id)}:${m.name}`);
-  }
+      ran.push(`m${String(migration.id)}:${migration.name}`);
+    }
+  });
+
   if (ran.length > 0) {
     log.info('migrations applied', { count: ran.length, backend: exec.kind });
   }
