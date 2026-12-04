@@ -222,6 +222,16 @@ export function parseConfig(raw: Record<string, string | undefined>): AppConfig 
         { path: ['TOKEN_VAULT_KEY'], message: 'production requires TOKEN_VAULT_KEY (fail-fast)' },
       ] as never);
     }
+    if (!cfg.DATABASE_URL.startsWith('postgres://') && !cfg.DATABASE_URL.startsWith('postgresql://')) {
+      throw new ConfigError([
+        { path: ['DATABASE_URL'], message: 'production requires PostgreSQL persistence (fail-fast)' },
+      ] as never);
+    }
+    if (!cfg.DATABASE_SSL) {
+      throw new ConfigError([
+        { path: ['DATABASE_SSL'], message: 'production PostgreSQL connections require certificate-verified TLS (DATABASE_SSL=true)' },
+      ] as never);
+    }
   }
   // Mock auth is tolerated ONLY in local (tests/local HTTP dev).
   if (cfg.AUTH_MODE === 'mock' && cfg.ENVIRONMENT !== 'local') {
