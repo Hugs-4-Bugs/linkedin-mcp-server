@@ -92,8 +92,7 @@ export function validateUploadUrl(raw: string): UploadUrlVerdict {
 }
 /** Pixel-count limit from the docs (<36,152,320). */
 export const MEDIA_MAX_PIXELS = 36_152_320;
-/** Signed uploadUrl lifetime documented as short; treat as minutes. */
-export const UPLOAD_URL_TTL_MS = 5 * 60_000;
+/** Upload URL expiry is authoritative from initializeUpload.uploadUrlExpiresAt; never infer a TTL. */
 
 // ---- input contracts ---- //
 
