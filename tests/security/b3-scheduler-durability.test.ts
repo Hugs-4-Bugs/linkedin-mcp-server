@@ -235,3 +235,70 @@ describe('periodic stale-lease recovery (#44 §6.2)', () => {
     }
   }, 30_000);
 });
+
+
+describe('scheduler shutdown drains active execution', () => {
+  it('waits for the current publish outcome and does not claim another row', async () => {
+    const db = new SqliteExecutor(join(DIR, 'shutdown-drain.db'));
+    await applyMigrations(db);
+    const store = new SqlScheduledPostStore(db, { maxAttempts: 3 });
+    const tenantId = 'shutdown-drain-tenant';
+    const first = await store.insert({
+      tenantId,
+      postText: 'first in-flight post',
+      runAtMs: Date.now() - 2_000,
+    });
+    const second = await store.insert({
+      tenantId,
+      postText: 'second must remain queued',
+      runAtMs: Date.now() - 1_000,
+    });
+
+    let announceStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      announceStarted = resolve;
+    });
+    let releaseExecution!: (outcome: PublishOutcome) => void;
+    const execution = new Promise<PublishOutcome>((resolve) => {
+      releaseExecution = resolve;
+    });
+    let executions = 0;
+    const scheduler = new PostScheduler({ exec: db }, {
+      pollMs: 1_000,
+      maxAttempts: 3,
+      now: () => Date.now(),
+      executor: () => {
+        executions += 1;
+        announceStarted();
+        return execution;
+      },
+    });
+
+    try {
+      const draining = scheduler.drain();
+      await started;
+      let stopFinished = false;
+      const stopping = scheduler.stop().then(() => {
+        stopFinished = true;
+      });
+      await Promise.resolve();
+      expect(stopFinished).toBe(false);
+
+      releaseExecution({ published: true, postUrn: 'urn:li:share:shutdown-drain' });
+      await Promise.all([draining, stopping]);
+      expect(stopFinished).toBe(true);
+      expect(executions).toBe(1);
+
+      const rows = await db.query({
+        sql: 'SELECT id, status FROM scheduled_posts WHERE id IN ($1, $2)',
+        params: [first.id, second.id],
+      });
+      const byId = new Map(rows.map((row) => [String(row.id), String(row.status)]));
+      expect(byId.get(first.id)).toBe('published');
+      expect(byId.get(second.id)).toBe('scheduled');
+    } finally {
+      await scheduler.stop();
+      await db.close();
+    }
+  }, 30_000);
+});
