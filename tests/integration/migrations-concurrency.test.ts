@@ -46,8 +46,8 @@ describe('concurrent startup migrations', () => {
       await admin.query(`CREATE DATABASE "${databaseName}"`);
       created = true;
       const databaseUrl = fixture.url(databaseName);
-      first = new PostgresExecutor(databaseUrl);
-      second = new PostgresExecutor(databaseUrl);
+      first = new PostgresExecutor({ url: databaseUrl });
+      second = new PostgresExecutor({ url: databaseUrl });
       const [firstRan, secondRan] = await Promise.all([
         applyMigrations(first),
         applyMigrations(second),
