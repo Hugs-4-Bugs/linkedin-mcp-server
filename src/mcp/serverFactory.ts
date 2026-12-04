@@ -351,7 +351,14 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   const url = config.DATABASE_URL;
   const exec: SqlExecutor = url.startsWith('sqlite:')
     ? new SqliteExecutor(url.slice('sqlite:'.length) || ':memory:')
-    : new PostgresExecutor({ url });
+    : new PostgresExecutor({
+        url,
+        max: config.DATABASE_POOL_MAX,
+        connectionTimeoutMs: config.DATABASE_CONNECTION_TIMEOUT_MS,
+        idleTimeoutMs: config.DATABASE_IDLE_TIMEOUT_MS,
+        statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+        ...(config.DATABASE_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+      });
   await applyMigrations(exec);
 
   const provider =
