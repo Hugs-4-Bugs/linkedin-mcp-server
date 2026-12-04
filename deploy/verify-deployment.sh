@@ -21,13 +21,13 @@
 set -u
 
 BASE="${1:?usage: verify-deployment.sh <base-url>}"
-if [ "${3:-}" != "" ]; then
-  echo "Do not pass passwords as command-line arguments; set VERIFY_PASSWORD in the environment." >&2
+if [ "${2:-}" != "" ] || [ "${3:-}" != "" ]; then
+  echo "Do not pass credentials as command-line arguments; set VERIFY_USERNAME and VERIFY_PASSWORD in the environment." >&2
   exit 2
 fi
-USER_NAME="${VERIFY_USERNAME:-${2:-}}"
+USER_NAME="${VERIFY_USERNAME:-}"
 USER_PASS="${VERIFY_PASSWORD:-}"
-unset VERIFY_PASSWORD
+unset VERIFY_USERNAME VERIFY_PASSWORD
 BASE="${BASE%/}"
 
 PASS=0; FAIL=0
@@ -114,7 +114,7 @@ else
   echo "NOTE  credentials not supplied: authorize/token/bearer steps skipped (read-only probes only)"
 fi
 
-unset USER_PASS
+unset USER_NAME USER_PASS
 echo
 echo "result: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1
