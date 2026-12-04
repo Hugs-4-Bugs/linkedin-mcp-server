@@ -60,7 +60,7 @@ describe('watchdog timeout truthfulness (#41 §4.3)', () => {
     // explicit ambiguity note.
     expect(String(row?.status)).toBe('ambiguous');
     expect(String(row?.last_error)).toMatch(/outcome unknown, not retried/);
-    sched.stop();
+    await sched.stop();
     await exec2.close();
   });
 
