@@ -110,7 +110,9 @@ connection and enables certificate-verified TLS by default.
    ```sh
    cd deploy
    docker compose -f docker-compose.cloud.yml config
-   docker compose -f docker-compose.cloud.yml up -d --build
+   docker compose -f docker-compose.cloud.yml build app
+   docker compose -f docker-compose.cloud.yml run --rm app node dist/scripts/preflight.js
+   docker compose -f docker-compose.cloud.yml up -d
    ```
 6. Bootstrap the first admin with the same production environment and
    database URL. Use the hidden password prompt procedure from the
