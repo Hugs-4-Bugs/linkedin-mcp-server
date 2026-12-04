@@ -10,8 +10,7 @@ by agents (governance decisions stay with the owner).
 - [ ] `NOTICE` current (copyright year, contact, third-party census).
 - [ ] `package.json` `license` = `AGPL-3.0-or-later`; `private` removed
       only at publish time by the owner.
-- [ ] Dependency license census green (automated test; no GPL/AGPL
-      additions that would change the distribution terms).
+- [ ] Dependency license census green; every new dependency has a reviewed license and no unapproved license incompatibility with AGPL-3.0-or-later.
 - [ ] `git fsck --no-dangling` clean; no force-pushes in history.
 
 ## 2. Quality gates (all must be green)
@@ -29,9 +28,12 @@ by agents (governance decisions stay with the owner).
 
 - [ ] README accurate for the release (install, config, run modes).
 - [ ] CHANGELOG.md entry added with date and milestone scope.
-- [ ] SECURITY.md / 03_SECURITY/ policy docs current.
-- [ ] Privacy/data documentation (DATA_PRIVACY.md) reviewed for the
-      release horizon values (retention knobs).
+- [ ] SECURITY.md and 03_SECURITY/SECURITY_POLICY.md current; private reporting path verified.
+- [ ] PRIVACY.md and 03_SECURITY/DATA_PRIVACY.md reviewed against implemented retention, account-erasure and external-provider behavior.
+- [ ] TERMS_OF_SERVICE.md remains clearly marked as a draft until a hosted service is launched and counsel approves it.
+- [ ] COMMERCIAL.md and OPEN_SOURCE_AND_CLOUD.md accurately describe AGPL §13 and do not promise rights maintainers do not control.
+- [ ] TRADEMARKS.md and NOTICE current; no third-party endorsement or trademark rights implied.
+- [ ] Claude and ChatGPT live-client onboarding checked against the deployed public HTTPS endpoint, or explicitly recorded as owner-side pending; CI protocol simulations must not be described as live-client validation.
 
 ## 4. Tagging & provenance
 
