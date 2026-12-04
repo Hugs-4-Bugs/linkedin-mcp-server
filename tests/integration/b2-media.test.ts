@@ -386,6 +386,43 @@ describe('real Images API write transport safety', () => {
     expect(seen[0]?.url).toContain('/rest/images?action=initializeUpload');
   });
 
+  it('uses the documented legacy status GET when versioned read is forbidden to w_member_social-only tokens', async () => {
+    const seen: RequestInit[] = [];
+    const fetchImpl = ((_: string | URL, init: RequestInit) => {
+      seen.push(init);
+      return Promise.resolve(seen.length === 1
+        ? new Response(null, { status: 403 })
+        : new Response(JSON.stringify({ status: 'AVAILABLE' }), { status: 200 }));
+    }) as unknown as typeof fetch;
+    const provider = new LinkedInRealMediaProvider(fetchImpl);
+    await expect(provider.getMediaStatus({
+      accessToken: 'test-token',
+      imageUrn: 'urn:li:image:abc',
+    })).resolves.toEqual({ status: 'AVAILABLE' });
+    expect(seen).toHaveLength(2);
+    expect(new Headers(seen[0]?.headers).get('linkedin-version')).toBeTruthy();
+    expect(new Headers(seen[1]?.headers).get('linkedin-version')).toBeNull();
+    expect(seen.every((request) => request.redirect === 'error')).toBe(true);
+  });
+
+  it('rejects image status redirects without following their target', async () => {
+    const seen: RequestInit[] = [];
+    const fetchImpl = ((_: string | URL, init: RequestInit) => {
+      seen.push(init);
+      return Promise.resolve(new Response(null, {
+        status: 302,
+        headers: { location: 'https://attacker.example/collect' },
+      }));
+    }) as unknown as typeof fetch;
+    const provider = new LinkedInRealMediaProvider(fetchImpl);
+    await expect(provider.getMediaStatus({
+      accessToken: 'test-token',
+      imageUrn: 'urn:li:image:abc',
+    })).rejects.toMatchObject({ code: 'invalid-response' });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.redirect).toBe('error');
+  });
+
   it('fails closed when initializeUpload omits or returns an expired uploadUrlExpiresAt', async () => {
     for (const value of [
       { uploadUrl: 'https://www.linkedin.com/dms-uploads/abc?sig=secret', image: 'urn:li:image:abc' },
