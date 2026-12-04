@@ -143,11 +143,14 @@ describe('Claude connector compatibility — Streamable HTTP protocol surface', 
   let child: ChildProcess;
   let cookie: string;
   let sessionId: string | null;
+  let apiToken: string;
 
   beforeAll(async () => {
     const exec = new SqliteExecutor(DB_PATH);
     await applyMigrations(exec);
-    await new UserAuthStore(exec, 3_600_000).createUser('claudeuser', 'claude-pass-12345');
+    const auth = new UserAuthStore(exec, 3_600_000);
+    const user = await auth.createUser('claudeuser', 'claude-pass-12345');
+    apiToken = await auth.issueApiToken(user.tenantId, 'claude-sdk-e2e');
     await exec.close();
     child = await startServer();
     cookie = await login('claudeuser', 'claude-pass-12345');
@@ -317,7 +320,7 @@ describe('Claude connector compatibility — Streamable HTTP protocol surface', 
   it('official MCP TypeScript client connects, discovers tools and calls status', async () => {
     const client = new Client({ name: 'claude-sdk-e2e', version: '1.0.0' });
     const transport = new StreamableHTTPClientTransport(new URL(`${BASE}/mcp`), {
-      requestInit: { headers: { cookie: `lkm_session=${cookie}` } },
+      requestInit: { headers: { authorization: `Bearer ${apiToken}` } },
     });
     try {
       await client.connect(transport);
