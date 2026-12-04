@@ -187,7 +187,7 @@ export class UserAuthStore {
 
       const user = rows[0];
       if (user === undefined || String(user.role) !== 'admin') {
-        throw new AuthError('user-not-found', 'Operator account not found.');
+        throw new Error('Operator account not found.');
       }
 
       const userId = String(user.id);
