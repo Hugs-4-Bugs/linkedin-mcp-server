@@ -338,7 +338,7 @@ describe('text-only publish regression (mock)', () => {
 describe('signed upload URL expiry enforcement', () => {
   it('does not report an upload as ready when the transfer provider did not accept it', async () => {
     const media = new LinkedInMockMediaProvider();
-    media.transferMedia = async () => ({ accepted: false });
+    media.transferMedia = () => Promise.resolve({ accepted: false });
     const status = vi.spyOn(media, 'getMediaStatus');
     const result = await uploadMediaTool(ctx({ mediaProvider: media }), {
       kind: 'image',
