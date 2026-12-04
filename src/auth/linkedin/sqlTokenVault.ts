@@ -28,7 +28,7 @@ export function parseVaultKeyring(activeBase64: string, previousJson = ''): Vaul
   const activeKey = parseVaultKey(activeBase64);
   const activeId = vaultKeyId(activeKey);
   const keys = new Map<string, Buffer>([[activeId, activeKey]]);
-  let previous: unknown = {};
+  let previous: unknown;
   try {
     previous = previousJson.trim() === '' ? {} : JSON.parse(previousJson);
   } catch {
