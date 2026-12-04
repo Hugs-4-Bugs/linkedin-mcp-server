@@ -611,10 +611,23 @@ async function handleAuthAndUiRoutes(
       jsonError(res, 403, 'csrf validation failed');
       return true;
     }
+    // Revocation is the security boundary. Once it succeeds, an audit
+    // storage failure must not turn a completed logout into an apparent
+    // failure (or leave the browser holding a stale session cookie).
     await authStore.revokeSession(cookie);
-    if (auth.tenantId) await authStore.audit(auth.tenantId, 'user', 'logout', 'session revoked');
+    if (auth.tenantId) {
+      try {
+        await authStore.audit(auth.tenantId, 'user', 'logout', 'session revoked');
+      } catch (err) {
+        log.error('logout audit write failed after session revocation', {
+          tenantId: auth.tenantId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     res.writeHead(200, {
       'content-type': 'application/json',
+      'cache-control': 'no-store',
       'set-cookie': `${runtime.config.SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
     });
     res.end(JSON.stringify({ authenticated: false }));
