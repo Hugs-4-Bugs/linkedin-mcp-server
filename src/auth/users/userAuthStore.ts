@@ -44,6 +44,24 @@ function tokenDigest(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
+const USERNAME_MAX_LENGTH = 128;
+const PASSWORD_MIN_LENGTH = 10;
+
+function isValidUsername(value: string): boolean {
+  const normalized = value.trim();
+  return normalized.length > 0 &&
+    normalized.length <= USERNAME_MAX_LENGTH &&
+    !/[\\u0000-\\u001f\\u007f-\\u009f]/u.test(normalized);
+}
+
+function normalizeUsername(value: string): string {
+  const normalized = value.trim();
+  if (!isValidUsername(normalized)) {
+    throw new Error(`username must be 1..${String(USERNAME_MAX_LENGTH)} characters without control characters`);
+  }
+  return normalized;
+}
+
 export function hashPassword(password: string): string {
   if (password.length > 1024) throw new Error('password exceeds the maximum supported length');
   const salt = randomBytes(16);
@@ -123,15 +141,20 @@ export class UserAuthStore {
 
   /** Create a user + their dedicated tenant (id = tenant id). */
   async createUser(username: string, password: string, role = 'member'): Promise<AuthUser> {
+    const normalizedUsername = normalizeUsername(username);
+    if (password.length < PASSWORD_MIN_LENGTH) {
+      throw new Error(`password must be at least ${String(PASSWORD_MIN_LENGTH)} characters`);
+    }
+    if (password.length > 1024) throw new Error('password exceeds the maximum supported length');
     const id = randomBytes(16).toString('hex');
     const tenantId = `tenant-${id}`;
     await this.exec.execute({
       sql: `INSERT INTO users (id, username, password_hash, tenant_id, role)
             VALUES ($1, $2, $3, $4, $5)`,
-      params: [id, username, hashPassword(password), tenantId, role],
+      params: [id, normalizedUsername, hashPassword(password), tenantId, role],
     });
-    log.info('user created', { username, role, backend: this.exec.kind });
-    return { id, username, tenantId, role };
+    log.info('user created', { userId: id, role, backend: this.exec.kind });
+    return { id, username: normalizedUsername, tenantId, role };
   }
 
   /**
@@ -143,8 +166,9 @@ export class UserAuthStore {
     username: string,
     password: string,
   ): Promise<{ userId: string; revokedSessions: number }> {
-    if (password.length < 10) {
-      throw new Error('password must be at least 10 characters');
+    const normalizedUsername = normalizeUsername(username);
+    if (password.length < PASSWORD_MIN_LENGTH) {
+      throw new Error(`password must be at least ${String(PASSWORD_MIN_LENGTH)} characters`);
     }
     if (password.length > 1024) {
       throw new Error('password exceeds the maximum supported length');
@@ -153,7 +177,7 @@ export class UserAuthStore {
     return this.exec.with(async (tx) => {
       const rows = await tx.query({
         sql: 'SELECT id, tenant_id FROM users WHERE username = $1',
-        params: [username],
+        params: [normalizedUsername],
       });
 
       const user = rows[0];
@@ -181,7 +205,7 @@ export class UserAuthStore {
               VALUES ($1, $2, $3, $4)`,
         params: [
           tenantId,
-          username,
+          normalizedUsername,
           'password-reset',
           'Operator password reset; active sessions revoked',
         ],
@@ -202,9 +226,14 @@ export class UserAuthStore {
 
   /** Verify credentials -> user (no session yet). Generic failure message. */
   async verifyCredential(username: string, password: string): Promise<AuthUser> {
+    const normalizedUsername = typeof username === 'string' ? username.trim() : '';
+    if (!isValidUsername(normalizedUsername)) {
+      verifyPassword(password, dummyHash());
+      throw new AuthError('invalid-credentials', 'Invalid username or password.');
+    }
     const rows = await this.exec.query({
       sql: 'SELECT id, username, password_hash, tenant_id, role, disabled_at FROM users WHERE username = $1',
-      params: [username],
+      params: [normalizedUsername],
     });
     const row = rows[0];
     // Uniform failure: never reveal whether the username exists — and
