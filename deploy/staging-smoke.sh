@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 # Staging smoke test (M6, issue #11) — run against a DEPLOYED staging host.
-# Usage: ./deploy/staging-smoke.sh https://staging.example.com [username] [password]
+# Usage:
+#   ./deploy/staging-smoke.sh https://staging.example.com
+#   printf "Smoke-test password: "; read -r -s SMOKE_PASS; printf "\\n"
+#   export SMOKE_PASS; SMOKE_USER=admin ./deploy/staging-smoke.sh https://staging.example.com
+#   unset SMOKE_PASS
 #
-# Verifies the publicly observable contract a remote MCP deployment must
-# uphold: TLS-only, health, security headers, auth enforcement (401),
-# protocol handshake + tool discovery with a session, OAuth route gating,
-# body cap, and console page availability. Exits non-zero on first failure.
-# NOTE: never pass real secrets via CLI in shared environments; use env vars.
+# Verifies TLS, health, security headers, auth enforcement, protocol handshake,
+# OAuth route gating, body cap and console availability. Credentials are
+# environment/stdin-only; never pass passwords as command-line arguments.
 set -euo pipefail
 
-BASE="${1:?usage: staging-smoke.sh https://host [username] [password]}"
-USER_NAME="${2:-${SMOKE_USER:-}}"
-USER_PASS="${3:-${SMOKE_PASS:-}}"
+BASE="${1:?usage: staging-smoke.sh https://host}"
+if [ "${2:-}" != "" ] || [ "${3:-}" != "" ]; then
+  echo "Do not pass credentials as command-line arguments; set SMOKE_USER and SMOKE_PASS in the environment." >&2
+  exit 2
+fi
+USER_NAME="${SMOKE_USER:-}"
+USER_PASS="${SMOKE_PASS:-}"
+unset SMOKE_PASS
 
 ok=0; fail=0
 check() { # check <name> <condition-result>
@@ -67,12 +74,13 @@ check "body cap → 413 (got $code)" $?
 
 if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
   # 8. login yields a session cookie
-  login=$(curl -s -D /tmp/smoke-hdrs.$$ -o /tmp/smoke-body.$$ --max-time 10 -X POST "$BASE/auth/login" \
-    -H 'content-type: application/json' \
-    -d "{\"username\":\"$USER_NAME\",\"password\":\"$USER_PASS\"}" || true)
+  printf '%s' "$USER_PASS" \
+    | SMOKE_USER="$USER_NAME" python3 -c 'import json, os, sys; print(json.dumps({"username": os.environ["SMOKE_USER"], "password": sys.stdin.read()}))' \
+    | curl -s -D /tmp/smoke-hdrs.$$ -o /tmp/smoke-body.$$ --max-time 10 -X POST "$BASE/auth/login" \
+        -H "Origin: $BASE" -H 'content-type: application/json' --data-binary @- || true
   grep -q 'lkm_session=' /tmp/smoke-hdrs.$$ 2>/dev/null
   check "login issues session cookie" $?
-  COOKIE=$(grep -oP 'lkm_session=\K[^;]+' /tmp/smoke-hdrs.$$ 2>/dev/null || true)
+  COOKIE=$(sed -n 's/.*lkm_session=\\([^;]*\\).*/\\1/p' /tmp/smoke-hdrs.$$ | head -1)
   if [ -n "$COOKIE" ]; then
     # 9. authenticated MCP initialize handshake. NOTE: the initialize
     #    request (legacy handshake) must NOT carry MCP-Protocol-Version —
@@ -84,9 +92,10 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
       -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}')
     if [ "$code" = "200" ] || [ "$code" = "405" ]; then echo "[PASS] authenticated MCP initialize accepted (got $code)"; else echo "[FAIL] authenticated MCP initialize accepted (got $code)"; fail=$((fail+1)); fi
   fi
-  rm -f /tmp/smoke-hdrs.$$ /tmp/smoke-body.$$
+  rm -f /tmp/smoke-hdrs.$ /tmp/smoke-body.$
+  unset USER_NAME USER_PASS
 else
-  echo "[SKIP] authenticated checks (no credentials provided; set SMOKE_USER/SMOKE_PASS or args 2/3)"
+  echo "[SKIP] authenticated checks (set SMOKE_USER and SMOKE_PASS in the environment)"
 fi
 
 echo "== smoke summary: $ok passed, $fail failed =="
