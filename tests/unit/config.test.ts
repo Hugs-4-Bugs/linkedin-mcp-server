@@ -31,6 +31,22 @@ describe('config validation', () => {
     ).toThrow(/TOKEN_VAULT_KEY/);
   });
 
+  it('requires certificate-verified PostgreSQL TLS in production', () => {
+    const base = {
+      ENVIRONMENT: 'production',
+      OAUTH_PROVIDER: 'linkedin',
+      LINKEDIN_CLIENT_ID: 'client-id',
+      LINKEDIN_CLIENT_SECRET: 'client-secret',
+      LINKEDIN_REDIRECT_URI: 'https://example.com/linkedin/callback',
+      DATABASE_URL: 'postgresql://app:secret@db.example.com:5432/linkedin_mcp',
+      TOKEN_VAULT_KEY: '7XrXNyNpMoOKYhhm11whIqdcbahq+Ruky/wym2tYp6k=',
+      AUTH_MODE: 'session',
+    };
+    expect(() => parseConfig({ ...base, DATABASE_SSL: 'false' })).toThrow(/DATABASE_SSL=true/);
+    expect(() => parseConfig({ ...base, DATABASE_URL: 'sqlite:./prod.db', DATABASE_SSL: 'true' })).toThrow(/PostgreSQL persistence/);
+    expect(parseConfig({ ...base, DATABASE_SSL: 'true' }).DATABASE_SSL).toBe(true);
+  });
+
   it('rejects non-loopback bind in local environment', () => {
     expect(() => parseConfig({ ENVIRONMENT: 'local', HTTP_HOST: '0.0.0.0' })).toThrow(ConfigError);
   });
