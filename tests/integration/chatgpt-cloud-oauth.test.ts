@@ -240,7 +240,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(consent.status).toBe(200);
     const approve = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${sessionCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: `lkm_session=${sessionCookie}` },
       body: new URLSearchParams({
         client_id: claudeClientId, redirect_uri: redirectUri, response_type: 'code',
         code_challenge: challenge, code_challenge_method: 'S256', scope: 'mcp',
@@ -419,7 +419,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const resp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${sessionCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: `lkm_session=${sessionCookie}` },
       body: new URLSearchParams({
         client_id: clientId,
         redirect_uri: REDIRECT_URI,
@@ -467,7 +467,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const authResp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${sessionCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: `lkm_session=${sessionCookie}` },
       body: new URLSearchParams({
         client_id: clientId,
         redirect_uri: REDIRECT_URI,
@@ -598,7 +598,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const authResp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
       headers: {
-        'content-type': 'application/x-www-form-urlencoded',
+        'content-type': 'application/x-www-form-urlencoded', origin: BASE,
         cookie: `lkm_session=${sessionCookie}`,
       },
       body: new URLSearchParams({
@@ -657,7 +657,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const authResp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${sessionCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: `lkm_session=${sessionCookie}` },
       body: new URLSearchParams({
         client_id: clientId,
         redirect_uri: REDIRECT_URI,
@@ -698,7 +698,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const authResp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
       headers: {
-        'content-type': 'application/x-www-form-urlencoded',
+        'content-type': 'application/x-www-form-urlencoded', origin: BASE,
         cookie: `lkm_session=${sessionCookie}`,
       },
       body: new URLSearchParams({
@@ -868,7 +868,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const authResp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${sessionCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: `lkm_session=${sessionCookie}` },
       body: new URLSearchParams({
         client_id: clientId, redirect_uri: REDIRECT_URI, response_type: 'code',
         code_challenge: challenge, code_challenge_method: 'S256', consent: 'yes',
@@ -908,7 +908,7 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     const challenge = createHash('sha256').update(verifier).digest('base64url');
     const authResp = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
-      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `lkm_session=${otherCookie}` },
+      headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE, cookie: `lkm_session=${otherCookie}` },
       body: new URLSearchParams({
         client_id: clientId, redirect_uri: REDIRECT_URI, response_type: 'code',
         code_challenge: challenge, code_challenge_method: 'S256', consent: 'yes',
