@@ -29,6 +29,7 @@ import { z } from 'zod';
 export const LINKEDIN_IMAGES_ENDPOINT = 'https://api.linkedin.com/rest/images';
 export const MEDIA_TRANSFER_TIMEOUT_MS = 60_000;
 export const MEDIA_READINESS_TIMEOUT_MS = 15_000;
+export const MEDIA_READINESS_TOTAL_TIMEOUT_MS = 60_000;
 export const MEDIA_READINESS_POLL_MS = 1_000;
 export const MEDIA_READINESS_MAX_POLLS = 30;
 
@@ -166,7 +167,7 @@ export interface LinkedInMediaProvider {
     mimeType: string;
   }): Promise<{ accepted: boolean }>;
   /** Step 3: poll the documented status values. */
-  getMediaStatus(input: { accessToken: string; imageUrn: string }): Promise<MediaReadinessResult>;
+  getMediaStatus(input: { accessToken: string; imageUrn: string; timeoutMs?: number | undefined }): Promise<MediaReadinessResult>;
 }
 
 // ---- validation helpers shared by tools and providers ---- //
