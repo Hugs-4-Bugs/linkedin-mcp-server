@@ -206,7 +206,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     const afterLogin = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
-      body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-pw-1' }).toString(),
+      body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-password-1' }).toString(),
     });
     expect(afterLogin.status).toBe(200);
     const setCookie = afterLogin.headers.get('set-cookie');
@@ -236,7 +236,7 @@ describe('ChatGPT Cloud connector — cold browser (no console cookie anywhere)'
     const afterLogin = await fetch(`${BASE}/oauth/authorize`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', origin: BASE },
-      body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-pw-1' }).toString(),
+      body: new URLSearchParams({ ...authParams, username: 'colduser', password: 'cold-password-1' }).toString(),
     });
     const consentHtml = await afterLogin.text();
     expect(afterLogin.status).toBe(200);
