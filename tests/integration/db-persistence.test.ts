@@ -85,7 +85,7 @@ describe('persistent token vault (encrypted at rest)', () => {
       const oldId = vaultKeyId(Buffer.from(oldKey, 'base64'));
       const rotatedVault = new SqlTokenVault(rotationExec, newKey, JSON.stringify({ [oldId]: oldKey }));
       const result = await rotatedVault.rotateAll();
-      expect(result).toEqual({ scanned: 1, rotated: 1 });
+      expect(result).toEqual({ scanned: 1, rotated: 1, remaining: 0 });
 
       const row = (await rotationExec.query({
         sql: 'SELECT key_id, ciphertext FROM linkedin_tokens WHERE tenant_id = $1',
