@@ -4,6 +4,7 @@ import { applyMigrations } from '../../src/storage/migrations.js';
 import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
 import { SqlTokenVault } from '../../src/auth/linkedin/sqlTokenVault.js';
 import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
+import { tenantKey } from '../../src/identity/tenant.js';
 
 describe('UserAuthStore account erasure', () => {
   it('deletes tenant-owned records across newer product tables atomically', async () => {
@@ -184,6 +185,11 @@ describe('operator password reset revocation', () => {
         new Date(Date.now() + 60_000).toISOString(),
       ],
     });
+    const ownerKey = tenantKey({ tenantId: user.tenantId, userId: user.id });
+    await exec.execute({
+      sql: 'INSERT INTO oauth_states (state, tenant_id, redirect_uri, expires_at) VALUES ($1, $2, $3, $4)',
+      params: ['pending-linkedin-state', ownerKey, 'https://client.example/callback', new Date(Date.now() + 60_000).toISOString()],
+    });
 
     const result = await auth.resetPasswordForOperator(' reset-operator ', 'new-password-456');
     expect(result).toMatchObject({
@@ -210,6 +216,11 @@ describe('operator password reset revocation', () => {
       params: ['reset-code-hash'],
     });
     expect(codeRows).toHaveLength(0);
+    const stateRows = await exec.query({
+      sql: 'SELECT state FROM oauth_states WHERE tenant_id = $1',
+      params: [ownerKey],
+    });
+    expect(stateRows).toHaveLength(0);
     await exec.close();
   });
 });
