@@ -777,6 +777,20 @@ export const MIGRATIONS: readonly Migration[] = [
     ],
   },
 
+  // Migration 15: version LinkedIn token ciphertext with the keyring id.
+  // Existing ciphertext remains byte-for-byte intact and is marked legacy;
+  // SqlTokenVault can decrypt it with the active/previous keyring and rewrap.
+  {
+    id: 15,
+    name: 'version linkedin token vault encryption keys',
+    postgres: [
+      `ALTER TABLE linkedin_tokens ADD COLUMN IF NOT EXISTS key_id TEXT NOT NULL DEFAULT 'legacy'`,
+    ],
+    sqlite: [
+      `ALTER TABLE linkedin_tokens ADD COLUMN key_id TEXT NOT NULL DEFAULT 'legacy'`,
+    ],
+  },
+
 ];
 
 /** Advisory-lock key shared by all instances of this server. */

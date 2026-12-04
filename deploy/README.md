@@ -86,6 +86,50 @@ Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333)
 - Production config fail-fast: mock auth or mock OAuth provider or missing
   persistence/vault key → startup error, not a silent fallback.
 
+
+## Managed-cloud PostgreSQL deployment
+
+For a cloud VM/container host with a managed PostgreSQL provider, use
+`docker-compose.cloud.yml`. Unlike the pilot Compose stack, this file does
+not start a local database: it requires an externally managed PostgreSQL
+connection and enables certificate-verified TLS by default.
+
+1. Point DNS for `PUBLIC_HOSTNAME` at the cloud host and allow inbound TCP
+   80/443. Keep port 3333 private to the Compose network.
+2. Create a managed PostgreSQL database and a least-privilege application
+   role. Configure network allowlisting/firewall rules for the cloud host.
+   Set `DATABASE_URL` in the deployment secret manager. Set
+   `DATABASE_SSL=true` unless the provider's private-network instructions
+   explicitly require another secure configuration.
+3. Configure `PUBLIC_HOSTNAME`, `MCP_OAUTH_ISSUER=https://<hostname>`,
+   LinkedIn app credentials and the exact callback
+   `https://<hostname>/linkedin/callback`.
+4. Generate a 32-byte `TOKEN_VAULT_KEY`; store it in a secret manager
+   separately from the database. Do not use the example value.
+5. Run preflight in the app image, then start the cloud stack:
+   ```sh
+   cd deploy
+   docker compose -f docker-compose.cloud.yml config --quiet
+   docker compose -f docker-compose.cloud.yml build app
+   docker compose -f docker-compose.cloud.yml run --rm --entrypoint node app dist/scripts/preflight.js
+   docker compose -f docker-compose.cloud.yml up -d
+   ```
+6. Bootstrap the first admin against the cloud stack (run from `deploy/`).
+   Enter the password at the hidden prompt; never pass it as an argument:
+   ```sh
+   docker compose -f docker-compose.cloud.yml exec app sh -lc 'printf "Admin username: "; read -r ADMIN_USER; printf "Admin password: "; read -r -s BOOTSTRAP_ADMIN_PASSWORD; printf "\\n"; export BOOTSTRAP_ADMIN_PASSWORD; node dist/scripts/bootstrapAdmin.js "$ADMIN_USER"; unset BOOTSTRAP_ADMIN_PASSWORD'
+   ```
+7. Run `staging-smoke.sh` and `verify-deployment.sh` against the HTTPS
+   origin, then connect the ChatGPT and Claude clients as described in the
+   integration checklists.
+
+The cloud Compose file enables production fail-fast config, verified database
+TLS, a bounded PostgreSQL pool, a readiness-gated proxy, and Caddy HTTPS.
+It is a deployable configuration, not evidence that a cloud account, DNS,
+managed database, TLS certificate, LinkedIn app or external MCP client has
+already been provisioned. Configure backups separately using the backup
+runbook; keep the age identity and vault key in separate secure escrow.
+
 ## What is NOT yet done (honest)
 
 - No live deployment, no real TLS certificate obtained, no real LinkedIn

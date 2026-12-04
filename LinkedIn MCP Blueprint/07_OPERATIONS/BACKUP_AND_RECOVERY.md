@@ -46,25 +46,37 @@ From the repository:
 
 ```sh
 cd deploy
-BACKUP_AGE_RECIPIENT='age1...' bash ./backup-postgres.sh
+BACKUP_AGE_RECIPIENT='age1...' BACKUP_S3_URI='s3://your-bucket/linkedin-mcp' bash ./backup-postgres.sh
 ```
 
 The script:
 - streams `pg_dump -Fc` directly into age encryption (no plaintext dump file);
+- uses the private Compose database by default, or a managed PostgreSQL URL
+  supplied through `BACKUP_DATABASE_URL` with a temporary mode-0600 libpq
+  password file and an official PostgreSQL client image when that variable is set;
 - writes a mode-0600 `.dump.age` artifact and SHA-256 sidecar;
 - rotates this script's artifacts older than `BACKUP_RETENTION_DAYS`
   (default 30 days).
 
-Optional settings: `BACKUP_DIR` and `BACKUP_RETENTION_DAYS`. Copy completed
-backup and checksum files to an access-controlled off-host destination. The
-script does not configure cron, cloud storage, alerting or off-site replication.
+Optional settings: `BACKUP_DIR` and `BACKUP_RETENTION_DAYS`. For managed
+PostgreSQL, inject `BACKUP_DATABASE_URL` into the backup process environment
+from your secret manager and set `BACKUP_DATABASE_SSL=true`; the script uses
+`BACKUP_PG_DUMP_IMAGE` (default `postgres:17-alpine`) for a version-matched
+`pg_dump`. The URL is not written to disk or passed as a process argument.
+Copy completed backup and checksum files to an access-controlled off-host
+destination. For AWS S3, set `BACKUP_S3_URI=s3://bucket/prefix`; the script uses server-side
+SSE-KMS encryption, uploads the checksum sidecar, and verifies the remote
+object length. It requires AWS CLI plus an instance/task IAM role (or another
+short-lived credential provider). Configure an S3 lifecycle policy separately;
+local retention does not delete remote objects. The script does not configure
+cron, alerting or bucket lifecycle policies.
 
 Example nightly cron entry (replace the recipient and absolute repository path;
 ensure cron has a restricted environment and the Docker daemon permissions it
 needs):
 
 ```cron
-17 2 * * * cd /opt/linkedin-mcp-server/deploy && BACKUP_AGE_RECIPIENT='age1...' BACKUP_RETENTION_DAYS=30 ./backup-postgres.sh >> /var/log/linkedin-mcp-backup.log 2>&1
+17 2 * * * cd /opt/linkedin-mcp-server/deploy && BACKUP_AGE_RECIPIENT='age1...' BACKUP_RETENTION_DAYS=30 bash ./backup-postgres.sh >> /var/log/linkedin-mcp-backup.log 2>&1
 ```
 
 Monitor the exit status and verify that a new artifact and checksum arrive at
@@ -79,11 +91,17 @@ refuses a non-empty target and never drops a database.
 
 1. Provision a replacement PostgreSQL service and an empty database owned by
    the configured application role.
-2. Retrieve the encrypted backup, its `.sha256` sidecar and the age identity
-   from their separate secure locations.
+2. If the backup is in S3, copy both the `.dump.age` object and its `.sha256`
+   sidecar to a protected local directory using `aws s3 cp`. Retrieve the age
+   identity from its separate secure escrow. For local backups, retrieve the
+   encrypted file, checksum sidecar and age identity from their separate
+   secure locations.
 3. Stop application traffic to the target environment or keep the replacement
    application offline.
-4. Run the restore with explicit target and confirmation:
+4. For a managed PostgreSQL target, inject `RESTORE_DATABASE_URL` from the
+   secret manager, pointing to the already-created empty restore database;
+   set `RESTORE_DATABASE_SSL=true`. The URL's database name must match
+   `RESTORE_DATABASE`. Then run the restore with explicit target and confirmation:
 
 ```sh
 cd deploy
@@ -104,8 +122,13 @@ bash ./restore-postgres.sh
 7. Only after the owner accepts the drill should traffic be switched to the
    replacement environment.
 
-The restore script validates the encrypted artifact checksum, asks PostgreSQL
-to parse the archive before restore, and requires an empty target database.
+For managed PostgreSQL, also set `RESTORE_DATABASE_URL`,
+`RESTORE_DATABASE_SSL=true`, and optionally `RESTORE_PG_DUMP_IMAGE` (default
+`postgres:17-alpine`). The URL is kept out of process arguments and written
+only into temporary mode-0600 libpq files. The restore script validates the
+encrypted artifact checksum, asks PostgreSQL to parse the archive before
+restore, and requires an empty target database. The restore runs in a single
+transaction and never drops the database.
 It does not provision infrastructure, restore secret-manager contents, rotate
 credentials, or switch DNS/traffic.
 
@@ -114,9 +137,25 @@ credentials, or switch DNS/traffic.
 - Back up before any schema migration or key change.
 - Migrations are additive and run at startup. A rollback is an application
   rollback, not a destructive schema downgrade.
-- Treat `TOKEN_VAULT_KEY` as long-lived key material. A key rotation requires
-  an explicit re-encryption migration/workflow; replacing the env value alone
-  will make existing token ciphertext unreadable.
+- Token ciphertext carries a key id (migration 15). Keep the current key in
+  `TOKEN_VAULT_KEY` and, during rotation, supply previous keys as a JSON object
+  in `TOKEN_VAULT_PREVIOUS_KEYS`, keyed by the first 16 hex characters of
+  SHA-256 of each decoded 32-byte key.
+- To rotate: create a new 32-byte base64 key; compute the old key id with
+  `node -e "const c=require('crypto');const k=Buffer.from(process.env.OLD_KEY,'base64');console.log(c.createHash('sha256').update(k).digest('hex').slice(0,16))"`;
+  set the new key as `TOKEN_VAULT_KEY`, add the old key id/key pair to
+  `TOKEN_VAULT_PREVIOUS_KEYS`, deploy the new configuration, and run
+  `npm run build && npm run rotate:vault-keys` against the target database.
+  Verify the command reports `remaining=0` and exercise `linkedin_status` before
+  removing the previous key from the secret manager. If any rows remain, keep
+  every previous key configured, drain old writers, and rerun the command. The command uses
+  compare-and-swap updates so concurrent token refreshes are not overwritten.
+- Back up the database and both key versions before rotating. The keyring only
+  supports LinkedIn token ciphertext; changing the draft cursor HMAC secret
+  invalidates previously issued pagination cursors, which clients should renew.
+- For managed PostgreSQL, set `DATABASE_SSL=true` to require certificate
+  verification against the host trust store. The bundled Compose database is
+  on a private bridge network and keeps TLS disabled there.
 - Test the new key and backup identity through a restore drill before retiring
   any old key material.
 

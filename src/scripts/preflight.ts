@@ -10,6 +10,7 @@
  *   node dist/scripts/preflight.js --db-only        (DB reachability only)
  */
 import { loadConfig, ConfigError } from '../config/config.js';
+import { parseVaultKeyring } from '../auth/linkedin/sqlTokenVault.js';
 
 interface CheckResult {
   name: string;
@@ -40,16 +41,19 @@ function checkConfig(): CheckResult {
 }
 
 function checkVaultKeyShape(): CheckResult {
-  const raw = process.env.TOKEN_VAULT_KEY;
-  if (raw === undefined || raw === '') {
-    return { name: 'vault-key', ok: false, detail: 'TOKEN_VAULT_KEY not set (required for staging/production)' };
+  try {
+    const config = loadConfig();
+    if (config.TOKEN_VAULT_KEY === undefined || config.TOKEN_VAULT_KEY === '') {
+      return { name: 'vault-key', ok: false, detail: 'TOKEN_VAULT_KEY not set (required for staging/production)' };
+    }
+    // Parse the complete active + previous keyring before the service starts.
+    // This catches malformed JSON, wrong key lengths and mismatched key IDs.
+    parseVaultKeyring(config.TOKEN_VAULT_KEY, config.TOKEN_VAULT_PREVIOUS_KEYS);
+    return { name: 'vault-key', ok: true, detail: 'active 32-byte key and previous-key ring are valid' };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'invalid keyring configuration';
+    return { name: 'vault-key', ok: false, detail: message };
   }
-  const len = Buffer.from(raw, 'base64').length;
-  if (len !== 32) {
-    // never print the key itself
-    return { name: 'vault-key', ok: false, detail: `TOKEN_VAULT_KEY decodes to ${String(len)} bytes, expected 32` };
-  }
-  return { name: 'vault-key', ok: true, detail: '32-byte master key present' };
 }
 
 function checkSecretStrength(): CheckResult {
@@ -72,7 +76,8 @@ function checkSecretStrength(): CheckResult {
 }
 
 async function checkDb(): Promise<CheckResult> {
-  const url = process.env.DATABASE_URL;
+  const config = loadConfig();
+  const url = config.DATABASE_URL;
   if (url === undefined) {
     return { name: 'database', ok: false, detail: 'DATABASE_URL not set' };
   }
@@ -85,7 +90,14 @@ async function checkDb(): Promise<CheckResult> {
   try {
     const { PostgresExecutor } = await import('../storage/postgresExecutor.js');
     const { applyMigrations } = await import('../storage/migrations.js');
-    const exec = new PostgresExecutor({ url, max: 2, statementTimeoutMs: 5_000 });
+    const exec = new PostgresExecutor({
+      url,
+      max: Math.min(config.DATABASE_POOL_MAX, 2),
+      statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+      connectionTimeoutMs: config.DATABASE_CONNECTION_TIMEOUT_MS,
+      idleTimeoutMs: config.DATABASE_IDLE_TIMEOUT_MS,
+      ...(config.DATABASE_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+    });
     try {
       const ran = await applyMigrations(exec);
       return { name: 'database', ok: true, detail: `reachable; migrations ${ran.length === 0 ? 'already applied' : `applied: ${ran.join(', ')}`}` };

@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startPg, type PgFixture } from '../helpers/pgFixture.js';
 import { PostgresExecutor } from '../../src/storage/postgresExecutor.js';
 import { applyMigrations } from '../../src/storage/migrations.js';
-import { SqlTokenVault } from '../../src/auth/linkedin/sqlTokenVault.js';
+import { SqlTokenVault, vaultKeyId } from '../../src/auth/linkedin/sqlTokenVault.js';
 import { SqlOAuthStateStore } from '../../src/auth/linkedin/sqlStateStore.js';
 import {
   SqlPostOperationStore,
@@ -155,6 +155,41 @@ describe('SQL token vault on PostgreSQL', () => {
     };
     await vault.put(LOCAL_DEV_TENANT, tokens);
     expect(await vault.get(LOCAL_DEV_TENANT)).toEqual(tokens);
+  });
+  it('rewraps legacy token ciphertext with the active key on real PostgreSQL', async () => {
+    const rotationDb = 'lkm_vault_rotation';
+    await pgf.pg.createDatabase(rotationDb);
+    const rotationExec = new PostgresExecutor({ url: pgf.url(rotationDb), max: 2 });
+    try {
+      await applyMigrations(rotationExec);
+      const oldKey = generateVaultKey();
+      const newKey = generateVaultKey();
+      const tenant: TenantContext = { tenantId: 'pg-key-rotation-tenant', userId: 'pg-key-rotation-user' };
+      const original = {
+        accessToken: 'pg-rotation-canary-token',
+        expiresAt: Date.now() + 60_000,
+        scopes: ['openid', 'profile'],
+        memberSub: 'pg-rotation-member',
+      };
+      await new SqlTokenVault(rotationExec, oldKey).put(tenant, original);
+      await rotationExec.execute({
+        sql: "UPDATE linkedin_tokens SET key_id = 'legacy' WHERE tenant_id = $1",
+        params: [tenant.tenantId + '/' + tenant.userId],
+      });
+
+      const oldId = vaultKeyId(Buffer.from(oldKey, 'base64'));
+      const rotatedVault = new SqlTokenVault(rotationExec, newKey, JSON.stringify({ [oldId]: oldKey }));
+      expect(await rotatedVault.rotateAll()).toEqual({ scanned: 1, rotated: 1, remaining: 0 });
+      const row = (await rotationExec.query({
+        sql: 'SELECT key_id, ciphertext FROM linkedin_tokens WHERE tenant_id = $1',
+        params: [tenant.tenantId + '/' + tenant.userId],
+      }))[0];
+      expect(String(row.key_id)).toBe(vaultKeyId(Buffer.from(newKey, 'base64')));
+      expect(String(row.ciphertext)).not.toContain(original.accessToken);
+      expect(await rotatedVault.get(tenant)).toEqual(original);
+    } finally {
+      await rotationExec.close();
+    }
   });
   it('stores ONLY ciphertext (plaintext never reaches the table)', async () => {
     const rows = await exec.query({

@@ -73,6 +73,9 @@ const ConfigSchema = z.object({
   // ephemeral key generated at startup when unset — tokens then survive only
   // the process lifetime, which is acceptable for local dev only.
   TOKEN_VAULT_KEY: z.base64().optional(),
+  // JSON object of previous key ids to base64 keys, retained only during rotation.
+  // Example: {\"0123456789abcdef\":\"<base64-32-byte-key>\"}
+  TOKEN_VAULT_PREVIOUS_KEYS: z.string().default(''),
   // State store TTL for OAuth 'state' (seconds), default 600 (10 min).
   OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
   // --- M4 publishing safety limits (application-level, NOT LinkedIn quotas) ---
@@ -87,6 +90,11 @@ const ConfigSchema = z.object({
   // DATABASE_URL: postgres://... (staging/prod persistence) or
   // sqlite:file (local dev persistence). Unset = in-memory (M2–M4 behavior).
   DATABASE_URL: z.string().min(1).optional(),
+  DATABASE_SSL: envBoolean(false),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(8),
+  DATABASE_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
+  DATABASE_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
+  DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(10000),
   // Auth mode for the remote HTTP surface: 'session' (real, SQL-backed) or
   // 'mock' (deterministic tests only — REJECTED in staging/production).
   AUTH_MODE: z.enum(['session', 'mock']).default('session'),
@@ -212,6 +220,16 @@ export function parseConfig(raw: Record<string, string | undefined>): AppConfig 
     if (cfg.TOKEN_VAULT_KEY === undefined) {
       throw new ConfigError([
         { path: ['TOKEN_VAULT_KEY'], message: 'production requires TOKEN_VAULT_KEY (fail-fast)' },
+      ] as never);
+    }
+    if (!cfg.DATABASE_URL.startsWith('postgres://') && !cfg.DATABASE_URL.startsWith('postgresql://')) {
+      throw new ConfigError([
+        { path: ['DATABASE_URL'], message: 'production requires PostgreSQL persistence (fail-fast)' },
+      ] as never);
+    }
+    if (!cfg.DATABASE_SSL) {
+      throw new ConfigError([
+        { path: ['DATABASE_SSL'], message: 'production PostgreSQL connections require certificate-verified TLS (DATABASE_SSL=true)' },
       ] as never);
     }
   }

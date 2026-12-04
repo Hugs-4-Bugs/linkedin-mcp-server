@@ -351,7 +351,14 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   const url = config.DATABASE_URL;
   const exec: SqlExecutor = url.startsWith('sqlite:')
     ? new SqliteExecutor(url.slice('sqlite:'.length) || ':memory:')
-    : new PostgresExecutor({ url });
+    : new PostgresExecutor({
+        url,
+        max: config.DATABASE_POOL_MAX,
+        connectionTimeoutMs: config.DATABASE_CONNECTION_TIMEOUT_MS,
+        idleTimeoutMs: config.DATABASE_IDLE_TIMEOUT_MS,
+        statementTimeoutMs: config.DATABASE_STATEMENT_TIMEOUT_MS,
+        ...(config.DATABASE_SSL ? { ssl: { rejectUnauthorized: true } } : {}),
+      });
   await applyMigrations(exec);
 
   const provider =
@@ -374,7 +381,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   if (config.TOKEN_VAULT_KEY === undefined) {
     log.warn('TOKEN_VAULT_KEY unset; using an ephemeral key (tokens lost on restart; local dev only)');
   }
-  const vault = new SqlTokenVault(exec, vaultKey);
+  const vault = new SqlTokenVault(exec, vaultKey, config.TOKEN_VAULT_PREVIOUS_KEYS);
   const stateStore = new SqlOAuthStateStore(exec, config.OAUTH_STATE_TTL_SECONDS * 1000);
   const connection = new LinkedInConnectionService(config, provider, vault, () => Date.now(), stateStore);
   const postOps = new SqlPostOperationStore(
