@@ -22,9 +22,16 @@ Security reports relevant to this project include, but are not limited to:
 - Cross-tenant access or data exposure.
 - MCP tool authorization, validation or unintended side effects.
 - Prompt injection, SSRF, abuse and denial-of-service weaknesses.
-- Out-of-scope by design (Run 2 batches #42/#43): external research fetching is allowlist-gated and SSRF-guarded at the CONNECTION BOUNDARY — the hostname is resolved via node:dns before any connection, every returned address is classified (loopback/private/link-local/unique-local/multicast/reserved/unspecified/IPv4-mapped/zone-id all refused; mixed answer sets fail closed), and the outbound request is pinned to the validated literal address so no second unvalidated DNS resolution can occur (DNS rebinding/TOCTOU closed); redirects are refused, responses are bounded. Regression tests: tests/security/research-ssrf.test.ts. No LinkedIn scraping, unofficial endpoints, browser automation or cookie-based auth exists anywhere in the codebase; messaging sending is not implemented because no official API is available to this integration. Reports claiming otherwise (e.g. a tool that sends messages) indicate a fork, not this project.
+- External research fetching is implemented only when `RESEARCH_ENABLED` is enabled and the destination is explicitly allowlisted. The fetcher resolves hostnames before connecting, rejects private/reserved address classes and mixed answer sets, pins the connection to the validated address, refuses redirects and bounds response size. Regression tests: `tests/security/research-ssrf.test.ts`. The project does not scrape LinkedIn, use unofficial LinkedIn endpoints, automate a browser or authenticate to LinkedIn with browser cookies. The server does issue its own local console session cookie; remote MCP access can use bearer tokens. Automated member-message sending is not implemented because this integration has no approved official API capability for it.
 - Sensitive data exposure through logs, metrics or administrative interfaces.
 - Deployment, dependency or configuration vulnerabilities.
+
+## Authentication and session protections
+
+- Browser login and MCP OAuth authorization-form POSTs validate the request Origin against the configured public issuer or canonical local origin.
+- Authenticated logout uses a session-bound CSRF digest check.
+- Password reset revokes active sessions, API tokens and MCP OAuth grants, and clears pending authorization codes and LinkedIn OAuth state.
+- Account removal is tenant/user scoped and removes the LinkedIn token-vault row, application records and associated OAuth state/grants.
 
 ## Safe Reporting
 
