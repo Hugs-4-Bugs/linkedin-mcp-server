@@ -21,7 +21,7 @@ import { LinkedInMockProvider } from '../auth/linkedin/mockProvider.js';
 import { LinkedInRealProvider } from '../auth/linkedin/realProvider.js';
 import type { LinkedInOAuthProvider } from '../auth/linkedin/provider.js';
 import { PostOperationStore } from '../auth/linkedin/postOperationStore.js';
-import { PeriodicSweeper, type RetentionPolicy } from '../storage/retention.js';
+import { PeriodicSweeper, RetentionSweeper, type RetentionPolicy } from '../storage/retention.js';
 import { SqlPostOperationStore, SqlPublishBudget } from '../auth/linkedin/sqlPublishStores.js';
 import { SqlTokenVault } from '../auth/linkedin/sqlTokenVault.js';
 import { SqlOAuthStateStore } from '../auth/linkedin/sqlStateStore.js';
@@ -391,21 +391,34 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   );
   // Retention sweeper (M7 issue #16, ADR-010): periodic per-class TTL
   // deletion. Interval from config; 0 = boot sweep only.
+  const retentionPolicy = {
+    sessionTtlMs: config.SESSION_TTL_SECONDS * 1000,
+    oauthStateTtlMs: config.OAUTH_STATE_TTL_SECONDS * 1000,
+    publishOpHorizonMs: config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
+    auditRetentionMs: config.AUDIT_RETENTION_DAYS * 86_400_000,
+    budgetWindowMs: 86_400_000,
+    draftRetentionMs: config.DRAFT_RETENTION_DAYS * 86_400_000,
+    // Run 2 closure (#43): the same retention discipline extended to
+    // messaging drafts and user-supplied metrics (privacy docs already
+    // promise a horizon; now enforced in the deployed runtime).
+    messagingDraftRetentionMs: config.MESSAGING_DRAFT_RETENTION_DAYS * 86_400_000,
+    metricRetentionMs: config.METRIC_RETENTION_DAYS * 86_400_000,
+  } satisfies Partial<RetentionPolicy>;
   const sweeper = config.RETENTION_SWEEP_INTERVAL_SECONDS > 0
-    ? PeriodicSweeper.start(exec, config.RETENTION_SWEEP_INTERVAL_SECONDS * 1000, {
-        sessionTtlMs: config.SESSION_TTL_SECONDS * 1000,
-        oauthStateTtlMs: config.OAUTH_STATE_TTL_SECONDS * 1000,
-        publishOpHorizonMs: config.PUBLISH_DUPLICATE_WINDOW_MINUTES * 60_000,
-        auditRetentionMs: config.AUDIT_RETENTION_DAYS * 86_400_000,
-        budgetWindowMs: 86_400_000,
-        draftRetentionMs: config.DRAFT_RETENTION_DAYS * 86_400_000,
-        // Run 2 closure (#43): the same retention discipline extended to
-        // messaging drafts and user-supplied metrics (privacy docs already
-        // promise a horizon; now enforced in the deployed runtime).
-        messagingDraftRetentionMs: config.MESSAGING_DRAFT_RETENTION_DAYS * 86_400_000,
-        metricRetentionMs: config.METRIC_RETENTION_DAYS * 86_400_000,
-      } satisfies Partial<RetentionPolicy>)
+    ? PeriodicSweeper.start(exec, config.RETENTION_SWEEP_INTERVAL_SECONDS * 1000, retentionPolicy)
     : undefined;
+  // Interval 0 deliberately disables the timer in tests and one-shot
+  // deployments, but it must NOT disable retention itself. The previous
+  // branch returned undefined without executing the documented boot sweep.
+  if (sweeper === undefined) {
+    try {
+      await new RetentionSweeper(exec, retentionPolicy).sweep();
+    } catch (err) {
+      log.warn('boot retention sweep failed', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
   const { billing, billingStore } = buildBilling(config, exec);
   const scheduledPosts = new SqlScheduledPostStore(exec, { maxAttempts: 3 });
   // Batch 4 (issue #42): persistent job store + research adapters.
