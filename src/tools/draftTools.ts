@@ -63,7 +63,7 @@ export const DRAFT_READ_POLICY: import('../policy/toolPolicy.js').ToolPolicy = {
   requiredScopes: [],
   effects: 'read',
   confirmation: 'none',
-  audit: false,
+  audit: true,
 };
 
 export const SAVE_DRAFT_TOOL_SPEC = {
