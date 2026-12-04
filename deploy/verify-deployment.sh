@@ -34,6 +34,10 @@ USER_NAME="${VERIFY_USERNAME:-}"
 USER_PASS="${VERIFY_PASSWORD:-}"
 unset VERIFY_USERNAME VERIFY_PASSWORD
 BASE="${BASE%/}"
+case "$BASE" in
+  https://*) ;;
+  *) echo "base URL must use HTTPS for remote-client verification" >&2; exit 2 ;;
+esac
 
 PASS=0; FAIL=0
 check() { # check <label> <expected> <actual>
