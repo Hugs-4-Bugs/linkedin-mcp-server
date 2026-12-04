@@ -99,7 +99,7 @@ const failing = { kind: 'sqlite' as const, execute: async (): Promise<number> =>
     const store = new UserAuthStore(failing as unknown as SqliteExecutor);
     // Seed an API token row first via a REAL sqlite store:
     const real = new UserAuthStore(exec);
-    await real.createUser('u32', 'pw32', 't-pr4');
+    await real.createUser('u32', 'pw32-strong', 't-pr4');
     const token = await real.issueApiToken('t-pr4', 'pr4');
     // Now resolve the SAME token through the FAILING store:
     try {
