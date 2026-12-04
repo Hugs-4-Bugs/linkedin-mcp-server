@@ -507,11 +507,14 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     now: () => Date.now(),
     executor: toolExecutor(schedulerRuntime, schedulerWrappers),
   });
-  // Do not leave startup recovery as an unhandled rejection. If recovery
-  // fails, keep the scheduler stopped: executing against an unknown set of
-  // crash-orphaned leases could publish work whose ownership is ambiguous.
-  void scheduler.recover()
-    .then(() => { scheduler.start(); })
+  // Keep startup recovery inside the runtime lifecycle. A shutdown that
+  // races this promise must not close the DB and then start the scheduler.
+  // If recovery fails, the scheduler remains stopped (fail closed).
+  let runtimeClosing = false;
+  const schedulerRecovery = scheduler.recover()
+    .then(() => {
+      if (!runtimeClosing) scheduler.start();
+    })
     .catch((err: unknown) => {
       log.error('scheduler recovery failed; scheduler remains stopped', {
         error: err instanceof Error ? err.message : String(err),
@@ -545,8 +548,10 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     metrics,
     mcpOAuth,
     async close(): Promise<void> {
+      runtimeClosing = true;
       scheduler.stop();
-      sweeper?.stop();
+      await schedulerRecovery;
+      await sweeper?.stop();
       await exec.close();
     },
   } satisfies AppRuntime;
