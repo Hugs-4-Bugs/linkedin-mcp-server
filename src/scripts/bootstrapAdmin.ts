@@ -3,24 +3,29 @@
  * operator can sign in to /admin and drive the OAuth + publishing flows.
  * Run against the SAME DATABASE_URL the server uses:
  *
- *   node dist/scripts/bootstrapAdmin.js <username> <password>
+ *   BOOTSTRAP_ADMIN_PASSWORD=<password> node --env-file=.env dist/scripts/bootstrapAdmin.js <username>
  *
- *   docker compose exec app node dist/scripts/bootstrapAdmin.js admin '…'
+ *   docker compose exec -e BOOTSTRAP_ADMIN_PASSWORD=<password> app node dist/scripts/bootstrapAdmin.js admin
  *
- * Refuses weak passwords (< 10 chars). Password hashes are scrypt with a
- * per-user salt (same store the login route verifies against).
+ * Passwords are read from the environment, never command-line arguments.
+ * Password hashes are scrypt with a per-user salt (same store the login route verifies against).
  */
 import { loadConfig } from '../config/config.js';
 import { buildPersistentRuntime } from '../mcp/serverFactory.js';
 
 async function main(): Promise<void> {
-  const [username, password] = process.argv.slice(2) as [string | undefined, string | undefined];
-  if (username === undefined || password === undefined) {
-    console.error('usage: bootstrapAdmin.js <username> <password>');
+  const username = process.argv[2];
+  const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
+  if (process.argv[3] !== undefined) {
+    console.error('do not pass passwords as command-line arguments; use BOOTSTRAP_ADMIN_PASSWORD');
     process.exit(2);
   }
-  if (password.length < 10) {
-    console.error('password must be at least 10 characters');
+  if (username === undefined || password === undefined) {
+    console.error('usage: BOOTSTRAP_ADMIN_PASSWORD=<password> node --env-file=.env dist/scripts/bootstrapAdmin.js <username>');
+    process.exit(2);
+  }
+  if (password.length < 10 || password.length > 1024) {
+    console.error('password must contain between 10 and 1024 characters');
     process.exit(2);
   }
   const config = loadConfig();
