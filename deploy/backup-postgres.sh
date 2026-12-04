@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_DIR="${BACKUP_DIR:-$SCRIPT_DIR/backups}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-30}"
 RECIPIENT="${BACKUP_AGE_RECIPIENT:-}"
+S3_URI="${BACKUP_S3_URI:-}"
+S3_KMS_KEY_ID="${BACKUP_S3_KMS_KEY_ID:-}"
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -n "$RECIPIENT" ]] || fail "set BACKUP_AGE_RECIPIENT to an age public recipient (age1...)"
