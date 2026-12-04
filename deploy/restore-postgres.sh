@@ -18,6 +18,8 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 command -v age >/dev/null 2>&1 || fail "age is required on the restore host"
 command -v docker >/dev/null 2>&1 || fail "Docker is required"
 
+BACKUP_FILE="$(cd "$(dirname "$BACKUP_FILE")" && pwd)/$(basename "$BACKUP_FILE")"
+IDENTITY_FILE="$(cd "$(dirname "$IDENTITY_FILE")" && pwd)/$(basename "$IDENTITY_FILE")"
 cd "$SCRIPT_DIR"
 
 # Verify ciphertext integrity when the backup sidecar is present.
