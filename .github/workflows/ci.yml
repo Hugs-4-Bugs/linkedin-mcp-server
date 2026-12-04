@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: shell script syntax
-        run: bash -n deploy/*.sh scripts/*.sh
+        run: for script in deploy/*.sh scripts/*.sh; do bash -n "$script"; done
       - name: typecheck
         run: npm run typecheck
       - name: lint
