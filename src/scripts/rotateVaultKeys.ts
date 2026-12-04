@@ -28,7 +28,7 @@ async function main(): Promise<void> {
     await applyMigrations(exec);
     const vault = new SqlTokenVault(exec, config.TOKEN_VAULT_KEY, config.TOKEN_VAULT_PREVIOUS_KEYS);
     const result = await vault.rotateAll();
-    process.stdout.write(`Vault key rotation complete: scanned=${result.scanned}, rotated=${result.rotated}\n`);
+    process.stdout.write(`Vault key rotation complete: scanned=${String(result.scanned)}, rotated=${String(result.rotated)}\n`);
   } finally {
     await exec.close();
   }
