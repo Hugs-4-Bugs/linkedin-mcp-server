@@ -13,6 +13,11 @@ set -uo pipefail
 umask 077
 
 BASE="${1:?usage: staging-smoke.sh https://host}"
+case "$BASE" in
+  https://*) ;;
+  *) echo "base URL must use HTTPS for remote staging verification" >&2; exit 2 ;;
+esac
+BASE="${BASE%/}"
 if [ "${2:-}" != "" ] || [ "${3:-}" != "" ]; then
   echo "Do not pass credentials as command-line arguments; set SMOKE_USER and SMOKE_PASS in the environment." >&2
   exit 2
@@ -33,10 +38,10 @@ check() { # check <name> <condition-result>
 
 echo "== staging smoke against $BASE =="
 
-# 1. TLS only: plain http must redirect or refuse (curl -sI http://… follows to https typically)
+# 1. HTTPS origin is mandatory; curl verifies the certificate by default.
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$BASE/healthz" || echo "000")
-[ "$code" = "200" ] || [ "$code" = "308" ] || [ "$code" = "301" ] || [ "$code" = "000" ]
-check "http→https or direct https reachable ($code)" $?
+[ "$code" = "200" ]
+check "HTTPS health endpoint reachable ($code)" $?
 
 # 2. healthz responds with ok:true and a backend
 body=$(curl -s --max-time 10 "$BASE/healthz")
