@@ -45,7 +45,7 @@ async function main(): Promise<void> {
     console.log(`user created: ${user.username} (tenant ${user.tenantId})`);
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
     await runtime.close();
   }
