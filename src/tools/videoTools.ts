@@ -58,7 +58,7 @@ async function waitForReady(provider: NonNullable<ToolContext['videosProvider']>
     if (waitMs <= 0) return { status, timedOut: true };
     await new Promise<void>(resolve => setTimeout(resolve, waitMs));
   }
-  return { status, timedOut: Date.now() >= deadline };
+  return { status, timedOut: true };
 }
 
 export async function uploadVideoTool(ctx: ToolContext, input: z.infer<typeof VideoUploadInputSchema>): Promise<ToolResult> {
