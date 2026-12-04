@@ -49,9 +49,10 @@ export interface RetentionPolicy {
   /** Messaging-draft retention (issue #43, Run 2 closure): local user
    * content — same privacy semantics as drafts; days since creation. */
   messagingDraftRetentionMs: number;
-  /** Analytics-metric retention (issue #43, Run 2 closure): days since
-   * import for user-supplied rows. User deletion stays primary; this
-   * bounds storage for abandoned metrics. */
+  /** Analytics retention: conservatively cap every imported metric at 48h because
+   * provenance can describe LinkedIn member social activity, whose storage
+   * window is restricted. A shorter owner-configured TTL is allowed; disabling
+   * or extending this class is not. */
   metricRetentionMs: number;
 }
 
@@ -68,7 +69,7 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicy = {
   scheduledPostRetentionMs: 90 * 86_400_000,
   draftRetentionMs: 90 * 86_400_000,
   messagingDraftRetentionMs: 90 * 86_400_000,
-  metricRetentionMs: 90 * 86_400_000,
+  metricRetentionMs: 48 * 60 * 60 * 1_000,
 };
 
 export interface SweepReport {
@@ -84,7 +85,11 @@ export class RetentionSweeper {
     private readonly exec: SqlExecutor,
     policy: Partial<RetentionPolicy> = {},
   ) {
-    this.policy = { ...DEFAULT_RETENTION_POLICY, ...policy };
+    const requestedMetricRetentionMs = policy.metricRetentionMs;
+    const metricRetentionMs = requestedMetricRetentionMs === undefined || requestedMetricRetentionMs <= 0
+      ? DEFAULT_RETENTION_POLICY.metricRetentionMs
+      : Math.min(requestedMetricRetentionMs, 48 * 60 * 60 * 1_000);
+    this.policy = { ...DEFAULT_RETENTION_POLICY, ...policy, metricRetentionMs };
   }
 
   /**
@@ -155,9 +160,10 @@ export class RetentionSweeper {
       });
     }
 
-    // analytics_metrics (issue #43, Run 2 closure): user-supplied rows
-    // past the horizon. User-managed deletion stays primary (the tool);
-    // this bounds storage for abandoned metrics.
+    // analytics_metrics: conservatively expire every metric within 48h.
+    // Provenance may describe LinkedIn member social activity; allowing a
+    // longer or disabled retention here could violate LinkedIn's data terms.
+    // A shorter configured TTL is honored by the constructor.
     if (this.policy.metricRetentionMs > 0) {
       deleted.analytics_metrics = await this.exec.execute({
         sql: `DELETE FROM analytics_metrics WHERE created_at < $1`,
