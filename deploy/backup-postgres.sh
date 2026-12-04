@@ -12,7 +12,6 @@ S3_URI="${BACKUP_S3_URI:-}"
 S3_KMS_KEY_ID="${BACKUP_S3_KMS_KEY_ID:-}"
 MANAGED_DATABASE_URL="${BACKUP_DATABASE_URL:-}"
 PG_DUMP_IMAGE="${BACKUP_PG_DUMP_IMAGE:-postgres:17-alpine}"
-DATABASE_SSL="${BACKUP_DATABASE_SSL:-false}"
 db_tmp=""
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -29,7 +28,10 @@ cd "$SCRIPT_DIR"
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 final="$BACKUP_DIR/linkedin-mcp-$timestamp-$(date +%s%N).dump.age"
 tmp="$(mktemp "$BACKUP_DIR/.linkedin-mcp-$timestamp.XXXXXX")"
-cleanup() { [[ -n "$tmp" ]] && rm -f "$tmp"; [[ -n "$db_tmp" ]] && rm -rf "$db_tmp"; }
+cleanup() {
+  if [[ -n "$tmp" ]]; then rm -f "$tmp"; fi
+  if [[ -n "$db_tmp" ]]; then rm -rf "$db_tmp"; fi
+}
 trap cleanup EXIT
 
 # pg_dump streams directly into age: plaintext is never written to disk.
