@@ -24,6 +24,8 @@ import { SqlOAuthStateStore } from '../../src/auth/linkedin/sqlStateStore.js';
 import { UserAuthStore } from '../../src/auth/users/userAuthStore.js';
 import { LOCAL_DEV_TENANT, type TenantContext } from '../../src/identity/tenant.js';
 import { generateVaultKey } from '../../src/auth/linkedin/tokenVault.js';
+import { parseConfig } from '../../src/config/config.js';
+import { buildPersistentRuntime } from '../../src/mcp/serverFactory.js';
 
 const OTHER: TenantContext = { tenantId: 'tenant-other', userId: 'tenant-other' };
 const DIR = mkdtempSync(join(tmpdir(), 'lkm-retention-'));
@@ -308,4 +310,61 @@ describe('log hygiene on retention paths (#16)', () => {
     expect(blob).not.toContain(sess.csrfToken);
     expect(blob).not.toContain(KEY);
   });
+});
+
+
+describe('persistent runtime retention boot wiring', () => {
+  it('runs one retention sweep when RETENTION_SWEEP_INTERVAL_SECONDS is zero', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lkm-retention-boot-'));
+    const dbPath = join(dir, 'boot.db');
+    const seed = new SqliteExecutor(dbPath);
+    await applyMigrations(seed);
+    await seed.execute({
+      sql: `INSERT INTO drafts (id, tenant_id, user_id, text, version, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, 1, $5, $5)`,
+      params: [
+        'expired-boot-draft',
+        'retention-boot-tenant',
+        'retention-boot-user',
+        'expired content',
+        '2020-01-01T00:00:00.000Z',
+      ],
+    });
+    await seed.execute({
+      sql: `INSERT INTO drafts (id, tenant_id, user_id, text, version, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, 1, $5, $5)`,
+      params: [
+        'live-boot-draft',
+        'retention-boot-tenant',
+        'retention-boot-user',
+        'live content',
+        new Date().toISOString(),
+      ],
+    });
+    await seed.close();
+
+    let runtime: Awaited<ReturnType<typeof buildPersistentRuntime>> | undefined;
+    try {
+      runtime = await buildPersistentRuntime(parseConfig({
+        ENVIRONMENT: 'local',
+        OAUTH_PROVIDER: 'mock',
+        DATABASE_URL: `sqlite:${dbPath}`,
+        RETENTION_SWEEP_INTERVAL_SECONDS: 0,
+        BILLING_ENABLED: false,
+      }));
+      const expired = await runtime.readinessExecutor.query({
+        sql: 'SELECT id FROM drafts WHERE id = $1',
+        params: ['expired-boot-draft'],
+      });
+      const live = await runtime.readinessExecutor.query({
+        sql: 'SELECT id FROM drafts WHERE id = $1',
+        params: ['live-boot-draft'],
+      });
+      expect(expired).toHaveLength(0);
+      expect(live).toHaveLength(1);
+    } finally {
+      await runtime?.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
