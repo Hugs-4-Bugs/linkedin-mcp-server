@@ -104,3 +104,25 @@ describe('password hash input bounds', () => {
     expect(() => hashPassword('x'.repeat(1025))).toThrow(/maximum supported length/);
   });
 });
+
+
+describe('account creation input bounds', () => {
+  it('normalizes valid usernames and rejects blank, control, overlong and weak inputs', async () => {
+    const exec = new SqliteExecutor(':memory:');
+    await applyMigrations(exec);
+    const auth = new UserAuthStore(exec);
+
+    await expect(auth.createUser('   ', 'test-password')).rejects.toThrow(/username/);
+    await expect(auth.createUser('bad\\nname', 'test-password')).rejects.toThrow(/control characters/);
+    await expect(auth.createUser('x'.repeat(129), 'test-password')).rejects.toThrow(/username/);
+    await expect(auth.createUser('weak-user', 'short')).rejects.toThrow(/at least 10 characters/);
+
+    const user = await auth.createUser('  normalized-user  ', 'test-password');
+    expect(user.username).toBe('normalized-user');
+    await expect(auth.verifyCredential(' normalized-user ', 'test-password')).resolves.toMatchObject({
+      id: user.id,
+      username: 'normalized-user',
+    });
+    await exec.close();
+  });
+});
