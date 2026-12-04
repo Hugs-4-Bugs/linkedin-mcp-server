@@ -131,7 +131,7 @@ async function startServer(): Promise<ChildProcess> {
 async function login(u: string, p: string): Promise<string> {
   const resp = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: BASE },
     body: JSON.stringify({ username: u, password: p }),
   });
   const setCookie = resp.headers.get('set-cookie') ?? '';
