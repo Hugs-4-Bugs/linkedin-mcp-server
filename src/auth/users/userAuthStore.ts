@@ -165,7 +165,7 @@ export class UserAuthStore {
   async resetPasswordForOperator(
     username: string,
     password: string,
-  ): Promise<{ userId: string; revokedSessions: number }> {
+  ): Promise<{ userId: string; revokedSessions: number; revokedApiTokens: number; revokedOAuthTokens: number; deletedOAuthCodes: number }> {
     const normalizedUsername = normalizeUsername(username);
     if (password.length < PASSWORD_MIN_LENGTH) {
       throw new Error(`password must be at least ${String(PASSWORD_MIN_LENGTH)} characters`);
@@ -193,11 +193,32 @@ export class UserAuthStore {
         params: [userId, hashPassword(password)],
       });
 
+      const revokedAt = new Date(this.now()).toISOString();
       const revokedSessions = await tx.execute({
         sql: `UPDATE sessions
               SET revoked_at = $2
               WHERE user_id = $1 AND revoked_at IS NULL`,
-        params: [userId, new Date(this.now()).toISOString()],
+        params: [userId, revokedAt],
+      });
+      const revokedApiTokens = await tx.execute({
+        sql: `UPDATE api_tokens
+              SET revoked_at = $2
+              WHERE tenant_id = $1 AND revoked_at IS NULL`,
+        params: [tenantId, revokedAt],
+      });
+      const revokedOAuthTokens = await tx.execute({
+        sql: `UPDATE mcp_oauth_tokens
+              SET revoked_at = $3
+              WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        params: [tenantId, userId, revokedAt],
+      });
+      const deletedOAuthCodes = await tx.execute({
+        sql: 'DELETE FROM mcp_oauth_codes WHERE tenant_id = $1 AND user_id = $2',
+        params: [tenantId, userId],
+      });
+      await tx.execute({
+        sql: 'DELETE FROM oauth_states WHERE tenant_id = $1',
+        params: [tenantId],
       });
 
       await tx.execute({
@@ -207,11 +228,11 @@ export class UserAuthStore {
           tenantId,
           normalizedUsername,
           'password-reset',
-          'Operator password reset; active sessions revoked',
+          'Operator password reset; sessions, API tokens and OAuth grants revoked; pending authorization codes cleared',
         ],
       });
 
-      return { userId, revokedSessions };
+      return { userId, revokedSessions, revokedApiTokens, revokedOAuthTokens, deletedOAuthCodes };
     });
   }
 
