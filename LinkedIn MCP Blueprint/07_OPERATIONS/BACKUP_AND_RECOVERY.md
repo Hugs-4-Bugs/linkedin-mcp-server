@@ -64,7 +64,7 @@ ensure cron has a restricted environment and the Docker daemon permissions it
 needs):
 
 ```cron
-17 2 * * * cd /opt/linkedin-mcp-server/deploy && BACKUP_AGE_RECIPIENT='age1...' BACKUP_RETENTION_DAYS=30 ./backup-postgres.sh >> /var/log/linkedin-mcp-backup.log 2>&1
+17 2 * * * cd /opt/linkedin-mcp-server/deploy && BACKUP_AGE_RECIPIENT='age1...' BACKUP_RETENTION_DAYS=30 bash ./backup-postgres.sh >> /var/log/linkedin-mcp-backup.log 2>&1
 ```
 
 Monitor the exit status and verify that a new artifact and checksum arrive at
@@ -114,9 +114,24 @@ credentials, or switch DNS/traffic.
 - Back up before any schema migration or key change.
 - Migrations are additive and run at startup. A rollback is an application
   rollback, not a destructive schema downgrade.
-- Treat `TOKEN_VAULT_KEY` as long-lived key material. A key rotation requires
-  an explicit re-encryption migration/workflow; replacing the env value alone
-  will make existing token ciphertext unreadable.
+- Token ciphertext carries a key id (migration 15). Keep the current key in
+  `TOKEN_VAULT_KEY` and, during rotation, supply previous keys as a JSON object
+  in `TOKEN_VAULT_PREVIOUS_KEYS`, keyed by the first 16 hex characters of
+  SHA-256 of each decoded 32-byte key.
+- To rotate: create a new 32-byte base64 key; compute the old key id with
+  `node -e "const c=require('crypto');const k=Buffer.from(process.env.OLD_KEY,'base64');console.log(c.createHash('sha256').update(k).digest('hex').slice(0,16))"`;
+  set the new key as `TOKEN_VAULT_KEY`, add the old key id/key pair to
+  `TOKEN_VAULT_PREVIOUS_KEYS`, deploy the new configuration, and run
+  `npm run build && npm run rotate:vault-keys` against the target database.
+  Verify the reported rotated count and exercise `linkedin_status` before
+  removing the previous key from the secret manager. The command uses
+  compare-and-swap updates so concurrent token refreshes are not overwritten.
+- Back up the database and both key versions before rotating. The keyring only
+  supports LinkedIn token ciphertext; changing the draft cursor HMAC secret
+  invalidates previously issued pagination cursors, which clients should renew.
+- For managed PostgreSQL, set `DATABASE_SSL=true` to require certificate
+  verification against the host trust store. The bundled Compose database is
+  on a private bridge network and keeps TLS disabled there.
 - Test the new key and backup identity through a restore drill before retiring
   any old key material.
 
