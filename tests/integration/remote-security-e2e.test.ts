@@ -231,6 +231,17 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
     expect(resp.status).toBe(400);
   });
 
+  it('authenticated session state restores the CSRF token after a page reload', async () => {
+    const state = await fetch(`${BASE}/auth/state`, {
+      headers: { cookie: `lkm_session=${alice.cookie}` },
+    });
+    expect(state.status).toBe(200);
+    expect(state.headers.get('cache-control')).toBe('no-store');
+    const body = await state.json() as Record<string, unknown>;
+    expect(body.authenticated).toBe(true);
+    expect(body.csrfToken).toBe(alice.csrf);
+  });
+
   it('logout revokes the session (CSRF-protected)', async () => {
     // without CSRF header → 403
     const noCsrf = await fetch(`${BASE}/auth/logout`, {
