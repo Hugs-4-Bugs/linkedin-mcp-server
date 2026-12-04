@@ -208,7 +208,7 @@ describe('issue #25 — tick errors never crash the process', () => {
     process.on('unhandledRejection', handler);
     sched.start();
     await new Promise((r) => { setTimeout(r, 60); });
-    sched.stop();
+    await sched.stop();
     process.off('unhandledRejection', handler);
     expect(unhandled.length).toBe(0); // the .catch on the tick absorbed it
     // metrics still healthy:
