@@ -38,7 +38,7 @@ Internet ──443/TLS── Caddy (auto-HTTPS) ──> app (node, 0.0.0.0:3333)
 3. `cd deploy && docker compose up -d`.
 4. Create the first console user (keep the DB URL identical). Enter the password at a hidden prompt inside the container; do not pass it as a command argument:
    ```sh
-   docker compose exec app sh -lc 'printf "Admin password: "; read -r -s BOOTSTRAP_ADMIN_PASSWORD; printf "\\n"; export BOOTSTRAP_ADMIN_PASSWORD; node dist/scripts/bootstrapAdmin.js <username>; unset BOOTSTRAP_ADMIN_PASSWORD'
+   docker compose exec app sh -lc 'printf "Admin username: "; read -r ADMIN_USER; printf "Admin password: "; read -r -s BOOTSTRAP_ADMIN_PASSWORD; printf "\\n"; export BOOTSTRAP_ADMIN_PASSWORD; node dist/scripts/bootstrapAdmin.js "$ADMIN_USER"; unset BOOTSTRAP_ADMIN_PASSWORD'
    ```
 5. Open `https://<hostname>/admin`, sign in, Connect LinkedIn, publish.
 
