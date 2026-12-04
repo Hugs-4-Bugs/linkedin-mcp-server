@@ -73,6 +73,9 @@ const ConfigSchema = z.object({
   // ephemeral key generated at startup when unset — tokens then survive only
   // the process lifetime, which is acceptable for local dev only.
   TOKEN_VAULT_KEY: z.base64().optional(),
+  // JSON object of previous key ids to base64 keys, retained only during rotation.
+  // Example: {\"0123456789abcdef\":\"<base64-32-byte-key>\"}
+  TOKEN_VAULT_PREVIOUS_KEYS: z.string().default(''),
   // State store TTL for OAuth 'state' (seconds), default 600 (10 min).
   OAUTH_STATE_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
   // --- M4 publishing safety limits (application-level, NOT LinkedIn quotas) ---
