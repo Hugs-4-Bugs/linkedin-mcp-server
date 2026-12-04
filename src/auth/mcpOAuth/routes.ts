@@ -160,6 +160,17 @@ function issuerOf(issuer: string): string {
   return issuer.replace(/\/+$/, '');
 }
 
+/** Prevent cross-origin form POSTs from authorizing a connector under a victim session. */
+function requestOriginMatches(req: IncomingMessage, issuer: string): boolean {
+  const rawOrigin = req.headers.origin;
+  if (typeof rawOrigin !== 'string') return false;
+  try {
+    return new URL(rawOrigin).origin === new URL(issuer).origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Route dispatch. Returns true when the request was handled. Mounted before
  * the /mcp gate; all routes are unauthenticated EXCEPT authorize, which
@@ -263,6 +274,10 @@ export async function handleMcpOAuthRoutes(
     if (path === '/oauth/authorize') {
       if (req.method !== 'GET' && req.method !== 'POST') {
         oauthError(res, 405, 'unsupported_method', 'Use GET or POST.');
+        return true;
+      }
+      if (req.method === 'POST' && !requestOriginMatches(req, deps.issuer)) {
+        oauthError(res, 403, 'invalid_request', 'Authorization form origin validation failed.');
         return true;
       }
       const params: ReadonlyMap<string, string | readonly string[]> = req.method === 'GET'
