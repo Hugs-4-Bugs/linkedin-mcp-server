@@ -109,9 +109,9 @@ connection and enables certificate-verified TLS by default.
 5. Run preflight in the app image, then start the cloud stack:
    ```sh
    cd deploy
-   docker compose -f docker-compose.cloud.yml config
+   docker compose -f docker-compose.cloud.yml config --quiet
    docker compose -f docker-compose.cloud.yml build app
-   docker compose -f docker-compose.cloud.yml run --rm app node dist/scripts/preflight.js
+   docker compose -f docker-compose.cloud.yml run --rm --entrypoint node app dist/scripts/preflight.js
    docker compose -f docker-compose.cloud.yml up -d
    ```
 6. Bootstrap the first admin with the same production environment and
