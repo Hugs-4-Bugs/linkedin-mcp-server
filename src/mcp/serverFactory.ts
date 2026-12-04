@@ -549,7 +549,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     mcpOAuth,
     async close(): Promise<void> {
       runtimeClosing = true;
-      scheduler.stop();
+      await scheduler.stop();
       await schedulerRecovery;
       await sweeper?.stop();
       await exec.close();
