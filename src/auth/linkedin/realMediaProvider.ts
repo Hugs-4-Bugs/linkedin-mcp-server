@@ -79,6 +79,13 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     if (typeof uploadUrl !== 'string' || uploadUrl.length === 0) {
       throw new ProviderError('invalid-response', 'initializeUpload response lacked uploadUrl');
     }
+    // LinkedIn documents uploadUrlExpiresAt as an epoch-millisecond field.
+    // Never invent a five-minute lifetime when the provider omits it: a
+    // guessed expiry can cause us to transfer bytes using an already-dead
+    // signed URL and conceal a malformed provider response.
+    if (typeof expiresAt !== 'number' || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) {
+      throw new ProviderError('invalid-response', 'initializeUpload response upload URL expiry was missing or expired');
+    }
     // Policy-check the provider-supplied uploadUrl here too: a
     // compromised/hostile response cannot direct our bytes elsewhere.
     const verdict = validateUploadUrl(uploadUrl);
@@ -91,7 +98,7 @@ export class LinkedInRealMediaProvider implements LinkedInMediaProvider {
     return {
       imageUrn: image,
       uploadUrl,
-      uploadUrlExpiresAt: typeof expiresAt === 'number' ? expiresAt : Date.now() + 300_000,
+      uploadUrlExpiresAt: expiresAt,
     };
   }
 
