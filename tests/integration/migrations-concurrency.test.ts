@@ -59,9 +59,18 @@ describe('concurrent startup migrations', () => {
       });
       expect(rows).toHaveLength(MIGRATIONS.length);
     } finally {
-      await Promise.all([first?.close(), second?.close()]);
-      if (created) await admin.query(`DROP DATABASE "${databaseName}"`);
-      await admin.end();
+      await Promise.all([
+        first?.close().catch(() => undefined),
+        second?.close().catch(() => undefined),
+      ]);
+      if (created) {
+        await admin.query(`DROP DATABASE "${databaseName}"`).catch((err: unknown) => {
+          console.warn(`[migrations-test] DROP DATABASE tolerated: ${String(err)}`);
+        });
+      }
+      await admin.end().catch((err: unknown) => {
+        console.warn(`[migrations-test] admin pool close tolerated: ${String(err)}`);
+      });
       await fixture.stop();
       fixture.cleanup();
     }
