@@ -353,3 +353,34 @@ describe('DraftError surface', () => {
     expect(nf).toBeInstanceOf(DraftError);
   });
 });
+
+
+describe('store-level malformed input rejection (#44 §3.2)', () => {
+  it('rejects blank text, caller-supplied malformed ids, invalid versions and empty cursors', async () => {
+    const now = '2026-12-01T00:00:00.000Z';
+    await expect(store.create({
+      tenantId: 'bounds-tenant',
+      userId: 'bounds-user',
+      text: '   ',
+    }, now)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.create({
+      tenantId: 'bounds-tenant',
+      userId: 'bounds-user',
+      text: 'valid text',
+    }, now, 'not-a-draft-id')).rejects.toMatchObject({ code: 'invalid-input' });
+
+    const row = await store.create({
+      tenantId: 'bounds-tenant',
+      userId: 'bounds-user',
+      text: 'valid text',
+    }, now);
+    await expect(store.update('bounds-tenant', 'bounds-user', 'bad-id', 1, { text: 'next' }, now))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.update('bounds-tenant', 'bounds-user', row.id, 0, { text: 'next' }, now))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.update('bounds-tenant', 'bounds-user', row.id, 1, { text: '   ' }, now))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.list('bounds-tenant', 'bounds-user', { cursor: '' }))
+      .rejects.toMatchObject({ code: 'invalid-input' });
+  });
+});
