@@ -197,6 +197,7 @@ export class PeriodicSweeper {
     if (this.stopped) return Promise.resolve();
     if (this.inFlight !== undefined) return this.inFlight;
     const work = this.sweeper.sweep()
+      .then(() => undefined)
       .catch((err: unknown) => {
         log.warn(label === 'initial' ? 'initial retention sweep failed' : 'retention sweep failed', {
           error: err instanceof Error ? err.message : String(err),
