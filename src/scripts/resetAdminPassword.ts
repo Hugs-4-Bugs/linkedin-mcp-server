@@ -5,6 +5,9 @@ async function main(): Promise<void> {
   const username = process.argv[2];
   const password = process.env.RESET_ADMIN_PASSWORD;
 
+  if (process.argv[3] !== undefined) {
+    throw new Error('Do not pass passwords as command-line arguments; use RESET_ADMIN_PASSWORD.');
+  }
   if (!username || !password) {
     throw new Error(
       'Set RESET_ADMIN_PASSWORD securely in the environment, then run node --env-file=.env dist/scripts/resetAdminPassword.js <username>',
