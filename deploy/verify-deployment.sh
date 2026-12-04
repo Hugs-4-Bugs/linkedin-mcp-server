@@ -63,7 +63,7 @@ check "AS metadata advertises PKCE S256" "1" "$(printf '%s' "$AS_JSON" | grep -c
 
 # --- dynamic client registration (RFC 7591) ---
 REG_JSON="$(curl -s -X POST "$BASE/oauth/register" -H 'content-type: application/json' \
-  -d '{"client_name":"deployment-verifier","redirect_uris":["$REDIRECT_URI"],"grant_types":["authorization_code","refresh_token"]}')"
+  -d '{"client_name":"deployment-verifier","redirect_uris":["https://chatgpt.com/connector_platform_oauth_redirect"],"grant_types":["authorization_code","refresh_token"]}')"
 CLIENT_ID="$(json_field "$REG_JSON" client_id)"
 CLIENT_SECRET="$(json_field "$REG_JSON" client_secret)"
 check "DCR issues a client id" "1" "$([ -n "$CLIENT_ID" ] && echo 1 || echo 0)"
@@ -78,7 +78,7 @@ check "401 carries WWW-Authenticate resource_metadata" "1" "$(printf '%s' "$WWW"
 
 # --- full handshake (only with credentials) ---
 if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
-  REDIRECT_URI="$REDIRECT_URI"
+  REDIRECT_URI="https://chatgpt.com/connector_platform_oauth_redirect"
   VERIFIER="deploymentverifierdeploymentverifierdeploymentverifier42"
   CHALLENGE="$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')"
   # inline sign-in + consent in one POST (the cold-connector flow). Password
@@ -106,7 +106,7 @@ if [ -n "$USER_NAME" ] && [ -n "$USER_PASS" ]; then
     | curl -s -X POST "$BASE/oauth/token" -H 'content-type: application/x-www-form-urlencoded' --data-binary @-)"
   ACCESS="$(json_field "$TOKEN_JSON" access_token)"
   check "token exchange issues a bearer token" "1" "$([ -n "$ACCESS" ] && echo 1 || echo 0)"
-  printf 'header = "Authorization: Bearer %s"\\n' "$ACCESS" > "$AUTH_CONFIG"
+  printf 'header = "Authorization: Bearer %s"\n' "$ACCESS" > "$AUTH_CONFIG"
   unset TOKEN_JSON ACCESS CLIENT_SECRET CODE VERIFIER
 
   # bearer-authenticated MCP initialize — the token is read from a private
