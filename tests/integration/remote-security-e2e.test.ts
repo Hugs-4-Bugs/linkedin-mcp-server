@@ -72,7 +72,7 @@ interface Session {
   csrf: string;
 }
 
-async function login(username: string, password: string): Promise<{ status: number; s?: Session; body: Record<string, unknown> }> {
+async function login(username: string, password: string): Promise<{ status: number; s?: Session; body: Record<string, unknown>; setCookie: string; cacheControl: string | null }> {
   const resp = await fetch(`${BASE}/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', origin: BASE },
@@ -84,6 +84,8 @@ async function login(username: string, password: string): Promise<{ status: numb
   return {
     status: resp.status,
     body,
+    setCookie,
+    cacheControl: resp.headers.get('cache-control'),
     s: token !== '' ? { cookie: token, csrf: typeof body.csrfToken === 'string' ? body.csrfToken : '' } : undefined,
   };
 }
@@ -144,6 +146,21 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
   afterAll(() => {
     child.kill('SIGTERM');
     rmSync(join(DB_PATH, '..'), { recursive: true, force: true });
+  });
+
+  it('issues a fresh opaque session cookie with required browser attributes', async () => {
+    const first = await login('alice', 'pw-alice-strong');
+    const second = await login('alice', 'pw-alice-strong');
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(first.cacheControl).toBe('no-store');
+    expect(second.cacheControl).toBe('no-store');
+    expect(first.setCookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43}; Path=\\/; HttpOnly; SameSite=Lax; Max-Age=[1-9]\\d*$/);
+    expect(second.setCookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43}; Path=\\/; HttpOnly; SameSite=Lax; Max-Age=[1-9]\\d*$/);
+    expect(first.setCookie).not.toContain('Secure'); // ENVIRONMENT=local in this suite
+    expect(second.setCookie).not.toContain('Secure');
+    expect(first.s?.cookie).not.toBe(second.s?.cookie);
   });
 
   it('unauthenticated MCP call → 401 (no tenant header to spoof)', async () => {
