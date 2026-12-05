@@ -142,6 +142,8 @@ function fieldString(params: ReadonlyMap<string, string | readonly string[]>, ke
 export interface McpOAuthRouteDeps {
   readonly store: SqlMcpOAuthStore;
   readonly issuer: string;
+  /** Whether RFC 7591 dynamic client registration is exposed. */
+  readonly dcrEnabled: boolean;
   readonly accessTtlMs: number;
   readonly codeTtlMs: number;
   /** Resolve the session cookie -> user (reuse the console session layer). */
@@ -205,7 +207,7 @@ export async function handleMcpOAuthRoutes(
         issuer: iss,
         authorization_endpoint: `${iss}/oauth/authorize`,
         token_endpoint: `${iss}/oauth/token`,
-        registration_endpoint: `${iss}/oauth/register`,
+        ...(deps.dcrEnabled ? { registration_endpoint: `${iss}/oauth/register` } : {}),
         revocation_endpoint: `${iss}/oauth/revoke`,
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
@@ -232,6 +234,10 @@ export async function handleMcpOAuthRoutes(
 
     // --- RFC 7591: dynamic client registration ---
     if (path === '/oauth/register' && req.method === 'POST') {
+      if (!deps.dcrEnabled) {
+        oauthError(res, 404, 'registration_not_supported', 'Dynamic client registration is disabled.');
+        return true;
+      }
       const fields = await readBody(req);
       const uris = fieldList(fields, 'redirect_uris').slice(0, 20);
       const bad = uris.find((u) => !isAllowedRedirectUri(u));
