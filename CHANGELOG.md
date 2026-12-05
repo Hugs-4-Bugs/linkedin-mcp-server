@@ -4,6 +4,7 @@
 
 ### Added
 - Advertise and accept the OAuth `offline_access` scope alongside `mcp` so ChatGPT custom MCP apps can request durable refresh-token sessions; DCR responses echo the registered scopes.
+- Upgrade transitive `minimatch` from 11.0.9 to 11.0.10 to remediate GHSA-3924-r96c-gp9w found by the exact-head CI dependency audit.
 - Add a regression test for authorization-server scope discovery and DCR registration with `mcp offline_access`.
 - Document ChatGPT Web custom MCP app/plugin creation and Claude Web remote connector setup using OAuth Automatic registration (DCR), including the Claude callback contract and the distinction between DCR and CIMD.
 
