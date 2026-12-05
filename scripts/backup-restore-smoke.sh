@@ -43,7 +43,7 @@ CREATE TABLE backup_smoke_probe (id integer PRIMARY KEY, marker text NOT NULL);
 INSERT INTO backup_smoke_probe VALUES (1, 'encrypted-backup-round-trip');
 SQL
 
-"$DEPLOY_DIR/backup-postgres.sh"
+bash "$DEPLOY_DIR/backup-postgres.sh"
 backup_file="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'linkedin-mcp-*.dump.age' -print -quit)"
 [[ -n "$backup_file" && -s "$backup_file" ]] || { echo "backup artifact missing" >&2; exit 1; }
 [[ -s "$backup_file.sha256" ]] || { echo "backup checksum missing" >&2; exit 1; }
@@ -57,7 +57,7 @@ age --decrypt --identity "$BACKUP_AGE_IDENTITY_FILE" "$backup_file" |
 
 docker compose -f "$DEPLOY_DIR/docker-compose.yml" exec -T db \
   createdb --username=lkm "$RESTORE_DATABASE"
-BACKUP_FILE="$backup_file" "$DEPLOY_DIR/restore-postgres.sh"
+BACKUP_FILE="$backup_file" bash "$DEPLOY_DIR/restore-postgres.sh"
 restored="$(docker compose -f "$DEPLOY_DIR/docker-compose.yml" exec -T db \
   psql --username=lkm --dbname="$RESTORE_DATABASE" --no-psqlrc --tuples-only --no-align \
   --command="SELECT marker FROM backup_smoke_probe WHERE id = 1")"
@@ -68,7 +68,7 @@ restored="$(docker compose -f "$DEPLOY_DIR/docker-compose.yml" exec -T db \
 
 # A second restore into the now-populated target must be refused without
 # changing the restored row.
-if BACKUP_FILE="$backup_file" "$DEPLOY_DIR/restore-postgres.sh" >"$TMP_DIR/non-empty-restore.log" 2>&1; then
+if BACKUP_FILE="$backup_file" bash "$DEPLOY_DIR/restore-postgres.sh" >"$TMP_DIR/non-empty-restore.log" 2>&1; then
   echo "restore unexpectedly accepted a non-empty target" >&2
   exit 1
 fi
