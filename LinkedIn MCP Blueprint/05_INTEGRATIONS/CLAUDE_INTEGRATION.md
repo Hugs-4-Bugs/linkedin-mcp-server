@@ -1,5 +1,17 @@
 # Claude MCP Integration
 
+This connector is **web-first and remote-capable**. Claude Web uses the
+same hosted MCP endpoint as ChatGPT Web; it does not depend on Claude
+Desktop or a local stdio process. End-user setup and the shared LinkedIn
+account model are documented in
+[`MULTI_CLIENT_ONBOARDING.md`](MULTI_CLIENT_ONBOARDING.md).
+
+Claude's current custom connector guide requires the remote service to
+be publicly reachable over HTTPS on port 443 because requests originate
+from Anthropic's cloud. The local stdio path below is an additional
+development/desktop option, not the web integration.
+
+
 Status: **validated at protocol level in CI** (Streamable HTTP surface, the
 exact connector contract); live Claude-app validation is owner-side and
 not yet performed (see §Live checklist). The stdio transport (Claude

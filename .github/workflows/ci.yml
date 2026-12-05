@@ -21,6 +21,8 @@ jobs:
       - run: npm ci
       - name: shell script syntax
         run: for script in deploy/*.sh scripts/*.sh; do bash -n "$script"; done
+      - name: install age for encrypted backup smoke test
+        run: sudo apt-get update && sudo apt-get install --yes age
       - name: Validate Docker Compose manifests
         env:
           PUBLIC_HOSTNAME: mcp.example.com
@@ -34,6 +36,8 @@ jobs:
           export POSTGRES_PASSWORD="$(node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))")"
           docker compose -f deploy/docker-compose.yml config --quiet
           docker compose -f deploy/docker-compose.cloud.yml config --quiet
+      - name: encrypted PostgreSQL backup and restore smoke test
+        run: bash scripts/backup-restore-smoke.sh
       - name: typecheck
         run: npm run typecheck
       - name: lint

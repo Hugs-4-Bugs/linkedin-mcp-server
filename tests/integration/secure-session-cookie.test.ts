@@ -79,6 +79,6 @@ describe('remote session cookie security attributes', () => {
     expect(cookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43};/);
     expect(cookie).toContain('; Path=/; HttpOnly; SameSite=Lax;');
     expect(cookie).toContain('; Secure');
-    expect(cookie).toMatch(/; Max-Age=3600$/);
+    expect(cookie).toMatch(/; Max-Age=3600; Secure$/);
   });
 });
