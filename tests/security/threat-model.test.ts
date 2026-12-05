@@ -16,7 +16,7 @@
  *    disconnect audits; audit failures never mask tool results.
  */
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as z from 'zod/v4';
@@ -53,6 +53,19 @@ function ctxFor(tenant: TenantContext): ToolContext {
     now,
   };
 }
+
+describe('M7: threat model evidence is maintained', () => {
+  it('documents all 16 threat classes, controls, evidence and deployment residuals', () => {
+    const model = readFileSync(new URL('../../03_SECURITY/THREAT_MODEL.md', import.meta.url), 'utf8');
+    for (let i = 1; i <= 16; i += 1) {
+      expect(model).toContain(`T${String(i)} |`);
+    }
+    expect(model).toContain('## Trust boundaries');
+    expect(model).toContain('## Security invariants');
+    expect(model).toContain('## Explicitly unverified');
+    expect(model).toContain('not a penetration-test report');
+  });
+});
 
 describe('T4: prompt injection via LinkedIn content is data, never instructions', () => {
   it('draft validation treats injected instructions as text; the confirm gate is structurally unaffected', () => {
