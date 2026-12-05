@@ -156,8 +156,12 @@ describe('remote security + auth over the compiled HTTP entry (SQLite persistenc
     expect(second.status).toBe(200);
     expect(first.cacheControl).toBe('no-store');
     expect(second.cacheControl).toBe('no-store');
-    expect(first.setCookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43}; Path=\\/; HttpOnly; SameSite=Lax; Max-Age=[1-9]\\d*$/);
-    expect(second.setCookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43}; Path=\\/; HttpOnly; SameSite=Lax; Max-Age=[1-9]\\d*$/);
+    expect(first.setCookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43};/);
+    expect(first.setCookie).toContain('; Path=/; HttpOnly; SameSite=Lax;');
+    expect(first.setCookie).toMatch(/; Max-Age=[1-9][0-9]*$/);
+    expect(second.setCookie).toMatch(/^lkm_session=[A-Za-z0-9_-]{43};/);
+    expect(second.setCookie).toContain('; Path=/; HttpOnly; SameSite=Lax;');
+    expect(second.setCookie).toMatch(/; Max-Age=[1-9][0-9]*$/);
     expect(first.setCookie).not.toContain('Secure'); // ENVIRONMENT=local in this suite
     expect(second.setCookie).not.toContain('Secure');
     expect(first.s?.cookie).not.toBe(second.s?.cookie);
