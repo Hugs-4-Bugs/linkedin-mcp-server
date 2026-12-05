@@ -17,7 +17,7 @@ Claude clients reach this server through either supported transport:
 - **Local (stdio)** — `node dist/mcp/transport/stdio-entry.js` as the
   command in a Claude local-connector configuration.
 
-Auth on HTTP is per-request (OAuth 2.1 bearer when `MCP_OAUTH_ISSUER` is configured, or cookie session / bearer in supported deployments). The server supports RFC 7591 dynamic client registration (DCR), authorization code + PKCE S256, refresh-token rotation and revocation. For Claude Web, choose **OAuth → Automatic registration (DCR)** in the custom connector setup; this server issues a confidential DCR client with a client secret. Claude's published identity (CIMD) is a separate identification mode and is not the tested path here. Automated tests cover the Claude callback URI, DCR, consent, token exchange and remote MCP discovery; they do **not** prove a live Claude account handshake.
+Auth on HTTP is per-request (OAuth 2.1 bearer when `MCP_OAUTH_ISSUER` is configured, or cookie session / bearer in supported deployments). The server's MCP OAuth implementation is client-agnostic and supports dynamic client registration, authorization code + PKCE S256, refresh-token rotation and revocation. Automated tests cover the shared OAuth protocol and Claude-compatible Streamable HTTP behavior; they do **not** prove a live Claude account handshake. Live OAuth onboarding must be verified against the deployed HTTPS endpoint with the operator's Claude account.
 
 Unauthenticated requests get 401 before any protocol handling; invalid sessions get safe JSON-RPC protocol errors.
 
@@ -45,10 +45,8 @@ Unauthenticated requests get 401 before any protocol handling; invalid sessions 
 
 ## Connection procedure
 
-- **Claude Web**: open **Customize → Connectors → Add custom connector**, enter
-  `https://<hostname>/mcp`, select **OAuth → Automatic registration (DCR)**,
-  then sign in to this server and approve access. The tested Claude callback
-  is `https://claude.ai/api/mcp/auth_callback`.
+- Remote: add `https://<hostname>/mcp` in the Claude connector settings,
+  authenticate with the console user, confirm tool discovery.
 - Local: configure the connector command
   `node dist/mcp/transport/stdio-entry.js` with the env above.
 - Then: `linkedin_connect` → browser consent → `linkedin_status`
@@ -103,7 +101,7 @@ no duplicated per-client business logic.
 
 ## What is NOT verified / owner-side steps
 
-No live Claude-app session (Desktop/Web/Code) has been performed. CI exercises the Claude remote callback contract with DCR, not Anthropic's live cloud client. The
+No live Claude-app session (Desktop/Web/Code) has been performed. The
 owner-side checklist:
 
 1. For remote mode: host with a public HTTPS endpoint (`deploy/README.md`);

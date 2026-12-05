@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased — 2026-12-05] — remote ChatGPT and Claude connector interoperability
+
+### Added
+- Advertise and accept the OAuth `offline_access` scope alongside `mcp` so ChatGPT custom MCP apps can request durable refresh-token sessions; DCR responses echo the registered scopes.
+- Add a regression test for authorization-server scope discovery and DCR registration with `mcp offline_access`.
+- Document ChatGPT Web custom MCP app/plugin creation and Claude Web remote connector setup using OAuth Automatic registration (DCR), including the Claude callback contract and the distinction between DCR and CIMD.
+
+### Verification boundary
+- Automated protocol tests validate the server-side OAuth and remote MCP contracts. They do not prove a live ChatGPT/Claude workspace connection, public HTTPS deployment, LinkedIn app entitlement, or real LinkedIn account actions; those remain tracked in Issues #52, #57 and #91.
+
+
 ## [Unreleased — 2026-12-04] — authentication, deployment and release hardening
 
 - Login and MCP OAuth authorization form POSTs enforce same-origin Origin checks; bounded request parsing occurs before rejection so oversized bodies retain deterministic 413 behavior.

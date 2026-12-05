@@ -26,7 +26,7 @@ This server supports both surfaces directly:
     advertises the authorization server and `authorization_response_iss_parameter_supported`).
   - `GET /.well-known/oauth-authorization-server` — RFC 8414 AS metadata
     (authorization/token/registration endpoints, `S256` PKCE, both
-    grants, and `offline_access` in advertised scopes for durable refresh-token sessions).
+    grants).
   - `POST /oauth/register` — RFC 7591 dynamic client registration
     (ChatGPT registers itself once per connection; https redirect URIs
     only).
@@ -100,12 +100,10 @@ been deployed yet — see `deploy/README.md` §Manual steps):
 With `MCP_OAUTH_ISSUER` configured, ChatGPT drives the full OAuth 2.1
 flow itself:
 
-1. In **ChatGPT Web**, open **Plugins → + → Add custom MCP server**, enter
-   `https://<hostname>/mcp`, configure OAuth, review the risk warning, and
-   choose **Create as a plugin**. MCP tools work without a custom Apps SDK UI.
+1. In the connector/developer settings, add the remote server URL
+   `https://<hostname>/mcp` and choose OAuth authentication.
 2. ChatGPT discovers the server (RFC 9728 → RFC 8414), registers itself
-   (RFC 7591 DCR), requests `mcp offline_access` for durable refresh, and
-   opens the sign-in page.
+   (RFC 7591 DCR) and opens the sign-in page.
 3. Sign in with the console user credentials — the popup's sign-in form
    completes INSIDE the connector flow (no separate console login
    needed) — and approve consent; the page states the account and the

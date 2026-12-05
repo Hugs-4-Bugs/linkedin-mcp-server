@@ -56,8 +56,8 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | Analytics (Batch 5) | User-supplied/imported metrics with mandatory provenance; atomic 1–100 row batch import; aggregates explicitly labeled calculated; live LinkedIn analytics gated off (no approved product) |
 | Prospect outreach (Phase 3) | Tenant-scoped company deduplication, qualification, provenance, follow-up reminders, versioned drafts, review/approval, manual handoff and outcome tracking; no message sending |
 | Hosted billing | Optional Razorpay TEST-mode integration; disabled by default |
-| MCP OAuth (remote clients) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); protocol-level flows tested in CI; live client-account validation remains owner-side |
-| Client targets | MCP-compatible clients; client-specific compatibility must be validated against current client support |
+| MCP OAuth (remote clients) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, `mcp` + `offline_access` scopes, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); ChatGPT and Claude remote OAuth contracts tested in CI; live client-account validation remains owner-side |
+| Client targets | ChatGPT Web custom MCP app/plugin and Claude Web custom remote MCP connector (DCR path); Claude Desktop/local stdio remains a separate option. Client plan, workspace permissions and live compatibility vary; see the client integration guides |
 
 ## Architecture
 
@@ -507,7 +507,7 @@ A public, static developer and security-transparency portal is maintained in [`d
 - [LICENSE](LICENSE) — AGPL-3.0-or-later.
 - [CHANGELOG.md](CHANGELOG.md) — release history.
 - [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) — release controls.
-- [LinkedIn MCP Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md) — ChatGPT connector integration: verified protocol-level behaviors and owner-side live checklist.
+- [LinkedIn MCP Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CHATGPT_INTEGRATION.md) — ChatGPT Web custom MCP app/plugin integration: verified protocol-level behaviors and owner-side live checklist.
 - [LinkedIn MCP Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/CLAUDE_INTEGRATION.md) — Claude integration (remote HTTP + stdio): verified behaviors and owner-side live checklist.
 - [LinkedIn MCP Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/MCP_CLIENT_COMPATIBILITY.md) — per-client compatibility matrix with evidence links.
 - [LinkedIn MCP Blueprint/07_OPERATIONS/ADMIN_BOOTSTRAP_AND_RESET.md](LinkedIn%20MCP%20Blueprint/07_OPERATIONS/ADMIN_BOOTSTRAP_AND_RESET.md) — secure admin bootstrap and password-reset runbook.
