@@ -813,6 +813,7 @@ async function main(): Promise<void> {
           const handled = await handleMcpOAuthRoutes(req, res, {
             store: mcpOAuthStore,
             issuer: mcpOAuthIssuer,
+            dcrEnabled: config.MCP_OAUTH_DCR_ENABLED,
             accessTtlMs: config.MCP_OAUTH_ACCESS_TTL_SECONDS * 1000,
             codeTtlMs: 5 * 60_000, // RFC 6749: recommend <= 10min; 5 is tighter
             resolveSession: async (cookie) => {
