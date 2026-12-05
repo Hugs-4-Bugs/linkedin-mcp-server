@@ -6,6 +6,7 @@ umask 077
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+DEPLOY_DIR="$ROOT_DIR/deploy"
 TMP_DIR="$(mktemp -d)"
 export COMPOSE_PROJECT_NAME="lkm-backup-smoke-$RANDOM"
 export POSTGRES_PASSWORD="$(node -e "process.stdout.write(require('node:crypto').randomBytes(24).toString('base64url'))")"
@@ -20,7 +21,7 @@ export BACKUP_RETENTION_DAYS=1
 export RESTORE_DATABASE="linkedin_mcp_restore_smoke"
 export RESTORE_CONFIRM="RESTORE:$RESTORE_DATABASE"
 
-compose() { docker compose -f "$SCRIPT_DIR/docker-compose.yml" "$@"; }
+compose() { docker compose -f "$DEPLOY_DIR/docker-compose.yml" "$@"; }
 cleanup() {
   compose down --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -rf "$TMP_DIR"
