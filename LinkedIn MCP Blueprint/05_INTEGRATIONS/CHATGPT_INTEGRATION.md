@@ -1,5 +1,20 @@
 # ChatGPT MCP Integration
 
+For end-user setup across ChatGPT Web and Claude Web, see
+[`MULTI_CLIENT_ONBOARDING.md`](MULTI_CLIENT_ONBOARDING.md). This project
+connects to ChatGPT as a **custom MCP plugin/app** using the remote MCP
+endpoint; a separate legacy plugin package is not required. A custom
+Apps SDK/MCP Apps interface is optional — the tool-based plugin works
+without an embedded UI.
+
+**Account eligibility matters:** OpenAI currently documents full MCP
+access for Business and Enterprise/Edu; Pro custom MCP connections are
+limited to read/fetch. Custom MCP server setup is a ChatGPT Web workflow
+and remains subject to workspace administrator permissions. Do not
+promise LinkedIn write actions on accounts that only have read/fetch access.
+See the current [OpenAI connection guide](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt).
+
+
 Status: **connector-ready, validated end-to-end at protocol level in CI**
 (RFC 8414/9728 discovery, RFC 7591 dynamic client registration,
 authorization-code + PKCE S256, refresh rotation, bearer-token tool calls —
