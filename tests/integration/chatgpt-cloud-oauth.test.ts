@@ -313,6 +313,28 @@ describe('ChatGPT Cloud connector — full MCP OAuth 2.1 flow', () => {
     expect(error.error).toBe('unauthorized_client');
   });
 
+  it('advertises and registers offline_access for durable ChatGPT connector refresh', async () => {
+    const metadata = await fetch(`${BASE}/.well-known/oauth-authorization-server`);
+    expect(metadata.status).toBe(200);
+    const metadataBody = await metadata.json() as Record<string, unknown>;
+    expect(metadataBody.scopes_supported).toEqual(['mcp', 'offline_access']);
+
+    const response = await fetch(`${BASE}/oauth/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: BASE },
+      body: JSON.stringify({
+        client_name: 'ChatGPT durable connector',
+        redirect_uris: [REDIRECT_URI],
+        grant_types: ['authorization_code', 'refresh_token'],
+        scope: 'mcp offline_access',
+      }),
+    });
+    expect(response.status).toBe(201);
+    const registered = await response.json() as Record<string, unknown>;
+    expect(registered.scope).toBe('mcp offline_access');
+    expect(registered.grant_types).toEqual(['authorization_code', 'refresh_token']);
+  });
+
   it('DCR rejects unsupported scopes instead of silently registering them', async () => {
     const response = await fetch(`${BASE}/oauth/register`, {
       method: 'POST',
