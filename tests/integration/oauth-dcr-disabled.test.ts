@@ -38,7 +38,9 @@ describe('MCP OAuth dynamic client registration configuration', () => {
     });
     await once(child, 'spawn');
     await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('HTTP server did not become ready')), 5000);
+      const timeout = setTimeout(() => {
+        reject(new Error('HTTP server did not become ready'));
+      }, 5000);
       const onData = (data: Buffer): void => {
         if (String(data).includes('http MCP server started')) {
           clearTimeout(timeout);
