@@ -28,6 +28,8 @@ import { McpOAuthError, SqlMcpOAuthStore } from './store.js';
 const log = createLogger('auth:mcp-oauth:routes');
 
 export const MCP_SCOPE = 'mcp';
+/** Advertised scopes include the refresh-token scope expected by ChatGPT connectors. */
+export const MCP_SUPPORTED_SCOPES = [MCP_SCOPE, 'offline_access'] as const;
 
 /** PKCE S256 verifier validation (RFC 7636 §4.4.1 + §4.2). */
 const CODE_VERIFIER_RE = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -209,7 +211,7 @@ export async function handleMcpOAuthRoutes(
         grant_types_supported: ['authorization_code', 'refresh_token'],
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['client_secret_post'],
-        scopes_supported: [MCP_SCOPE],
+        scopes_supported: [...MCP_SUPPORTED_SCOPES],
       });
       return true;
     }
@@ -247,8 +249,8 @@ export async function handleMcpOAuthRoutes(
       const requestedScopes = fieldList(fields, 'scope')
         .flatMap((s) => s.split(/\s+/))
         .filter((s) => s.length > 0);
-      if (requestedScopes.some((scope) => scope !== MCP_SCOPE)) {
-        oauthError(res, 400, 'invalid_scope', 'This server supports only the mcp scope.');
+      if (requestedScopes.some((scope) => !(MCP_SUPPORTED_SCOPES as readonly string[]).includes(scope))) {
+        oauthError(res, 400, 'invalid_scope', 'This server supports only the mcp and offline_access scopes.');
         return true;
       }
       const scopes = requestedScopes.includes(MCP_SCOPE) ? requestedScopes : [MCP_SCOPE];
@@ -266,6 +268,7 @@ export async function handleMcpOAuthRoutes(
         redirect_uris: uris,
         grant_types: effectiveGrants,
         token_endpoint_auth_method: 'client_secret_post',
+        scope: scopes.join(' '),
       });
       return true;
     }
