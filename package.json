@@ -18,7 +18,8 @@
     "start:stdio": "node dist/mcp/transport/stdio-entry.js",
     "start:http": "node dist/mcp/transport/http-entry.js",
     "scan:secrets": "bash scripts/secret-scan.sh",
-    "rotate:vault-keys": "node dist/scripts/rotateVaultKeys.js"
+    "rotate:vault-keys": "node dist/scripts/rotateVaultKeys.js",
+    "test:backup-restore": "bash scripts/backup-restore-smoke.sh"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
