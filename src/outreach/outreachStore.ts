@@ -91,7 +91,7 @@ function validateProspect(input: ProspectInput): void {
     throw new OutreachError('Tenant, user and a 1..200 character company name are required.', 'invalid-input');
   }
   if (input.sourceName.trim().length < 1 || input.sourceName.length > 200 || /linkedin/i.test(input.sourceName)) {
-    throw new OutreachError('A source name (1..200 characters) is required.', 'invalid-input');
+    throw new OutreachError('Source name must be 1..200 characters and cannot identify LinkedIn as the source.', 'invalid-input');
   }
   safeHttpUrl(input.website, 'Website');
   safeHttpUrl(input.sourceUrl, 'Source URL');
