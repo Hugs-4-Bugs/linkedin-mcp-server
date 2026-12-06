@@ -70,6 +70,9 @@ describe('prospect outreach workflow', () => {
     await expect(store.upsertProspect(prospect({
       sourceName: 'LinkedIn member profile',
     }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.upsertProspect(prospect({
+      companyName: 'urn:li:person:abc123',
+    }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
     expect(await store.listProspects('tenant-a', 'user-a')).toHaveLength(0);
   });
 
