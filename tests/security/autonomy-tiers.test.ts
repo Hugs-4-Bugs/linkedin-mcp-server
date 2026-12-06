@@ -4,7 +4,7 @@
  * Enforced properties:
  *   1. EXHAUSTIVE: every tool in the REGISTERED catalog is classified
  *      (new tools cannot ship unclassified).
- *   2. Tier C/D require structural confirmation.
+ *   2. Tier C/D/E require structural confirmation.
  *   3. Tier C requires durable execution.
  *   4. Unknown/unclassified actions FAIL CLOSED.
  *   5. Payload content can NEVER change a decision (prompt-injection
