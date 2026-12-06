@@ -87,7 +87,7 @@ function domainHash(input: ProspectInput): string {
   return createHash('sha256').update(`${input.tenantId}\u0001${input.userId}\u0001${host}`).digest('hex');
 }
 function validateProspect(input: ProspectInput): void {
-  if (!input.tenantId || !input.userId || input.companyName.trim().length < 1 || input.companyName.length > 200) {
+  if (!input.tenantId || !input.userId || input.companyName.trim().length < 1 || input.companyName.length > 200 || containsLinkedInMemberReference(input.companyName)) {
     throw new OutreachError('Tenant, user and a 1..200 character company name are required.', 'invalid-input');
   }
   if (input.sourceName.trim().length < 1 || input.sourceName.length > 200 || /linkedin/i.test(input.sourceName)) {
