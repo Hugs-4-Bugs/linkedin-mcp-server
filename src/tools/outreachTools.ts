@@ -47,7 +47,7 @@ export const OUTREACH_EMPTY_INPUT = z.object({}).strict();
 
 export const OUTREACH_PROSPECT_UPSERT_SPEC = {
   name: 'linkedin_outreach_prospect_upsert', title: 'Save or refresh a researched prospect',
-  description: 'Saves a company prospect with source provenance. Deduplicates by normalized company website within the current tenant/user. This records research only; it does not contact the company.',
+  description: 'Saves a company-only prospect from an independently sourced company website with provenance. LinkedIn-owned URLs, LinkedIn member profile URLs and person URNs are rejected. Never use LinkedIn member data for sales, advertising or recruiting prospecting. This records research only; it does not contact the company.',
   inputSchema: OUTREACH_PROSPECT_UPSERT_INPUT, policy: PREPARE,
 };
 export const OUTREACH_PROSPECT_LIST_SPEC = {
@@ -57,7 +57,7 @@ export const OUTREACH_PROSPECT_LIST_SPEC = {
 };
 export const OUTREACH_PROSPECT_UPDATE_SPEC = {
   name: 'linkedin_outreach_prospect_update', title: 'Update prospect qualification and follow-up',
-  description: 'Updates qualification score, pipeline stage, notes and next follow-up time for an owned prospect.',
+  description: 'Updates qualification score, pipeline stage, notes and next follow-up time for an owned company-only prospect. LinkedIn member URLs/person URNs are rejected.',
   inputSchema: OUTREACH_PROSPECT_UPDATE_INPUT, policy: PREPARE,
 };
 export const OUTREACH_FOLLOWUPS_DUE_SPEC = {
@@ -67,7 +67,7 @@ export const OUTREACH_FOLLOWUPS_DUE_SPEC = {
 };
 export const OUTREACH_DRAFT_CREATE_SPEC = {
   name: 'linkedin_outreach_draft_create', title: 'Create a personalized outreach draft',
-  description: 'Creates a local email or LinkedIn-manual outreach draft linked to an owned prospect. Nothing is sent.',
+  description: 'Creates a local email or manual-handoff draft for an independently sourced company prospect. Do not use LinkedIn member data or profile identifiers; nothing is sent.',
   inputSchema: OUTREACH_DRAFT_CREATE_INPUT, policy: PREPARE,
 };
 export const OUTREACH_DRAFT_TRANSITION_SPEC = {
@@ -145,7 +145,7 @@ export async function outreachDraftTransitionTool(ctx: ToolContext, input: z.inf
   const s = store(ctx); if (s === undefined) return unavailable();
   try {
     const draft = await s.transitionDraft(ctx.tenant.tenantId, ctx.tenant.userId, input.draftId, input.expectedVersion, input.nextStatus, new Date(ctx.now()).toISOString());
-    return ok({ draft, note: draft.status === 'handed_off' ? 'Approved draft handed off for manual sending. No automated message was sent.' : 'Draft workflow state updated.' });
+    return ok({ draft, note: draft.status === 'handed_off' ? 'Approved company-level draft handed off for manual sending. No automated message was sent.' : 'Draft workflow state updated.' });
   } catch (err) { return handleError(err); }
 }
 export async function outreachRecordOutcomeTool(ctx: ToolContext, input: z.infer<typeof OUTREACH_OUTCOME_INPUT>): Promise<ToolResult> {
