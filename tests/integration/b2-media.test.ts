@@ -83,13 +83,29 @@ const BYTES_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/
 const BYTES = new Uint8Array(Buffer.from(BYTES_B64, 'base64'));
 
 describe('capability gating (fail-closed)', () => {
+  it('requires explicit confirmation before image asset upload', () => {
+    expect(UploadMediaInputSchema.safeParse({
+      kind: 'image',
+      mimeType: 'image/png',
+      sizeBytes: BYTES.byteLength,
+      dataBase64: BYTES_B64,
+    }).success).toBe(false);
+    expect(UploadMediaInputSchema.safeParse({
+      kind: 'image',
+      confirm: false,
+      mimeType: 'image/png',
+      sizeBytes: BYTES.byteLength,
+      dataBase64: BYTES_B64,
+    }).success).toBe(false);
+  });
+
   it('media disabled by config → both tools refuse with not-available, provider never touched', async () => {
     const media = new LinkedInMockMediaProvider();
     const c = ctx({
       config: { LINKEDIN_MEDIA_ENABLED: false } as ToolContext['config'],
       mediaProvider: media,
     });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(up.isError).toBe(true);
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('not-available');
     const pub = await publishWithMediaTool(c, { text: 'x', mediaUrn: 'urn:li:image:A1', confirm: true });
@@ -98,7 +114,7 @@ describe('capability gating (fail-closed)', () => {
 
   it('media enabled but provider absent → not-available (never guessed)', async () => {
     const c = ctx({ mediaProvider: undefined });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('not-available');
   });
 
@@ -129,7 +145,7 @@ describe('capability gating (fail-closed)', () => {
         },
       } as unknown as ToolContext['vault'],
     });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('scope-missing');
   });
 });
@@ -137,7 +153,7 @@ describe('capability gating (fail-closed)', () => {
 describe('input validation (before ANY provider interaction)', () => {
   it('unsupported mime → validation refusal', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider() });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/webp' as 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/webp' as 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('validation');
   });
 
@@ -146,11 +162,11 @@ describe('input validation (before ANY provider interaction)', () => {
     const initializeSpy = vi.spyOn(media, 'initializeMediaUpload');
     const c = ctx({ mediaProvider: media });
     const malformed = await uploadMediaTool(c, {
-      kind: 'image', mimeType: 'image/png', sizeBytes: 3, dataBase64: 'AAA!A',
+      kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: 3, dataBase64: 'AAA!A',
     });
     expect(JSON.parse(malformed.content[0]?.text ?? '{}').code).toBe('validation');
     const wrongSignature = await uploadMediaTool(c, {
-      kind: 'image', mimeType: 'image/png', sizeBytes: 5,
+      kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: 5,
       dataBase64: Buffer.from([1, 2, 3, 4, 5]).toString('base64'),
     });
     expect(JSON.parse(wrongSignature.content[0]?.text ?? '{}').code).toBe('validation');
@@ -159,13 +175,13 @@ describe('input validation (before ANY provider interaction)', () => {
 
   it('size mismatch (declared vs received) → validation refusal', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider() });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: 99, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: 99, dataBase64: BYTES_B64 });
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('validation');
   });
 
   it('oversize declared → validation refusal', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider() });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: 21 * 1024 * 1024, dataBase64: 'AAAA' });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: 21 * 1024 * 1024, dataBase64: 'AAAA' });
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('validation');
   });
 
@@ -179,7 +195,7 @@ describe('input validation (before ANY provider interaction)', () => {
 describe('upload lifecycle (mock provider state machine)', () => {
   it('happy path: initialize → transfer → AVAILABLE, returns imageUrn', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider() });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(up.isError).toBeFalsy();
     const body = up.structuredContent as { imageUrn: string; status: string };
     expect(body.imageUrn).toMatch(/^urn:li:image:/);
@@ -188,14 +204,14 @@ describe('upload lifecycle (mock provider state machine)', () => {
 
   it('definite transfer rejection → write-rejected (no URN handed out)', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider({ rejectTransfer: true }) });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(up.isError).toBe(true);
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('write-rejected');
   });
 
   it('ambiguous transfer (timeout) → ambiguous with no-blind-retry warning', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider({ timeoutTransfer: true }) });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     const body = JSON.parse(up.content[0]?.text ?? '{}');
     expect(body.code).toBe('ambiguous');
     expect(body.detail).toMatch(/Do NOT blindly retry/);
@@ -203,7 +219,7 @@ describe('upload lifecycle (mock provider state machine)', () => {
 
   it('processing failure → processing-failed, never an URN-as-success', async () => {
     const c = ctx({ mediaProvider: new LinkedInMockMediaProvider({ processingFails: true }) });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     expect(up.isError).toBe(true);
     expect(JSON.parse(up.content[0]?.text ?? '{}').code).toBe('processing-failed');
   });
@@ -251,7 +267,7 @@ describe('publish integration (confirm/budget/ledger/ambiguity)', () => {
       } as unknown as ToolContext['vault'],
     });
     const up = await uploadMediaTool(c, {
-      kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64,
+      kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64,
     });
     const imageUrn = (up.structuredContent as { imageUrn: string }).imageUrn;
     const published = await publishWithMediaTool(c, {
@@ -285,7 +301,7 @@ describe('publish integration (confirm/budget/ledger/ambiguity)', () => {
         },
       } as unknown as ToolContext['vault'],
     });
-    const up = await uploadMediaTool(c, { kind: 'image', mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
+    const up = await uploadMediaTool(c, { kind: 'image', confirm: true, mimeType: 'image/png', sizeBytes: BYTES.byteLength, dataBase64: BYTES_B64 });
     const mine = (up.structuredContent as { imageUrn: string }).imageUrn;
     const pub = await publishWithMediaTool(c, { text: 'with media', mediaUrn: mine, confirm: true });
     expect(pub.isError).toBeFalsy();
@@ -355,7 +371,7 @@ describe('bounded readiness deadline', () => {
       mediaProvider: media,
       now: () => readinessRequested ? base + 60_001 : base,
     }), {
-      kind: 'image',
+      kind: 'image', confirm: true,
       mimeType: 'image/png',
       sizeBytes: BYTES.byteLength,
       dataBase64: BYTES_B64,
@@ -372,7 +388,7 @@ describe('signed upload URL expiry enforcement', () => {
     media.transferMedia = () => Promise.resolve({ accepted: false });
     const status = vi.spyOn(media, 'getMediaStatus');
     const result = await uploadMediaTool(ctx({ mediaProvider: media }), {
-      kind: 'image',
+      kind: 'image', confirm: true,
       mimeType: 'image/png',
       sizeBytes: BYTES.byteLength,
       dataBase64: BYTES_B64,
@@ -390,7 +406,7 @@ describe('signed upload URL expiry enforcement', () => {
     });
     const transfer = vi.spyOn(media, 'transferMedia');
     const result = await uploadMediaTool(ctx({ mediaProvider: media }), {
-      kind: 'image',
+      kind: 'image', confirm: true,
       mimeType: 'image/png',
       sizeBytes: BYTES.byteLength,
       dataBase64: BYTES_B64,
