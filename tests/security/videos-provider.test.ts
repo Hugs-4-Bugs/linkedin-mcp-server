@@ -28,6 +28,7 @@ describe('LinkedIn Videos API multipart provider', () => {
     const provider = new LinkedInRealVideosProvider(fetcher);
     const result = await provider.initialize({ accessToken: 'secret', memberSub: 'member-1', sizeBytes: 100_000 });
     expect(result.videoUrn).toBe('urn:li:video:abc_123');
+    expect(result.uploadUrlsExpireAt).toBeGreaterThan(Date.now());
     expect(result.instructions).toHaveLength(1);
   });
 
