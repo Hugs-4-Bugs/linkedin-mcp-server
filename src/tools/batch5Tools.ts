@@ -19,6 +19,7 @@ import { z } from 'zod';
 import type { ToolContext } from './toolContext.js';
 import type { ToolResult } from './connectionTools.js';
 import { AnalyticsError } from '../analytics/analyticsStore.js';
+import { LINKEDIN_ANALYTICS_UNAVAILABLE_STATUS } from '../analytics/analyticsProvider.js';
 
 // ---- schemas ---- //
 
@@ -353,15 +354,15 @@ export async function messagingDraftDeleteTool(ctx: ToolContext, input: { draftI
 
 export function analyticsStatusTool(ctx: ToolContext): ToolResult {
   const hasStore = ctx.metrics !== undefined;
-  // Live API gate truth: the approved product + credentials do not exist
-  // in this deployment (docs/batch5-api-feasibility.md). Report that.
-  const liveApiAvailable = false;
+  const providerStatus = ctx.analyticsProvider?.status() ?? LINKEDIN_ANALYTICS_UNAVAILABLE_STATUS;
   return ok({
     userSuppliedMetricsAvailable: hasStore,
-    liveLinkedInAnalyticsAvailable: liveApiAvailable,
-    liveApiReason: hasStore
-      ? 'Live member/post analytics require the LinkedIn Community Management API product (permissions r_member_postAnalytics / r_member_profileAnalytics) on an approved app plus configured credentials; neither exists for this integration. Recorded metrics are user-supplied with provenance.'
-      : 'Analytics storage requires a persistent database (DATABASE_URL); this runtime is in-memory.',
+    liveLinkedInAnalyticsAvailable: providerStatus.available,
+    liveApiProvider: providerStatus.providerId,
+    liveApiReason: providerStatus.reason,
+    requiredProduct: providerStatus.requiredProduct,
+    requiredScopes: providerStatus.requiredScopes,
+    analyticsStorageReason: hasStore ? undefined : 'Analytics storage requires a persistent database (DATABASE_URL); this runtime is in-memory.',
     officialDocs: 'https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics',
     dataOriginPolicy: 'Recorded metrics are user-supplied data with provenance; aggregates are labeled calculated. LinkedIn member social-activity data may not be stored beyond 48h under the Marketing API terms, so no live API metrics are durably cached.',
   });
