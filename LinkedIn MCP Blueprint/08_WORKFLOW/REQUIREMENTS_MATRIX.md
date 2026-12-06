@@ -1,63 +1,55 @@
-# Requirements-to-Implementation Matrix (audit deliverable, step 5)
+# Requirements-to-Implementation Matrix
 
-**Audit basis:** repository state at `develop` **e110abc** (round-4 verification batch, 2026-11-28e). Every claim re-verified against actual code and tests (not READMEs). Status vocabulary per the master assignment. Round-4 audit findings (issue #34) are rows 21-22.
+**Audit baseline:** `develop` commit `6ee1e1443b6f28a5bd9c6220a7bfbf292b2d9375` (2026-12-05).
+**CI evidence:** [GitHub Actions run #457](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47561966111) — 73 test files / 772 tests passed; typecheck, lint, build, shell syntax, Compose validation, encrypted PostgreSQL backup/restore, npm audit and secret scan passed.
+**Status vocabulary:** `IMPLEMENTED + CI VERIFIED` means repository tests passed; it does not mean live third-party acceptance.
 
-| # | Requirement | Source documentation | Implementation location | Status | Test coverage | Security implications | API/Infra dependency | Remaining gap | Priority |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | MCP server skeleton, stdio + Streamable HTTP | MCP_PROTOCOL_DESIGN.md | src/mcp/transport/stdio-entry.ts, http-entry.ts | IMPLEMENTED AND VERIFIED | stdio-e2e, http-e2e, client-compat-chatgpt/claude | body caps, headers, timeouts | none | none | — |
-| 2 | OAuth 3LO connection lifecycle, vault, CSRF states | AUTHENTICATION_ARCHITECTURE.md | src/auth/linkedin/* | IMPLEMENTED AND VERIFIED | oauth-flow-e2e, oauth-hygiene | AES-GCM vault, state CSRF | LinkedIn app approval (live creds) | live LinkedIn validation is owner-side | external |
-| 3 | Profile + scope transparency (get_my_profile, granted scopes) | PRODUCT_REQUIREMENTS.md | src/tools/profileTools.ts | IMPLEMENTED AND VERIFIED | profile-flow-e2e, userinfo-and-scopes | strict allowlist, 401/timeout | OIDC userinfo endpoint | live validation owner-side | external |
-| 4 | Publishing with write safety (confirm gate, duplicate window, daily budget, no auto-retry) | FEATURE_SCOPE.md, ADR-015/016/017 | src/tools/publishTools.ts | IMPLEMENTED AND VERIFIED | publish-flow-e2e, publish-security | fingerprint dedupe, idempotency ledger | LinkedIn Posts API + w_member_social | live publishing blocked on owner LinkedIn credentials | external |
-| 5 | Persistence, migrations, tenant isolation | STORAGE_DESIGN.md | src/storage/* | IMPLEMENTED AND VERIFIED | db-persistence, pg-integration (20), pg-billing-integration (10) | tenant_id on every table/query | Postgres in production | none | — |
-| 6 | Retention sweeps + data privacy | DATA_PRIVACY.md | src/storage/retention.ts | IMPLEMENTED AND VERIFIED | retention (9 tests) | TTL per class; webhook_events deliberately retained | none | none | — |
-| 7 | Billing: provider abstraction, webhook HMAC, replay dedupe, transactional state machine | BILLING_ARCHITECTURE.md (restored this session) | src/billing/* | IMPLEMENTED AND VERIFIED | billing-webhook-e2e (13), billing-security | raw-body HMAC, fail-closed gates | Razorpay TEST mode | live mode + real charges = owner decision | external |
-| 8 | Billing API + console UI (summary/checkout/cancel; Billing tab) | BILLING_ARCHITECTURE.md | src/mcp/transport/billingApi.ts, adminPage.ts | IMPLEMENTED AND VERIFIED | billing-api-e2e (13), billing-ui (12) | session tenant identity, CSRF, XSS-safe rendering | none | payment history/invoices: provider contract supplies none — not fabricated | external |
-| 9 | Entitlements + atomic quotas (concurrency-safe) | BILLING_ARCHITECTURE.md | src/billing/billingStore.ts | IMPLEMENTED AND VERIFIED | pg-billing-integration incl. concurrency | insert-claim, FOR UPDATE | Postgres for hosted | none | — |
-| 10 | Observability: /healthz, /ready, /metrics, bounded metrics | OPERATIONS_RUNBOOK.md (restored this session) | src/observability/metrics.ts, http-entry.ts | IMPLEMENTED AND VERIFIED | ops-metrics-ready (15) + this session's audit fix | no tenant labels, secrets-free | none | none | — |
-| 11 | **Durable post scheduling** (steps 12/16: survive restart, no client session, idempotent, bounded retry, cancel) | master assignment steps 12/16; SCALABILITY.md Phase 2 (durable queue) | src/scheduling/*, tools/scheduleTools.ts, migration m3 | **IMPLEMENTED AND VERIFIED (this session)** | scheduling.test.ts (12) + workspace crash smoke (11/11) | claim-idempotency, tenant scoping, confirm gates, content validation at schedule time | DATABASE_URL (persistence) | timezone-explicit scheduling: stored as ISO UTC; callers convert | low |
-| 12 | **Autonomy tiers A–D with confirmation gates** (step 14) | master assignment step 14 | src/policy/autonomyTiers.ts | **IMPLEMENTED AND VERIFIED (this session)** | autonomy-tiers.test.ts (9) | fail-closed on unclassified actions; payload-independent decisions (injection defense) | none | Tier D has no tools (LinkedIn API reality, see #16) | — |
-| 13 | Postgres statement_timeout actually applying outside transactions | (defect found this session, step 21) | src/storage/postgresExecutor.ts | **DEFECT → FIXED (this session)** | pg-integration timeout regression (2) | wedged queries can no longer hold pool checkouts | none | none | — |
-| 14 | METERED_TOOLS parity with registered catalog | (defect found this session) | src/observability/metrics.ts | **DEFECT → FIXED (this session)** | parity test in ops-metrics-ready | observability accuracy | none | none | — |
-| 15 | Docs cited but missing (BILLING_ARCHITECTURE.md, OPERATIONS_RUNBOOK.md) | README.md references | LinkedIn MCP Blueprint/02_ARCHITECTURE + 08_WORKFLOW | **DEFECT → FIXED (this session)** | — | dangling references mislead operators | none | none | — |
-| 16 | Job search/application tools | master assignment step 11 vision | **PARTIALLY DELIVERED (Run 2 #42)**: LinkedIn job SEARCH remains blocked (Talent APIs); user-owned job TRACKING + research + application PREP fully implemented (12 tools, m6 store) | — | `b4-jobs-research.test.ts` (24), `run2-wiring-e2e.test.ts` (7), `pg-run2-integration.test.ts` (8) | capability catalog reports job-search not-implemented + job-tracking available; NO auto-submission exists | LinkedIn Talent/partner APIs require approval the project does not hold | job tracking + prep only | external (search) |
-| 17 | Messaging/inbox/outreach tools | master assignment step 13 vision | **TRUTHFULLY GATED (Run 2 #43)**: no sending/inbox tools (none exist — the seam cannot fake a send); local message DRAFTS + truthful status gates implemented | — | `b5-messaging-analytics.test.ts` (14), `run2-wiring-e2e.test.ts` | docs/batch5-api-feasibility.md records the official evidence (no requestable messaging product) | no self-serve LinkedIn messaging API; outreach prospecting is a prohibited use case under Marketing API terms | drafts + gates only | external |
-| 18 | Analytics tools | master assignment step 6.24 vision (P3) | NOT IMPLEMENTED (blueprint "Later" tier) | — | — | — | LinkedIn analytics endpoints require organization/admin APIs | P3 expansion | low |
-| 19 | Notifications, recurring task templates beyond post scheduling | master assignment steps 6.28/6.25 vision | NOT IMPLEMENTED (P3) | — | — | — | no delivery channel infra yet | P3 | low |
-| 20 | AI client compatibility (ChatGPT, Claude) | MCP_PROTOCOL_DESIGN.md | client-compat-chatgpt.test.ts, client-compat-claude.test.ts | IMPLEMENTED AND VERIFIED | 2 suites against real server | per-client header/quirk handling | none | live-client validation is owner-side | external |
+| # | Requirement | Implementation | Automated evidence | Status / remaining gap |
+|---:|---|---|---|---|
+| 1 | MCP stdio transport | `src/mcp/transport/stdio-entry.ts` | `stdio-e2e`, stdout purity | IMPLEMENTED + CI VERIFIED |
+| 2 | Remote Streamable HTTP transport | `src/mcp/transport/http-entry.ts` | `http-e2e`, remote security | IMPLEMENTED + CI VERIFIED; public HTTPS is external |
+| 3 | Shared tool catalog and policy | `src/mcp/serverFactory.ts`, `src/policy/*` | server factory, autonomy, capabilities | IMPLEMENTED + CI VERIFIED |
+| 4 | MCP OAuth 2.1, DCR, PKCE, refresh rotation and revocation | `src/auth/mcpOAuth/*` | OAuth flow, client compatibility, DCR enabled/disabled | IMPLEMENTED + CI VERIFIED; real client account acceptance external |
+| 5 | LinkedIn OAuth connection and state | `src/auth/linkedin/connectionService.ts`, `stateStore.ts`, `sqlStateStore.ts` | OAuth flow, state replay/tenant and token-vault tests | IMPLEMENTED + CI VERIFIED; live LinkedIn app acceptance external |
+| 6 | Encrypted LinkedIn token persistence and key rotation | `tokenVault.ts`, `sqlTokenVault.ts`, `rotateVaultKeys.ts` | vault keyring, persistence and rotation tests | IMPLEMENTED + CI VERIFIED; production key custody/restore rotation external |
+| 7 | Member profile and scope transparency | `src/tools/profileTools.ts`, `userinfoSchema.ts` | profile flow and userinfo/scope tests | IMPLEMENTED + CI VERIFIED; real LinkedIn account validation external |
+| 8 | Safe text publishing | `src/tools/publishTools.ts`, `realProvider.ts`, `postOperationStore.ts` | publish flow/security tests | IMPLEMENTED + CI VERIFIED; live write requires owner approval |
+| 9 | Image upload and post | `mediaProvider.ts`, `realMediaProvider.ts`, `mediaTools.ts` | media and publishing security tests | IMPLEMENTED + CI VERIFIED; fail-closed app entitlement gate |
+| 10 | Video multipart upload and post | `realVideosProvider.ts`, `videoTools.ts` | `videos-provider`, publish tests | IMPLEMENTED + CI VERIFIED; disabled unless feature gate and LinkedIn entitlement are present |
+| 11 | Document upload and post | `realDocumentsProvider.ts`, `documentTools.ts` | `documents-provider`, document post tests | IMPLEMENTED + CI VERIFIED; disabled unless feature gate and LinkedIn entitlement are present |
+| 12 | Persistent drafts | `src/drafts/*`, `src/tools/draftTools.ts` | `b1-drafts`, persistence/security tests | IMPLEMENTED + CI VERIFIED |
+| 13 | Durable scheduling and cancellation | `src/scheduling/*`, `src/tools/scheduleTools.ts` | scheduling, B3 durability, PostgreSQL suites | IMPLEMENTED + CI VERIFIED; real deployment topology acceptance external |
+| 14 | Scheduler leases, fencing and ambiguous outcomes | `scheduledPostStore.ts`, `postScheduler.ts` | claim race, timeout, recovery and fencing tests | IMPLEMENTED + CI VERIFIED; continue final adversarial audit |
+| 15 | Research adapters and SSRF defense | `src/research/*`, `src/tools/researchTools.ts` | research SSRF/TLS/resolver tests | IMPLEMENTED + CI VERIFIED; adapters disabled by default |
+| 16 | User-owned job tracking and application preparation | `src/jobs/*`, `src/tools/jobTools.ts` | B4 jobs/research and PostgreSQL tests | IMPLEMENTED + CI VERIFIED; LinkedIn Talent search/submit not claimed |
+| 17 | Prospect workflow and manual handoff | `src/outreach/*`, `src/tools/outreachTools.ts` | outreach workflow and tenant tests | IMPLEMENTED + CI VERIFIED; no scraping or LinkedIn message sending |
+| 18 | Messaging drafts and capability truth | `src/messaging/*`, `src/tools/batch5Tools.ts` | B5 messaging/analytics tests | IMPLEMENTED + CI VERIFIED; ordinary member inbox/send unavailable to this integration |
+| 19 | Analytics import, provenance and calculated reports | `src/analytics/analyticsStore.ts`, `batch5Tools.ts` | B5 analytics and PostgreSQL retention tests | IMPLEMENTED + CI VERIFIED; live provider remains disabled pending approved access |
+| 20 | User sessions, CSRF, Origin and tenant identity | `src/auth/users/*`, `requestTenant.ts`, `http-entry.ts` | remote security E2E, OAuth hygiene | IMPLEMENTED + CI VERIFIED; complete focused issue #63 review |
+| 21 | Operator password reset and credential revocation | `resetAdminPassword.ts`, `userAuthStore.ts` | userAuthStore operator-reset tests | IMPLEMENTED + CI VERIFIED; operator environment handling is deployment responsibility |
+| 22 | Retention and account erasure | `src/storage/retention.ts`, stores and migrations | retention lifecycle and PostgreSQL retention tests | IMPLEMENTED + CI VERIFIED; verify deployed retention schedule and external copies |
+| 23 | Billing and entitlement gates | `src/billing/*`, `billingApi.ts` | billing API/webhook/security suites | IMPLEMENTED + CI VERIFIED; live payments disabled/test-mode only |
+| 24 | Health, readiness, metrics and audit | `src/observability/*`, `http-entry.ts` | ops metrics/readiness tests | IMPLEMENTED + CI VERIFIED |
+| 25 | Encrypted PostgreSQL backup/restore | `deploy/backup-postgres.sh`, `restore-postgres.sh`, `scripts/backup-restore-smoke.sh` | CI executes ephemeral PostgreSQL encrypted round-trip and non-empty-target refusal | IMPLEMENTED + CI VERIFIED; actual staging restore/key rotation external |
+| 26 | Threat model and security evidence | `03_SECURITY/THREAT_MODEL.md`, `tests/security/threat-model.test.ts` | threat-model regression and security suites | M7 evidence being integrated on code-closure branch; independent penetration/legal review external |
+| 27 | ChatGPT Web and Claude Web remote onboarding | `LinkedIn MCP Blueprint/05_INTEGRATIONS/*` | client compatibility and OAuth protocol suites | Documentation/protocol implemented; real account acceptance external |
+| 28 | Release packaging and governance | `RELEASE_CHECKLIST.md`, license/NOTICE and CI | release checklist/security tests | PREPARED, not released; owner approval, signed tag and artifacts remain |
 
-## Documentation inconsistencies found and resolved
+## Capability truth and external constraints
 
-1. README cited `02_ARCHITECTURE/BILLING_ARCHITECTURE.md` + `08_WORKFLOW/OPERATIONS_RUNBOOK.md` — **files did not exist** (lost in the baseline replacement commit). Restored this session with content matching the actual implementation.
-2. Roadmap reconciliation (M6-era) says M9/M10 = future; they are implemented (CHANGELOG 0.10.0). Roadmap history preserved as history; CHANGELOG is authoritative for status.
-3. TECHNICAL_DEVISION's suggested `jobs/` module never existed — now superseded by the implemented `src/scheduling/` (durable queue, Phase-2 item) — no dead doc reference remains.
+- LinkedIn member inbox/messages and arbitrary member-to-member outreach are not implemented; do not add unofficial endpoints, scraping, browser automation or policy bypass.
+- Talent API job search/application submission is not claimed.
+- Analytics imports are implemented; live LinkedIn analytics require the appropriate approved Community Management product/scopes and must remain gated until verified.
+- Image/video/document publishing is feature-gated and requires the app's actual LinkedIn product entitlement and scopes.
+- ChatGPT/Claude protocol tests are not proof of real web-client authorization.
+- CI PostgreSQL integration and encrypted recovery smoke tests are not proof of a live managed database, public DNS/TLS, or production secret-manager configuration.
 
-## Test inventory (round-4 final state)
+## Remaining repository-side closure
 
-**435 tests across 39 files** (round-3 close: 428/37; +5 PR7 acceptance, +2 lint governance). All green on Node 24 clean build; PG suites on real embedded PostgreSQL; typecheck/lint/build/audit/secret-scan clean; CI `verify` check green on remote for e110abc (verified via GitHub API, not local claims).
+- Complete and evidence the focused OAuth/session/password-reset review (#63).
+- Complete final adversarial acceptance of Batch 1–3 (#39–#41/#44), including scheduler recovery, cancellation races, stale worker fencing, drafts pagination/versioning and media upload failure semantics.
+- Reconcile all Phase 3 issue acceptance criteria (#52–#60, #65–#76) with exact tests and capability gates.
+- Reconcile security threat model and all operator/deployment docs to the exact final SHA.
+- Require green GitHub Actions on the exact PR head before merging into `develop`.
 
-### Round-4 additions (issue #34) — all fixed in PR7 (15ceaf4, merged e110abc)
-| # | Requirement/finding | Source | Implementation | Status | Test evidence |
-|---|---|---|---|---|---|
-| 21 | Execution watchdog actually enforced in production wiring | round-4 audit F1 (P1) | postScheduler.ts constructor materializes 60s default | FIXED + VERIFIED | pr7-remediation.test.ts (F1) |
-| 22 | Crash-orphaned in-flight publish ledger rows recovered at boot | round-4 audit F2 (P2) | sqlPublishStores.recoverInFlight + buildPersistentRuntime wiring | FIXED + VERIFIED | pr7-remediation.test.ts (F2) |
-| 23 | Per-tenant LinkedIn-call budget enforced (was dead code) | round-4 audit F3 (P2) | profileTools.ts callBudget.take() refusal path | FIXED + VERIFIED | pr7-remediation.test.ts (F3: exhausted → rate-limited, provider never called) |
-| 24 | Session-cookie write path honors SESSION_COOKIE_NAME | round-4 audit F4 (P3) | http-entry.ts set-cookie templates | FIXED + VERIFIED | pr7-remediation.test.ts (F4: source contract + no hardcoded literals) |
-| 25 | Duplicate fingerprint NFC+whitespace normalization | round-4 audit F5 (P3) | postOperationStore.fingerprintPostText | FIXED + VERIFIED | pr7-remediation.test.ts (F5: variants collide; distinct words differ) |
-| 26 | Lint gate workspace/CI equivalence | round-4 audit (P3 governance) | package.json lint script pinned roots | FIXED + VERIFIED | lint-scope.test.ts (2, incl. running the exact CI command) |
-
-## Key external blockers (not code defects)
-
-- **Live LinkedIn validation** (OAuth app, userinfo, real publishing) — requires owner-created LinkedIn app + credentials. Everything is contract-tested against the mock provider and schema-validated against the official API shape.
-- **Razorpay live mode** — billing is TEST-mode by design; live keys are an owner deployment secret.
-- **Tier D capabilities** (job applications, consequential third-party messaging) — no supported LinkedIn APIs; documented, not faked.
-
-
-### Run 2 closure (2026-11-29, issues #42/#43 remediation) — all FIXED + VERIFIED
-| # | Requirement/finding | Source | Implementation | Status | Test evidence |
-|---|---|---|---|---|---|
-| R2-1 | toolContext() failed to pass jobs/research/messaging/messagingDrafts/metrics → all 22 Run 2 tools reported not-available in real persistent deployments while store tests stayed green | Run 2 closure audit | serverFactory.toolContext passes all five fields through | FIXED + VERIFIED | run2-wiring-e2e.test.ts (7/7 through the REAL MCP dispatch path on buildPersistentRuntime) |
-| R2-2 | researchConfigFromEnv rejected the parsed AppConfig boolean (string-only 'true' comparison) → RESEARCH_ENABLED=true never took effect in deployments | Run 2 closure audit | parser accepts booleans and env strings, fail-closed otherwise | FIXED + VERIFIED | run2-wiring-e2e.test.ts (adapter reports enabled from parsed config) |
-| R2-3 | Capability catalog predated Run 2: job-search/messaging-outreach/analytics rows stale and misleading | Run 2 closure audit (#39/#44 truthful-catalog requirement) | catalog entries for job-tracking, external-research, messaging-outreach (drafts only), linkedin-member-analytics (not-implemented), user-supplied-analytics | FIXED + VERIFIED | b1-drafts.test.ts catalog describe incl. full-deployment wiring case (21/21) |
-| R2-4 | messaging_drafts + analytics_metrics had NO retention semantics despite privacy-doc claims | Run 2 closure audit (#43 privacy) | RetentionSweeper classes + MESSAGING_DRAFT_RETENTION_DAYS / METRIC_RETENTION_DAYS env knobs, wired in buildPersistentRuntime | FIXED + VERIFIED | b5 (retention sweep test) + pg-run2-integration.test.ts (sweep on real PG) |
-| R2-5 | Job-store keyset cursors + timestamps were dialect-brittle (PG timestamptz representation broke cursor round-trips; SQLite-only testing masked it) | Run 2 closure audit (#44 SQLite/PG parity gate) | rowToJob normalizes created/updated to strict ISO on both dialects; follow_up_at preserved as stored | FIXED + VERIFIED | pg-run2-integration.test.ts (8/8 on real PostgreSQL) incl. cursor pagination + cross-owner cursor refusal |
-| R2-6 | Batch-5 restart test relied on a shared 'closed' flag for teardown (brittle ordering coupling) | user-reported durability issue | executor lifecycle scoped inside the test; isolated describe + file | FIXED + VERIFIED | b5-messaging-analytics.test.ts 14/14 with no double-close and no shared mutable state |
+Do not close issues from this matrix. Owner/PM acceptance controls issue closure.
