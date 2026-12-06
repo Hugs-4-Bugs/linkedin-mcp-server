@@ -14,6 +14,7 @@ export const VIDEO_READINESS_MAX_POLLS = 20;
 export const VIDEO_URN_PATTERN = /^urn:li:video:[A-Za-z0-9_-]+$/;
 
 export const VideoUploadInputSchema = z.object({
+  confirm: z.literal(true),
   mimeType: z.literal('video/mp4'),
   sizeBytes: z.number().int().min(VIDEO_MIN_BYTES).max(VIDEO_MAX_BYTES),
   dataBase64: z.string().min(4).max(Math.ceil(VIDEO_MAX_BYTES * 4 / 3) + 8),
