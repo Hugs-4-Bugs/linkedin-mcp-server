@@ -28,7 +28,7 @@ import { guardedFetchText, type PinnedConnection } from './researchFetcher.js';
 
 /** LinkedIn-owned domains are never research-fetch targets, even if an operator adds them to the allowlist. */
 export function isLinkedInOwnedHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/\.$/, '');
+  const host = hostname.toLowerCase().replace(/^\*?\./, '').replace(/\.$/, '');
   return ['linkedin.com', 'licdn.com', 'lnkd.in'].some((domain) => host === domain || host.endsWith(`.${domain}`));
 }
 
