@@ -115,7 +115,9 @@ export type ProviderErrorCode =
   | 'http-status'
   | 'timeout'
   /** Write refused by the provider before/at submission (4xx). */
-  | 'write-rejected';
+  | 'write-rejected'
+  /** Provider-issued signed upload URL expired before its transfer began. */
+  | 'upload-expired';
 
 export class ProviderError extends Error {
   constructor(
