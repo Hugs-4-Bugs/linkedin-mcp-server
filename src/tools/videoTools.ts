@@ -83,7 +83,8 @@ export async function uploadVideoTool(ctx: ToolContext, input: z.infer<typeof Vi
   } catch { return fail('Invalid base64 video payload.', 'validation'); }
   try {
     const init = await provider.initialize({ accessToken: tokens.accessToken, memberSub: tokens.memberSub, sizeBytes: data.length });
-    const uploadedPartIds = await provider.uploadParts({ instructions: init.instructions, data: new Uint8Array(data) });
+    if (init.uploadUrlsExpireAt <= ctx.now()) return fail('LinkedIn video upload URLs expired before transfer; request a new upload.', 'upload-expired');
+    const uploadedPartIds = await provider.uploadParts({ instructions: init.instructions, data: new Uint8Array(data), uploadUrlsExpireAt: init.uploadUrlsExpireAt });
     await provider.finalize({ accessToken: tokens.accessToken, videoUrn: init.videoUrn, uploadToken: init.uploadToken, uploadedPartIds });
     const readiness = await waitForReady(provider, tokens.accessToken, init.videoUrn);
     if (readiness.status !== 'AVAILABLE') return fail(`LinkedIn video is not ready (status: ${readiness.status}).`, readiness.timedOut ? 'readiness-timeout' : 'video-not-ready');
