@@ -47,7 +47,8 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
     const uploadUrlExpiresAt = body.value?.uploadUrlExpiresAt;
     if (typeof uploadUrl !== 'string' || uploadUrl.length > 8192 || !validateUploadUrl(uploadUrl).allowed) throw new ProviderError('invalid-response', 'documents upload URL rejected by policy');
     if (typeof documentUrn !== 'string' || documentUrn.length > 256 || !DOCUMENT_URN_PATTERN.test(documentUrn)) throw new ProviderError('invalid-response', 'documents URN failed validation');
-    if (typeof uploadUrlExpiresAt !== 'number' || !Number.isSafeInteger(uploadUrlExpiresAt) || uploadUrlExpiresAt <= this.now()) throw new ProviderError('upload-expired', 'documents upload URL is missing or already expired');
+    if (typeof uploadUrlExpiresAt !== 'number' || !Number.isSafeInteger(uploadUrlExpiresAt)) throw new ProviderError('invalid-response', 'documents initializeUpload omitted a valid upload URL expiry');
+    if (uploadUrlExpiresAt <= this.now()) throw new ProviderError('upload-expired', 'documents upload URL is already expired');
     return { uploadUrl, documentUrn, uploadUrlExpiresAt };
   }
 
