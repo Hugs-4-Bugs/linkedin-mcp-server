@@ -3,10 +3,11 @@
 ## [Unreleased — 2026-12-06] — security evidence and upload ambiguity hardening
 
 ### Added
-- Add an evidence-backed threat model covering assets, trust boundaries, 16 threat classes, controls, regression evidence and deployment-only residual checks.
+- Add an evidence-backed threat model covering assets, trust boundaries, 17 threat classes, controls, regression evidence and deployment-only residual checks.
 - Enforce the threat-model matrix in a regression test and correct the test's threat identifiers to match the matrix.
 - Replace obsolete blueprint-only project-state documents with the current implementation inventory, phase status, requirements matrix and repository-side closure gates.
 - Add regression coverage for ambiguous 5xx responses during document/video upload initialization.
+- Enforce provider-issued document/video upload URL expiry metadata and stop transfers when signed URLs expire; never expose the signed URLs to clients.
 
 ### Fixed
 - Classify document/video upload initialization server errors as ambiguous outcomes, with explicit no-blind-retry semantics; remove unreachable document-provider status handling.
