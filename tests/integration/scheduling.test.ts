@@ -87,6 +87,23 @@ describe('durable scheduling store', () => {
     expect(rows[0]?.lastError).toContain('interrupted');
   });
 
+  it('retry backoff uses the scheduler-injected clock, not wall-clock time', async () => {
+    const injectedNow = Date.now() + 120_000;
+    const retryStore = new SqlScheduledPostStore(exec, { maxAttempts: 3, retryBackoffMs: 5_000 });
+    const row = await retryStore.insert({
+      tenantId: 'clock-tenant',
+      postText: 'deterministic retry clock',
+      runAtMs: Date.now() - 1_000,
+    });
+    const claim = await retryStore.claimDue(Date.now(), 'clock-tenant');
+    if (!claim.post) throw new Error('expected claim');
+    expect(await retryStore.beginPublication(row.id, claim.post.leaseGeneration)).toBe(true);
+    await retryStore.markFailed(row.id, 'temporary infrastructure failure', true, injectedNow, claim.post.leaseGeneration);
+    const stored = await retryStore.list('clock-tenant');
+    expect(stored[0]?.status).toBe('scheduled');
+    expect(stored[0]?.runAt).toBe(new Date(injectedNow + 5_000).toISOString());
+  });
+
   it('bounded retries: a row gets maxAttempts REAL executions; recovery path fails rows already at budget (issue #29 off-by-one fix)', async () => {
     const row = await store.insert({ tenantId: 't4', postText: 'exhaust', runAtMs: Date.now() - 1_000 });
     // attempts = 2, maxAttempts = 3: the claim MUST hand the row to a
