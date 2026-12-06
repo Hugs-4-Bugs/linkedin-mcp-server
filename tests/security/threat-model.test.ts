@@ -53,9 +53,9 @@ function ctxFor(tenant: TenantContext): ToolContext {
 }
 
 describe('M7: threat model evidence is maintained', () => {
-  it('documents all 16 threat classes, controls, evidence and deployment residuals', () => {
+  it('documents all 17 threat classes, controls, evidence and deployment residuals', () => {
     const model = readFileSync(new URL('../../03_SECURITY/THREAT_MODEL.md', import.meta.url), 'utf8');
-    for (let i = 1; i <= 16; i += 1) {
+    for (let i = 1; i <= 17; i += 1) {
       expect(model).toContain(`T${String(i)} |`);
     }
     expect(model).toContain('## Trust boundaries');
