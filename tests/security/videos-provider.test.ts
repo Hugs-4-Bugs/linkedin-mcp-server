@@ -3,6 +3,14 @@ import { LinkedInRealVideosProvider } from '../../src/auth/linkedin/realVideosPr
 import { LinkedInRealProvider } from '../../src/auth/linkedin/realProvider.js';
 
 describe('LinkedIn Videos API multipart provider', () => {
+  it('classifies initializeUpload 5xx as ambiguous and does not retry', async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 503 })));
+    const provider = new LinkedInRealVideosProvider(fetcher);
+    await expect(provider.initialize({ accessToken: 'secret', memberSub: 'member-1', sizeBytes: 100_000 }))
+      .rejects.toMatchObject({ code: 'http-status', status: 503 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('derives the member owner and validates multipart upload instructions', async () => {
     const fetcher = vi.fn((_url: string | URL, init: RequestInit) => {
       const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { initializeUploadRequest?: { owner?: string; fileSizeBytes?: number } };
