@@ -22,13 +22,17 @@
  *          is forced to declare it and to require per-action human
  *          confirmation + narrowly-configured authorization.
  *
+ * Tier E — CONFIRMED SELF-ACCOUNT WRITE: immediate external asset mutations
+ *          such as image/video/document uploads. Requires per-action
+ *          confirmation but does not use the scheduled-post durable queue.
+ *
  * External content (posts, messages, job descriptions, profiles) can
  * NEVER relax a tier: classify() takes only the action class + flags,
  * never payload text. Tiers are properties of the ACTION, not of the
  * data flowing through it — the defense against prompt injection at
  * the policy layer.
  */
-export type AutonomyTier = 'A' | 'B' | 'C' | 'D';
+export type AutonomyTier = 'A' | 'B' | 'C' | 'D' | 'E';
 
 export interface TierPolicy {
   readonly tier: AutonomyTier;
@@ -64,6 +68,11 @@ export const TIERS: Readonly<Record<AutonomyTier, TierPolicy>> = {
     requiresConfirmation: true, sideEffects: 'third-party',
     durableExecutionRequired: false, perActionConfirmation: true,
   },
+  E: {
+    tier: 'E', label: 'confirmed-self-account-write',
+    requiresConfirmation: true, sideEffects: 'self-account',
+    durableExecutionRequired: false, perActionConfirmation: true,
+  },
 };
 
 /** The tool-catalog tier assignment. One place, exhaustive, test-enforced
@@ -90,11 +99,11 @@ export const TOOL_TIERS: Readonly<Record<string, AutonomyTier>> = {
   // Batch 2 (issue #40): media upload is a write to the account's asset
   // library (tier B); media PUBLISHING is publishing (tier C, same as
   // text publish).
-  linkedin_upload_media: 'B',
+  linkedin_upload_media: 'E',
   linkedin_publish_post_with_media: 'C',
-  linkedin_upload_document: 'B',
+  linkedin_upload_document: 'E',
   linkedin_publish_post_with_document: 'C',
-  linkedin_upload_video: 'B',
+  linkedin_upload_video: 'E',
   linkedin_publish_post_with_video: 'C',
   linkedin_preview_post: 'B',
   linkedin_publish_post: 'C',
