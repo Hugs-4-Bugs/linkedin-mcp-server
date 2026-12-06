@@ -1,11 +1,6 @@
-name: Publish documentation portal
+name: Publish documentation portal (manual only)
 
 on:
-  push:
-    branches: [develop]
-    paths:
-      - "docs/**"
-      - ".github/workflows/docs-pages.yml"
   workflow_dispatch:
 
 permissions:
