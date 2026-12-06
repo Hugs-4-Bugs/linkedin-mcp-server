@@ -22,7 +22,7 @@
  * integration suite (research-tls.test.ts) which runs the real
  * pinnedFetchText against local https servers.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { classifyIp, resolveValidatedTarget } from '../../src/research/dnsGuard.js';
 import { guardedFetchText, type PinnedConnection, verdictForUrl } from '../../src/research/researchFetcher.js';
 import { PublicWebAdapter, researchConfigFromEnv } from '../../src/research/adapters.js';
