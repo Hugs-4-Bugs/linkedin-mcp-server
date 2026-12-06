@@ -40,7 +40,7 @@ async function row(id: string): Promise<Record<string, unknown> | undefined> {
     sql: 'SELECT status, attempts, lease_generation, post_urn, last_error FROM scheduled_posts WHERE id = $1',
     params: [id],
   });
-  return rows?.[0] as Record<string, unknown> | undefined;
+  return rows?.[0];
 }
 
 describe('scheduler multi-instance correctness on PostgreSQL', () => {
