@@ -71,11 +71,12 @@ export class LinkedInAnalyticsUnavailableProvider implements LinkedInAnalyticsPr
     return LINKEDIN_ANALYTICS_UNAVAILABLE_STATUS;
   }
 
-  async fetchMetrics(_input: LinkedInAnalyticsQuery): Promise<readonly LinkedInAnalyticsMetric[]> {
-    throw new LinkedInAnalyticsProviderError(
+  fetchMetrics(input: LinkedInAnalyticsQuery): Promise<readonly LinkedInAnalyticsMetric[]> {
+    void input;
+    return Promise.reject(new LinkedInAnalyticsProviderError(
       LINKEDIN_ANALYTICS_UNAVAILABLE_STATUS.reason,
       'not-available',
-    );
+    ));
   }
 }
 
