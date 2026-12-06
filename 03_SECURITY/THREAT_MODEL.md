@@ -46,6 +46,7 @@ Retrieved LinkedIn, research and user-supplied text is untrusted data. It is nev
 | T15 | Dependency compromise, leaked secrets or unsafe release artifact | Lockfile, npm audit, secret scan, CI verification, license census, release checklist and immutable tag provenance | `.github/workflows/ci.yml`, `scripts/secret-scan.sh`, `tests/security/release-checklist.test.ts` | CI does not replace maintainer review, dependency provenance review or signed release-tag custody |
 | T16 | Insecure deployment or exposed administration/database | Production fail-fast config; PostgreSQL; vault key; HTTPS reverse proxy; least-privilege DB role; readiness/preflight and encrypted backups | `src/config/config.ts`, `deploy/`, deployment verifier and runbooks | Live DNS/TLS, firewall, secret manager, database ACLs, backup restore and alerting must be verified by the operator |
 | T17 | Signed media upload URL expiry, replay or leakage | Require provider-issued expiry metadata; validate HTTPS upload-host allowlist; check expiry before each transfer; never accept caller URLs, return signed URLs or log them | `src/auth/linkedin/mediaProvider.ts`, `realDocumentsProvider.ts`, `realVideosProvider.ts`, `tests/security/documents-provider.test.ts`, `tests/security/videos-provider.test.ts` | Keep host clock synchronized; verify current provider URL expiry semantics in owner-authorized LinkedIn staging tests |
+| T18 | LinkedIn member data misused for sales/recruiting prospecting | Never fetch LinkedIn pages; block LinkedIn-owned research origins; reject LinkedIn-owned prospect source URLs, person URNs and profile URLs in prospect records/notes/drafts; permit only independent company-level provenance | `src/research/adapters.ts`, `src/outreach/outreachStore.ts`, `tests/security/research-ssrf.test.ts`, `tests/integration/outreach-workflow.test.ts` | The application cannot infer every source of manually copied text; user/operator must attest independent company-only provenance and complete legal/policy review |
 
 ### OAuth principal binding
 
@@ -54,6 +55,7 @@ LinkedIn OAuth state is bound to the authenticated user/tenant principal, not a 
 ## Security invariants
 
 - No LinkedIn scraping, browser-cookie authentication to LinkedIn, unofficial endpoints or access-control bypass.
+- LinkedIn member/profile data must never be used for sales, advertising or recruiting prospecting; company-level prospect research must use independent non-LinkedIn sources only.
 - Caller-supplied tenant IDs, member URNs, signed upload URLs and arbitrary redirect targets are not trusted.
 - No third-party message, invitation, post or deletion is sent without the corresponding supported API, policy gate and required user confirmation.
 - Missing product access, scopes, provider credentials or configuration must fail closed and be reported truthfully.
