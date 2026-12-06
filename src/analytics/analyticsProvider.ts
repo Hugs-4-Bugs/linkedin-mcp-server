@@ -71,8 +71,7 @@ export class LinkedInAnalyticsUnavailableProvider implements LinkedInAnalyticsPr
     return LINKEDIN_ANALYTICS_UNAVAILABLE_STATUS;
   }
 
-  fetchMetrics(input: LinkedInAnalyticsQuery): Promise<readonly LinkedInAnalyticsMetric[]> {
-    void input;
+  fetchMetrics(): Promise<readonly LinkedInAnalyticsMetric[]> {
     return Promise.reject(new LinkedInAnalyticsProviderError(
       LINKEDIN_ANALYTICS_UNAVAILABLE_STATUS.reason,
       'not-available',
