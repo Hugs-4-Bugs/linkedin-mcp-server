@@ -12,6 +12,7 @@
 ### Fixed
 - Preserve the policy boundary between independent company research and prohibited LinkedIn member-data sales/recruiting prospecting.
 - Keep all automated LinkedIn messaging unavailable; outreach drafts remain manual handoff only.
+- Require explicit `confirm=true` for image, video and document asset uploads as well as public publishing.
 
 ### Verification boundary
 - The preceding code-closure PR #111 passed GitHub Actions run [#47596828825](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47596828825): 74 test files / 789 tests, typecheck, lint, build, encrypted PostgreSQL backup/restore, dependency audit and secret scan.
