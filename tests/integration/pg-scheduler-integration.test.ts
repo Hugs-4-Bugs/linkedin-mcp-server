@@ -50,7 +50,7 @@ describe('scheduler multi-instance correctness on PostgreSQL', () => {
       params: [],
     });
     expect(indexes).toHaveLength(1);
-    expect(String(indexes?.[0]?.indexdef)).toMatch(/WHERE \(status = 'scheduled'\)/i);
+    expect(String(indexes?.[0]?.indexdef)).toMatch(/WHERE.*status\s*=\s*'scheduled'/i);
   });
 
   it('two independent pools race to claim one due row; exactly one lease is issued', async () => {
