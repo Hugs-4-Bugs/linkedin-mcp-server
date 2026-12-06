@@ -82,8 +82,11 @@ describe('scheduler multi-instance correctness on PostgreSQL', () => {
       params: [inserted.id],
     });
 
-    const recovered = await storeB.recoverInterrupted(1_000);
-    expect(recovered).toBe(1);
+    const recoveries = await Promise.all([
+      storeA.recoverInterrupted(1_000),
+      storeB.recoverInterrupted(1_000),
+    ]);
+    expect(recoveries.reduce((sum, count) => sum + count, 0)).toBe(1);
     expect(await storeB.recoverInterrupted(1_000)).toBe(0);
     expect(await storeA.isLeaseHeld(inserted.id, claim.post.leaseGeneration)).toBe(false);
     expect(await storeA.beginPublication(inserted.id, claim.post.leaseGeneration)).toBe(false);
@@ -105,6 +108,26 @@ describe('scheduler multi-instance correctness on PostgreSQL', () => {
     expect(await storeA.beginPublication(inserted.id, claim.post.leaseGeneration)).toBe(false);
     expect(await storeA.markPublished(inserted.id, 'urn:li:share:must-not-publish', claim.post.leaseGeneration)).toBe(false);
     expect((await row(inserted.id))?.status).toBe('cancelled');
+  });
+
+  it('cancellation and publication-boundary transition race with exactly one winner', async () => {
+    const inserted = await storeA.insert({
+      tenantId: 'pg-scheduler-boundary-race',
+      postText: 'race cancellation against publication',
+      runAtMs: Date.now() - 5_000,
+    });
+    const claim = await storeA.claimDue(Date.now(), 'pg-scheduler-boundary-race');
+    if (!claim.post) throw new Error('expected worker claim');
+
+    const [cancelled, publishing] = await Promise.all([
+      storeB.cancel(inserted.id, 'pg-scheduler-boundary-race'),
+      storeA.beginPublication(inserted.id, claim.post.leaseGeneration),
+    ]);
+    expect(Number(cancelled) + Number(publishing)).toBe(1);
+    const current = await row(inserted.id);
+    expect(current?.status).toBe(cancelled ? 'cancelled' : 'publishing');
+    expect(await storeB.cancel(inserted.id, 'pg-scheduler-boundary-race')).toBe(false);
+    expect(await storeA.beginPublication(inserted.id, claim.post.leaseGeneration)).toBe(false);
   });
 
   it('once publication begins, cancellation loses and stale recovery becomes ambiguous', async () => {
