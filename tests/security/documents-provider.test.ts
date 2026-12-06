@@ -20,6 +20,7 @@ describe('LinkedIn Documents API provider safety', () => {
     const provider = new LinkedInRealDocumentsProvider(fetcher);
     const result = await provider.initialize({ accessToken: 'secret', memberSub: 'member-1', mimeType: 'application/pdf' });
     expect(result.documentUrn).toBe('urn:li:document:abc_123');
+    expect(result.uploadUrlExpiresAt).toBeGreaterThan(Date.now());
     const call = fetcher.mock.calls[0];
     expect(call?.[1]?.redirect).toBe('error');
     expect(call?.[1]?.body).toEqual(JSON.stringify({ initializeUploadRequest: { owner: 'urn:li:person:member-1' } }));
