@@ -56,6 +56,8 @@ export interface ToolContext {
   messagingDrafts?: import('../messaging/messagingDraftStore.js').SqlMessagingDraftStore | undefined;
   /** Analytics metric store (issue #43). */
   metrics?: import('../analytics/analyticsStore.js').SqlAnalyticsStore | undefined;
+  /** Approval-gated live LinkedIn analytics provider seam (issue #69); unavailable by default. */
+  analyticsProvider?: import('../analytics/analyticsProvider.js').LinkedInAnalyticsProvider | undefined;
 }
 
 /** Fetch the decrypted token for a tenant or throw a typed error. */

@@ -14,7 +14,7 @@ export type EffectClass = 'read' | 'write';
  * (owner decision D-A1: dry-run + confirmed publish).
  */
 export type ConfirmationClass =
-  | 'none' // read-only, no confirmation needed
+  | 'none' // read-only or local-only mutations with no external side effect
   | 'dry-run-first' // write tool callable in preview mode by default
   | 'confirmation-required'; // executes only with explicit confirm=true
 

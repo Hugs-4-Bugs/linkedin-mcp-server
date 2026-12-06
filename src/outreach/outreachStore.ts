@@ -63,11 +63,21 @@ interface DraftRow {
   status: string; version: number; created_at: string; updated_at: string;
 }
 
+const LINKEDIN_MEMBER_REFERENCE = /(?:urn:li:person:[A-Za-z0-9_-]+|(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:linkedin\.com|linkedin\.cn|licdn\.com|lnkd\.in)(?:[/:?#]|$))/i;
+
+function containsLinkedInMemberReference(value: string): boolean {
+  return LINKEDIN_MEMBER_REFERENCE.test(value);
+}
+
 function safeHttpUrl(raw: string, label: string): URL {
   let url: URL;
   try { url = new URL(raw); } catch { throw new OutreachError(`${label} must be an absolute http(s) URL.`, 'invalid-input'); }
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username !== '' || url.password !== '') {
     throw new OutreachError(`${label} must be an http(s) URL without embedded credentials.`, 'invalid-input');
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (['linkedin.com', 'linkedin.cn', 'licdn.com', 'lnkd.in'].some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+    throw new OutreachError(`${label} cannot reference LinkedIn-owned pages; prospecting must use independently sourced company-level data, never LinkedIn member data.`, 'invalid-input');
   }
   return url;
 }
@@ -77,11 +87,11 @@ function domainHash(input: ProspectInput): string {
   return createHash('sha256').update(`${input.tenantId}\u0001${input.userId}\u0001${host}`).digest('hex');
 }
 function validateProspect(input: ProspectInput): void {
-  if (!input.tenantId || !input.userId || input.companyName.trim().length < 1 || input.companyName.length > 200) {
+  if (!input.tenantId || !input.userId || input.companyName.trim().length < 1 || input.companyName.length > 200 || containsLinkedInMemberReference(input.companyName)) {
     throw new OutreachError('Tenant, user and a 1..200 character company name are required.', 'invalid-input');
   }
-  if (input.sourceName.trim().length < 1 || input.sourceName.length > 200) {
-    throw new OutreachError('A source name (1..200 characters) is required.', 'invalid-input');
+  if (input.sourceName.trim().length < 1 || input.sourceName.length > 200 || /linkedin/i.test(input.sourceName)) {
+    throw new OutreachError('Source name must be 1..200 characters and cannot identify LinkedIn as the source.', 'invalid-input');
   }
   safeHttpUrl(input.website, 'Website');
   safeHttpUrl(input.sourceUrl, 'Source URL');
@@ -172,6 +182,7 @@ export class SqlOutreachStore {
       throw new OutreachError('Stage or qualification score is invalid.', 'invalid-input');
     }
     if (patch.notes.length > 4000) throw new OutreachError('Notes must be at most 4000 characters.', 'invalid-input');
+    if (containsLinkedInMemberReference(patch.notes)) throw new OutreachError('Prospect notes cannot contain LinkedIn member URLs or person URNs.', 'invalid-input');
     if (patch.nextFollowUpAt !== null && !Number.isFinite(Date.parse(patch.nextFollowUpAt))) throw new OutreachError('Follow-up time must be a valid timestamp.', 'invalid-input');
     return this.exec.with(async (tx) => {
       const rows = await tx.query({
@@ -192,7 +203,7 @@ export class SqlOutreachStore {
     nowIso: string,
   ): Promise<OutreachDraftRecord> {
     if (!OUTREACH_CHANNELS.includes(input.channel) || input.body.trim().length === 0 || input.body.length > 5000 ||
-        (input.subject !== undefined && input.subject.length > 200)) {
+        (input.subject !== undefined && input.subject.length > 200) || containsLinkedInMemberReference(input.body) || containsLinkedInMemberReference(input.subject ?? '')) {
       throw new OutreachError('Draft channel, body or subject is invalid.', 'invalid-input');
     }
     return this.exec.with(async (tx) => {
@@ -247,7 +258,7 @@ export class SqlOutreachStore {
     tenantId: string, userId: string, id: string, stage: Extract<ProspectStage, 'replied' | 'meeting' | 'won' | 'lost'>,
     note: string, nowIso: string,
   ): Promise<ProspectRecord> {
-    if (!['replied', 'meeting', 'won', 'lost'].includes(stage) || note.length > 2000) {
+    if (!['replied', 'meeting', 'won', 'lost'].includes(stage) || note.length > 2000 || containsLinkedInMemberReference(note)) {
       throw new OutreachError('Outcome stage or note is invalid.', 'invalid-input');
     }
     return this.exec.with(async (tx) => {

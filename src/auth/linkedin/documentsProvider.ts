@@ -18,11 +18,12 @@ export type DocumentMimeType = keyof typeof DOCUMENT_MIME_TYPES;
 export const DOCUMENT_URN_PATTERN = /^urn:li:document:[A-Za-z0-9_-]+$/;
 
 export const DocumentUploadInputSchema = z.object({
+  confirm: z.literal(true),
   mimeType: z.enum(Object.keys(DOCUMENT_MIME_TYPES) as [DocumentMimeType, ...DocumentMimeType[]]),
   sizeBytes: z.number().int().min(1).max(DOCUMENT_MAX_BYTES),
   dataBase64: z.string().min(4).max(Math.ceil(DOCUMENT_MAX_BYTES * 4 / 3) + 8),
   title: z.string().trim().min(1).max(200),
-});
+}).strict();
 export type DocumentUploadInput = z.infer<typeof DocumentUploadInputSchema>;
 
 export interface DocumentUploadInit {

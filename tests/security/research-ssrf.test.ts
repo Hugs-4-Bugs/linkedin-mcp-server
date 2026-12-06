@@ -22,10 +22,10 @@
  * integration suite (research-tls.test.ts) which runs the real
  * pinnedFetchText against local https servers.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { classifyIp, resolveValidatedTarget } from '../../src/research/dnsGuard.js';
 import { guardedFetchText, type PinnedConnection, verdictForUrl } from '../../src/research/researchFetcher.js';
-import { PublicWebAdapter } from '../../src/research/adapters.js';
+import { PublicWebAdapter, researchConfigFromEnv } from '../../src/research/adapters.js';
 
 const ORIGINS = ['docs.example.org'];
 
@@ -44,6 +44,51 @@ function recordingTransport(rec: Recorded): (conn: PinnedConnection) => Promise<
     });
   };
 }
+
+describe('LinkedIn member-data exclusion (compliance boundary)', () => {
+  it('filters LinkedIn-owned domains out of operator-configured research origins', () => {
+    const config = researchConfigFromEnv({
+      RESEARCH_ENABLED: 'true',
+      RESEARCH_ALLOWED_ORIGINS: 'docs.example.org,linkedin.com,www.linkedin.com,linkedin.cn,licdn.com,lnkd.in',
+    });
+    expect(config.allowedOrigins).toEqual(['docs.example.org']);
+  });
+
+  it('refuses LinkedIn-owned pages even if a caller constructs an allowlist that includes them', async () => {
+    const transport = vi.fn(() => Promise.resolve({
+      status: 200,
+      headers: { 'content-type': 'text/html' },
+      bodyText: '<title>must not fetch</title>',
+    }));
+    const resolver = vi.fn(() => Promise.resolve([{ address: '93.184.216.34', family: 4 as const }]));
+    const adapter = new PublicWebAdapter(
+      { enabled: true, allowedOrigins: ['linkedin.com'] },
+      transport,
+      () => '2026-12-06T00:00:00.000Z',
+      resolver,
+    );
+    await expect(adapter.research({
+      query: 'member profile',
+      url: 'https://www.linkedin.com/in/example-member',
+      limit: 1,
+    })).rejects.toMatchObject({ code: 'adapter-disabled' });
+    expect(resolver).not.toHaveBeenCalled();
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('blocks LinkedIn-owned short-link and licdn domains, including subdomains', async () => {
+    for (const url of [
+      'https://lnkd.in/example',
+      'https://dms.licdn.com/member-data',
+      'https://sales.linkedin.com/sales/lead/123',
+      'https://www.linkedin.cn/in/example-member',
+    ]) {
+      const adapter = new PublicWebAdapter({ enabled: true, allowedOrigins: ['*'] });
+      await expect(adapter.research({ query: 'company research', url, limit: 1 }))
+        .rejects.toMatchObject({ code: 'adapter-disabled' });
+    }
+  });
+});
 
 describe('IP classification (v4 + v6, mapped, zones, IANA special-purpose)', () => {
   it('refuses unsafe IPv4 classes', () => {

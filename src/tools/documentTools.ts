@@ -9,13 +9,13 @@ import { validateBase64Encoding, validateBase64PayloadLength } from '../auth/lin
 import { PostOperationStore, fingerprintPostText } from '../auth/linkedin/postOperationStore.js';
 import type { ToolPolicy } from '../policy/toolPolicy.js';
 
-export const DOCUMENT_UPLOAD_POLICY: ToolPolicy = { requiredScopes: ['w_member_social'], effects: 'write', confirmation: 'none', audit: true };
+export const DOCUMENT_UPLOAD_POLICY: ToolPolicy = { requiredScopes: ['w_member_social'], effects: 'write', confirmation: 'confirmation-required', audit: true };
 export const DOCUMENT_PUBLISH_POLICY: ToolPolicy = { requiredScopes: ['w_member_social'], effects: 'write', confirmation: 'confirmation-required', audit: true };
 
 export const UPLOAD_DOCUMENT_TOOL_SPEC = {
   name: 'linkedin_upload_document',
   title: 'Upload a document for a LinkedIn post',
-  description: 'Uploads a PDF, DOC, DOCX, PPT or PPTX through LinkedIn Documents API. Requires LINKEDIN_DOCUMENTS_ENABLED and w_member_social. Owner is derived from the authenticated connection. Returns a document URN only after LinkedIn reports AVAILABLE; signed upload URLs are never returned.',
+  description: 'Uploads a PDF, DOC, DOCX, PPT or PPTX through LinkedIn Documents API. Requires confirm=true, LINKEDIN_DOCUMENTS_ENABLED and w_member_social. Owner is derived from the authenticated connection. Returns a document URN only after LinkedIn reports AVAILABLE; signed upload URLs are never returned.',
   inputSchema: DocumentUploadInputSchema,
   policy: DOCUMENT_UPLOAD_POLICY,
 } as const;
@@ -77,6 +77,8 @@ async function waitForReady(provider: NonNullable<ToolContext['documentsProvider
 }
 
 export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof DocumentUploadInputSchema>): Promise<ToolResult> {
+  const confirmed: unknown = input.confirm;
+  if (confirmed !== true) return fail('confirm=true is required before uploading a document asset to LinkedIn.', 'confirmation-required');
   const gate = documentGate(ctx);
   if (gate !== undefined) return gate;
   const provider = ctx.documentsProvider;

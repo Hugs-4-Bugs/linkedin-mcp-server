@@ -20,12 +20,14 @@ Investigation date: 2026-11-29. All evidence is from LinkedIn's OFFICIAL documen
 - Evidence: https://learn.microsoft.com/en-us/answers/questions/5872179/can-i-fetch-linkedin-inbox-direct-messages-to-my-p
 - Classification: **Closed/Unavailable to this integration** (exists in LinkedIn's ecosystem, not obtainable by this app: no published permission, no request form).
 
-## 3. Outreach (sales/marketing prospecting) — ⛔ PROHIBITED USE CASE
+## 3. Prospecting from LinkedIn member data — ⛔ PROHIBITED USE CASE
 
-- Official "Restricted Uses of LinkedIn Marketing APIs and Data": member data "shouldn't be used for advertising, sales, or recruiting use cases (including to identify sales or marketing prospects ... **or for sending mass messages**)".
-- Additional hard restrictions relevant to any outreach-shaped feature: no transferring/exporting member data out of the app; no combining member data with other data; member social-activity data storage limit of 48 hours; member profile data 24 hours.
+- Official "Restricted Uses of LinkedIn Marketing APIs and Data": LinkedIn member data must not be used for advertising, sales or recruiting prospecting (including identifying sales/marketing prospects) or mass messaging.
+- The prohibition is about using LinkedIn member data. This repository must not scrape LinkedIn, fetch LinkedIn member/profile pages, accept LinkedIn person URNs/profile URLs as prospect provenance, export/merge member data into prospect records, or automate messages/invitations.
+- A separate company-only workflow may store basic company identity and independently sourced company-owned/public-web provenance. It must reject LinkedIn-owned source URLs and explicit LinkedIn member references (profile URLs/person URNs) in prospect records, notes, drafts and outcome notes. This is not a LinkedIn prospect-search capability and must not ingest member data.
+- The public research adapter blocks LinkedIn-owned domains even if an operator tries to add them to the origin allowlist. User-supplied URLs are not fetched by the local-data adapter; the outreach store still rejects LinkedIn-owned provenance.
 - Evidence: https://learn.microsoft.com/en-us/linkedin/marketing/restricted-use-cases?view=li-lms-2026-11
-- Classification: **Prohibited use case** — must not be implemented even as "preparation".
+- Classification: **LinkedIn member-data prospecting is prohibited and blocked.** Independent company-level research and local manual-handoff drafts are kept separate; all sending remains manual and outside this integration.
 
 ## 4. Member analytics / post analytics — ✅ OFFICIALLY ELIGIBLE (approval-gated)
 
@@ -35,12 +37,12 @@ Investigation date: 2026-11-29. All evidence is from LinkedIn's OFFICIAL documen
   - **Member Follower Statistics** (`memberFollowersCount`): lifetime and time-bound daily follower counts. Permission: `r_member_profileAnalytics`.
     - Evidence: https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/follower-statistics?view=li-lms-2026-11
   - **Member Profile Analytics**: profile viewers, followers, search appearances (per the permission description: "Retrieve your profile analytics, including the number of profile viewers, followers, and search appearances.").
-- IMPORTANT for our implementation: LinkedIn's own docs state returned analytics counts are "best-effort accurate and shouldn't be used for billing purposes", AND the restricted-use data-storage rules cap member social-activity data storage at 48 hours. Our durable analytics therefore records **user-supplied/imported metrics with provenance**, not cached API pulls, unless the owner has the approved product — in which case live fetch support is a provider seam to be added when access exists (see §6). Because imported provenance may describe LinkedIn member social activity, the application conservatively expires **all** stored analytics metrics within 48 hours; operators cannot extend or disable this retention.
+- IMPORTANT for our implementation: LinkedIn's own docs state returned analytics counts are "best-effort accurate and shouldn't be used for billing purposes", AND the restricted-use data-storage rules cap member social-activity data storage at 48 hours. Our durable analytics therefore records **user-supplied/imported metrics with provenance**, not cached API pulls, unless the owner has the approved product — a typed provider seam exists but the shipped provider remains fail-closed/unavailable until the owner verifies product approval, scopes and implements an approved provider (see §6). Because imported provenance may describe LinkedIn member social activity, the application conservatively expires **all** stored analytics metrics within 48 hours; operators cannot extend or disable this retention.
 
 ## 5. What this Run implements (per issue #43 instructions)
 
 - **Messaging**: truthful capability/status responses + a clean provider seam (interfaces + config-gated factory stub that reports not-configured). Drafts (compose + review, user-owned) are supported locally — consistent with the existing drafts subsystem. NO fake sending tools, NO inbox simulation.
-- **Analytics**: user-supplied metric records with full provenance (source, imported-at, data-origin: user-supplied), plus derived/view-computed metrics clearly labeled as calculated (not actual), and an explicit live-API gate that reports not-available until a `r_member_postAnalytics`-capable approved product is configured.
+- **Analytics**: user-supplied metric records with full provenance (source, imported-at, data-origin: user-supplied), plus derived/view-computed metrics clearly labeled as calculated (not actual). A typed `LinkedInAnalyticsProvider` seam and fail-closed unavailable provider are wired into runtime/status; no live fetch implementation or approved product is claimed.
 
 ## 6. Owner-side blockers (stated explicitly, per issue #43)
 

@@ -9,13 +9,13 @@ import { validateBase64Encoding, validateBase64PayloadLength } from '../auth/lin
 import { PostOperationStore, fingerprintPostText } from '../auth/linkedin/postOperationStore.js';
 import type { ToolPolicy } from '../policy/toolPolicy.js';
 
-export const VIDEO_UPLOAD_POLICY: ToolPolicy = { requiredScopes: ['w_member_social'], effects: 'write', confirmation: 'none', audit: true };
+export const VIDEO_UPLOAD_POLICY: ToolPolicy = { requiredScopes: ['w_member_social'], effects: 'write', confirmation: 'confirmation-required', audit: true };
 export const VIDEO_PUBLISH_POLICY: ToolPolicy = { requiredScopes: ['w_member_social'], effects: 'write', confirmation: 'confirmation-required', audit: true };
 
 export const UPLOAD_VIDEO_TOOL_SPEC = {
   name: 'linkedin_upload_video',
   title: 'Upload an MP4 video for a LinkedIn post',
-  description: 'Uploads an MP4 through LinkedIn Videos API multipart lifecycle (initialize, bounded 4 MiB parts, finalize, readiness). Requires LINKEDIN_VIDEOS_ENABLED and w_member_social. Owner is derived from the authenticated member. Source limit 75 KiB–10 MiB to keep base64 requests within the default MCP HTTP body cap. Signed upload URLs are never returned.',
+  description: 'Uploads an MP4 through LinkedIn Videos API multipart lifecycle (initialize, bounded 4 MiB parts, finalize, readiness). Requires confirm=true, LINKEDIN_VIDEOS_ENABLED and w_member_social. Owner is derived from the authenticated member. Source limit 75 KiB–10 MiB to keep base64 requests within the default MCP HTTP body cap. Signed upload URLs are never returned.',
   inputSchema: VideoUploadInputSchema,
   policy: VIDEO_UPLOAD_POLICY,
 } as const;
@@ -62,6 +62,8 @@ async function waitForReady(provider: NonNullable<ToolContext['videosProvider']>
 }
 
 export async function uploadVideoTool(ctx: ToolContext, input: z.infer<typeof VideoUploadInputSchema>): Promise<ToolResult> {
+  const confirmed: unknown = input.confirm;
+  if (confirmed !== true) return fail('confirm=true is required before uploading a video asset to LinkedIn.', 'confirmation-required');
   const gate = videoGate(ctx);
   if (gate !== undefined) return gate;
   const provider = ctx.videosProvider;

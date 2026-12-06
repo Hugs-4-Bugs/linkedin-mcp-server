@@ -60,6 +60,44 @@ describe('prospect outreach workflow', () => {
     expect(await store.listProspects('tenant-a', 'user-a')).toHaveLength(1);
   });
 
+  it('rejects LinkedIn-owned source URLs and LinkedIn member provenance for prospecting', async () => {
+    const before = await store.listProspects('tenant-a', 'user-a');
+    await expect(store.upsertProspect(prospect({
+      website: 'https://www.linkedin.com/company/acme',
+    }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.upsertProspect(prospect({
+      sourceUrl: 'https://www.linkedin.com/in/example-member',
+    }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.upsertProspect(prospect({
+      sourceName: 'LinkedIn member profile',
+    }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.upsertProspect(prospect({
+      companyName: 'urn:li:person:abc123',
+    }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    expect(await store.listProspects('tenant-a', 'user-a')).toHaveLength(before.length);
+  });
+
+  it('rejects LinkedIn member URLs and person URNs in prospect notes, draft bodies and outcome notes', async () => {
+    const row = await store.upsertProspect(prospect({ website: 'https://independent-company.example' }), NOW);
+    await expect(store.updateProspect('tenant-a', 'user-a', row.prospect.id, {
+      stage: 'qualified',
+      qualificationScore: 70,
+      notes: 'Copied from linkedin.com/in/member-profile',
+      nextFollowUpAt: null,
+    }, NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.createDraft({
+      tenantId: 'tenant-a',
+      userId: 'user-a',
+      prospectId: row.prospect.id,
+      channel: 'email',
+      body: 'Hello. Context: urn:li:person:abc123',
+    }, NOW)).rejects.toMatchObject({ code: 'invalid-input' });
+    await expect(store.recordOutcome(
+      'tenant-a', 'user-a', row.prospect.id, 'replied',
+      'Reply from urn:li:person:abc123', NOW,
+    )).rejects.toMatchObject({ code: 'invalid-input' });
+  });
+
   it('lists due follow-ups and excludes closed outcomes', async () => {
     const row = await store.upsertProspect(prospect({ website: 'https://due.example' }), NOW);
     await store.updateProspect('tenant-a', 'user-a', row.prospect.id, {

@@ -38,6 +38,7 @@ import type { ToolPolicy } from '../policy/toolPolicy.js';
 
 export const UploadMediaInputSchema = z.object({
   kind: z.literal('image'),
+  confirm: z.literal(true),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/gif']),
   /** Size declared up front: the tool refuses before ANY provider call if invalid. */
   sizeBytes: z.number().int().min(1),
@@ -45,7 +46,7 @@ export const UploadMediaInputSchema = z.object({
    * raw binary is NOT expressible in JSON Schema). Decoded and length-
    * checked against sizeBytes before any provider interaction. */
   dataBase64: z.string().min(4).max(MEDIA_MAX_BASE64_LENGTH),
-});
+}).strict();
 export type UploadMediaInput = z.infer<typeof UploadMediaInputSchema>;
 
 export const PublishWithMediaInputSchema = z.object({
@@ -61,7 +62,7 @@ export type PublishWithMediaInput = z.infer<typeof PublishWithMediaInputSchema>;
 export const MEDIA_UPLOAD_POLICY: ToolPolicy = {
   requiredScopes: ['w_member_social'],
   effects: 'write',
-  confirmation: 'none',
+  confirmation: 'confirmation-required',
   audit: true,
 };
 
@@ -76,7 +77,7 @@ export const UPLOAD_MEDIA_TOOL_SPEC = {
   name: 'linkedin_upload_media',
   title: 'Upload an image for posting (official Images API)',
   description:
-    'Uploads an image through LinkedIn\u2019s official Images API lifecycle (initializeUpload \u2192 binary transfer \u2192 readiness). Returns the image URN only after LinkedIn reports the asset AVAILABLE. Requires w_member_social. JPG/PNG/GIF up to 20 MiB. The upload URL is obtained from LinkedIn only — never accepted from callers.',
+    'Uploads an image through LinkedIn\u2019s official Images API lifecycle (initializeUpload \u2192 binary transfer \u2192 readiness). Returns the image URN only after LinkedIn reports the asset AVAILABLE. Requires confirm=true and w_member_social. JPG/PNG/GIF up to 20 MiB. The upload URL is obtained from LinkedIn only — never accepted from callers.',
   inputSchema: UploadMediaInputSchema,
   policy: MEDIA_UPLOAD_POLICY,
 } as const;
@@ -149,6 +150,8 @@ export async function uploadMediaTool(
   ctx: ToolContext,
   input: UploadMediaInput,
 ): Promise<ToolResult> {
+  const confirmed: unknown = input.confirm;
+  if (confirmed !== true) return fail('confirm=true is required before uploading an image asset to LinkedIn.', 'confirmation-required');
   const gate = mediaGate(ctx);
   if (gate !== undefined || ctx.mediaProvider === undefined) return gate ?? fail('Media provider missing.', 'not-available');
   const provider = ctx.mediaProvider;

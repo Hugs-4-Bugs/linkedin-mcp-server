@@ -1,8 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
-import { LinkedInRealVideosProvider } from '../../src/auth/linkedin/realVideosProvider.js';
+import { LinkedInRealVideosProvider, VideoUploadInputSchema, VIDEO_MIN_BYTES } from '../../src/auth/linkedin/realVideosProvider.js';
 import { LinkedInRealProvider } from '../../src/auth/linkedin/realProvider.js';
 
 describe('LinkedIn Videos API multipart provider', () => {
+  it('requires explicit confirmation in the video upload tool schema', () => {
+    const base = {
+      mimeType: 'video/mp4' as const,
+      sizeBytes: VIDEO_MIN_BYTES,
+      dataBase64: Buffer.alloc(VIDEO_MIN_BYTES).toString('base64'),
+      title: 'Confirmed upload',
+    };
+    expect(VideoUploadInputSchema.safeParse(base).success).toBe(false);
+    expect(VideoUploadInputSchema.safeParse({ ...base, confirm: false }).success).toBe(false);
+    expect(VideoUploadInputSchema.safeParse({ ...base, confirm: true }).success).toBe(true);
+  });
+
   it('classifies initializeUpload 5xx as ambiguous and does not retry', async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 503 })));
     const provider = new LinkedInRealVideosProvider(fetcher);
