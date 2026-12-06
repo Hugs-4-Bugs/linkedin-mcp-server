@@ -28,11 +28,12 @@ export type DocumentUploadInput = z.infer<typeof DocumentUploadInputSchema>;
 export interface DocumentUploadInit {
   documentUrn: string;
   uploadUrl: string;
+  uploadUrlExpiresAt: number;
 }
 export type DocumentStatus = 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PROCESSING_FAILED' | 'UNAVAILABLE';
 
 export interface LinkedInDocumentsProvider {
   initialize(input: { accessToken: string; memberSub: string; mimeType: DocumentMimeType }): Promise<DocumentUploadInit>;
-  transfer(input: { accessToken: string; uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void>;
+  transfer(input: { accessToken: string; uploadUrl: string; uploadUrlExpiresAt: number; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void>;
   status(input: { accessToken: string; documentUrn: string; timeoutMs?: number }): Promise<DocumentStatus>;
 }
