@@ -14,8 +14,8 @@
 | 6 | Encrypted LinkedIn token persistence and key rotation | `tokenVault.ts`, `sqlTokenVault.ts`, `rotateVaultKeys.ts` | vault keyring, persistence and rotation tests | IMPLEMENTED + CI VERIFIED; production key custody/restore rotation external |
 | 7 | Member profile and scope transparency | `src/tools/profileTools.ts`, `userinfoSchema.ts` | profile flow and userinfo/scope tests | IMPLEMENTED + CI VERIFIED; real LinkedIn account validation external |
 | 8 | Safe text publishing | `src/tools/publishTools.ts`, `realProvider.ts`, `postOperationStore.ts` | publish flow/security tests | IMPLEMENTED + CI VERIFIED; live write requires owner approval |
-| 9 | Image upload and post | `mediaProvider.ts`, `realMediaProvider.ts`, `mediaTools.ts` | media and publishing security tests | IMPLEMENTED + CI VERIFIED; fail-closed app entitlement gate |
-| 10 | Video multipart upload and post | `realVideosProvider.ts`, `videoTools.ts` | `videos-provider`, publish tests | IMPLEMENTED + CI VERIFIED; disabled unless feature gate and LinkedIn entitlement are present |
+| 9 | Image upload and post | `mediaProvider.ts`, `realMediaProvider.ts`, `mediaTools.ts` | media and publishing security tests | IMPLEMENTED + CI VERIFIED; explicit confirm=true and fail-closed app entitlement gate |
+| 10 | Video multipart upload and post | `realVideosProvider.ts`, `videoTools.ts` | `videos-provider`, publish tests | IMPLEMENTED + CI VERIFIED; explicit confirm=true; disabled unless feature gate and LinkedIn entitlement are present |
 | 11 | Document upload and post | `realDocumentsProvider.ts`, `documentTools.ts` | `documents-provider`, document post tests | IMPLEMENTED + CI VERIFIED; disabled unless feature gate and LinkedIn entitlement are present |
 | 12 | Persistent drafts | `src/drafts/*`, `src/tools/draftTools.ts` | `b1-drafts`, persistence/security tests | IMPLEMENTED + CI VERIFIED |
 | 13 | Durable scheduling and cancellation | `src/scheduling/*`, `src/tools/scheduleTools.ts` | scheduling, B3 durability, PostgreSQL suites | IMPLEMENTED + CI VERIFIED; real deployment topology acceptance external |
