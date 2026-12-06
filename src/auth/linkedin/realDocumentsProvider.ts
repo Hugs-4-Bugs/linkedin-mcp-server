@@ -6,7 +6,7 @@ import { ProviderError } from './provider.js';
 import { LINKEDIN_API_VERSION } from './realProvider.js';
 
 export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider {
-  constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000) {}
+  constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000, private readonly now: () => number = () => Date.now()) {}
 
   private async request(url: string, init: RequestInit, label: string, timeoutMs = this.timeoutMs): Promise<Response> {
     const controller = new AbortController();
@@ -40,16 +40,19 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
     if (resp.status < 200 || resp.status >= 300) {
       throw new ProviderError('http-status', `documents initializeUpload returned unexpected status ${String(resp.status)}`, resp.status);
     }
-    let body: { value?: { uploadUrl?: unknown; document?: unknown } };
+    let body: { value?: { uploadUrl?: unknown; document?: unknown; uploadUrlExpiresAt?: unknown } };
     try { body = await resp.json() as { value?: { uploadUrl?: unknown; document?: unknown } }; } catch { throw new ProviderError('invalid-response', 'documents initializeUpload returned non-JSON'); }
     const uploadUrl = body.value?.uploadUrl;
     const documentUrn = body.value?.document;
-    if (typeof uploadUrl !== 'string' || !validateUploadUrl(uploadUrl).allowed) throw new ProviderError('invalid-response', 'documents upload URL rejected by policy');
-    if (typeof documentUrn !== 'string' || !DOCUMENT_URN_PATTERN.test(documentUrn)) throw new ProviderError('invalid-response', 'documents URN failed validation');
-    return { uploadUrl, documentUrn };
+    const uploadUrlExpiresAt = body.value?.uploadUrlExpiresAt;
+    if (typeof uploadUrl !== 'string' || uploadUrl.length > 8192 || !validateUploadUrl(uploadUrl).allowed) throw new ProviderError('invalid-response', 'documents upload URL rejected by policy');
+    if (typeof documentUrn !== 'string' || documentUrn.length > 256 || !DOCUMENT_URN_PATTERN.test(documentUrn)) throw new ProviderError('invalid-response', 'documents URN failed validation');
+    if (typeof uploadUrlExpiresAt !== 'number' || !Number.isSafeInteger(uploadUrlExpiresAt) || uploadUrlExpiresAt <= this.now()) throw new ProviderError('upload-expired', 'documents upload URL is missing or already expired');
+    return { uploadUrl, documentUrn, uploadUrlExpiresAt };
   }
 
-  async transfer(input: { accessToken: string; uploadUrl: string; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void> {
+  async transfer(input: { accessToken: string; uploadUrl: string; uploadUrlExpiresAt: number; data: Uint8Array; mimeType: DocumentMimeType }): Promise<void> {
+    if (!Number.isSafeInteger(input.uploadUrlExpiresAt) || input.uploadUrlExpiresAt <= this.now()) throw new ProviderError('upload-expired', 'documents upload URL expired before transfer');
     if (!validateUploadUrl(input.uploadUrl).allowed) throw new ProviderError('invalid-response', 'documents upload URL rejected by policy');
     const resp = await this.request(input.uploadUrl, { method: 'PUT', redirect: 'error', headers: { authorization: `Bearer ${input.accessToken}`, 'content-type': input.mimeType }, body: input.data }, 'documents transfer');
     if (resp.status >= 200 && resp.status < 300) return;
