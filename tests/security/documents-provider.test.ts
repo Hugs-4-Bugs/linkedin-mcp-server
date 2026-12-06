@@ -1,7 +1,20 @@
 import { describe, expect, it, vi } from 'vitest';
 import { LinkedInRealDocumentsProvider } from '../../src/auth/linkedin/realDocumentsProvider.js';
+import { DocumentUploadInputSchema } from '../../src/auth/linkedin/documentsProvider.js';
 
 describe('LinkedIn Documents API provider safety', () => {
+  it('requires explicit confirmation in the document upload tool schema', () => {
+    const base = {
+      mimeType: 'application/pdf' as const,
+      sizeBytes: 4,
+      dataBase64: 'JVBERg==',
+      title: 'report.pdf',
+    };
+    expect(DocumentUploadInputSchema.safeParse(base).success).toBe(false);
+    expect(DocumentUploadInputSchema.safeParse({ ...base, confirm: false }).success).toBe(false);
+    expect(DocumentUploadInputSchema.safeParse({ ...base, confirm: true }).success).toBe(true);
+  });
+
   it('classifies initializeUpload 5xx as ambiguous and does not retry', async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 503 })));
     const provider = new LinkedInRealDocumentsProvider(fetcher);
