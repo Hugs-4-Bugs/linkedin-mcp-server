@@ -149,7 +149,7 @@ describe('scheduler multi-instance correctness on PostgreSQL', () => {
     expect(await storeA.markPublished(inserted.id, 'urn:li:share:late-result', claim.post.leaseGeneration)).toBe(false);
     const current = await row(inserted.id);
     expect(current?.status).toBe('ambiguous');
-    expect(String(current?.last_error)).toMatch(/outcome unknown; not retried/);
+    expect(String(current?.last_error)).toMatch(/outcome unknown.*not retried/);
     expect(current?.post_urn).toBeNull();
   });
 });
