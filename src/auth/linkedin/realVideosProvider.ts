@@ -44,7 +44,17 @@ export class LinkedInRealVideosProvider {
       headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
       body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${input.memberSub}`, fileSizeBytes: input.sizeBytes, uploadCaptions: false, uploadThumbnail: false } }),
     }, 'videos initializeUpload');
-    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos initializeUpload returned ${String(resp.status)}`, resp.status);
+    if (resp.status >= 500) {
+      // The provider may have allocated the video/upload session before
+      // returning a server error. Treat the result as ambiguous.
+      throw new ProviderError('http-status', `videos initializeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
+    }
+    if (resp.status >= 400) {
+      throw new ProviderError('write-rejected', `videos initializeUpload returned ${String(resp.status)}`, resp.status);
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new ProviderError('http-status', `videos initializeUpload returned unexpected status ${String(resp.status)}`, resp.status);
+    }
     let body: { value?: { video?: unknown; uploadToken?: unknown; uploadInstructions?: unknown } };
     try { body = await resp.json() as typeof body; } catch { throw new ProviderError('invalid-response', 'videos initializeUpload returned non-JSON'); }
     const value = body.value;
