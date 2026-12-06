@@ -45,6 +45,15 @@ afterAll(async () => {
 });
 
 describe('durable scheduling store', () => {
+  it('creates the partial due-queue index on SQLite as well', async () => {
+    const indexes = await exec.query({
+      sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_scheduled_posts_due'",
+      params: [],
+    });
+    expect(indexes).toHaveLength(1);
+    expect(String(indexes[0]?.sql)).toMatch(/WHERE\s+status\s*=\s*'scheduled'/i);
+  });
+
   it('inserts a scheduled row that survives a fresh executor on the same file (restart)', async () => {
     await store.insert({ tenantId: 't1', postText: 'restart survives', runAtMs: Date.now() + 60_000 });
     // Simulated restart: a NEW executor instance over the same DB file.
