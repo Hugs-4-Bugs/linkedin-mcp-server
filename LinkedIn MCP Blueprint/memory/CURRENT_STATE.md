@@ -22,9 +22,9 @@
 | Durable scheduling | SQL-backed scheduler, atomic claims, lease-generation fencing, recovery/watchdog and no blind retry after ambiguous publish | SQLite and PostgreSQL CI suites; deployment topology acceptance pending |
 | Drafts | Persistent versioned user-owned drafts with pagination and retention | Integration/security suites |
 | Research and job workflow | SSRF-guarded permitted research adapters; provenance-aware job tracking and preparation | Mock/integration suites; no LinkedIn Talent API access is claimed |
-| Outreach | Company/prospect workflow, provenance, deduplication, drafts, approval and manual handoff | No LinkedIn member-data scraping or LinkedIn message sending |
+| Outreach | Company-only prospect workflow with independent-source provenance, LinkedIn-domain/member-reference rejection, deduplication, drafts, approval and manual handoff | LinkedIn-owned research URLs and member profile/person references are rejected from prospecting; no member-data sales prospecting or automated LinkedIn messaging |
 | Messaging | Local message drafts and truthful capability status only | No ordinary member inbox/send API access is claimed |
-| Analytics | Provenance-aware imported metrics, batch validation, calculated summaries and retention | No live LinkedIn analytics provider is enabled without approved product/scopes |
+| Analytics | Provenance-aware imported metrics, batch validation, calculated summaries and retention; typed fail-closed LinkedIn analytics provider seam | No live LinkedIn analytics provider is enabled without approved product/scopes |
 | Persistence | SQLite and PostgreSQL stores/migrations, tenant ownership and retention sweeps | CI includes PostgreSQL integration; live managed database acceptance remains external |
 | Billing | Optional Razorpay test-mode provider, webhook validation, entitlements and usage gates | Disabled by default; live payment credentials/charges are owner-controlled |
 | Operations | Health/readiness/metrics, deployment manifests, preflight, encrypted PostgreSQL backup and restore scripts | CI validates compose and executes encrypted backup/restore against ephemeral PostgreSQL; real staging restore still pending |
