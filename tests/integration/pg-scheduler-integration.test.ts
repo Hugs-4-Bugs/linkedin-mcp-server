@@ -44,6 +44,15 @@ async function row(id: string): Promise<Record<string, unknown> | undefined> {
 }
 
 describe('scheduler multi-instance correctness on PostgreSQL', () => {
+  it('creates the partial due-queue index on the PostgreSQL dialect', async () => {
+    const indexes = await execA?.query({
+      sql: "SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_scheduled_posts_due'",
+      params: [],
+    });
+    expect(indexes).toHaveLength(1);
+    expect(String(indexes?.[0]?.indexdef)).toMatch(/WHERE \(status = 'scheduled'\)/i);
+  });
+
   it('two independent pools race to claim one due row; exactly one lease is issued', async () => {
     const inserted = await storeA.insert({
       tenantId: 'pg-scheduler-race',
