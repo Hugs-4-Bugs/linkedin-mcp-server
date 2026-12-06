@@ -2,6 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { LinkedInRealDocumentsProvider } from '../../src/auth/linkedin/realDocumentsProvider.js';
 
 describe('LinkedIn Documents API provider safety', () => {
+  it('classifies initializeUpload 5xx as ambiguous and does not retry', async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 503 })));
+    const provider = new LinkedInRealDocumentsProvider(fetcher);
+    await expect(provider.initialize({ accessToken: 'secret', memberSub: 'member-1', mimeType: 'application/pdf' }))
+      .rejects.toMatchObject({ code: 'http-status', status: 503 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('initializes with owner derived from authenticated member identity and refuses redirects', async () => {
     const fetcher = vi.fn((_url: string | URL, init: RequestInit) => {
       expect(init.redirect).toBe('error');
