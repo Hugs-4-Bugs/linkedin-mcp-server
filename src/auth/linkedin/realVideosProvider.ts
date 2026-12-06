@@ -73,7 +73,7 @@ export class LinkedInRealVideosProvider {
       }
       instructions.push({ uploadUrl: part.uploadUrl, firstByte: part.firstByte as number, lastByte: part.lastByte as number });
     }
-    return { videoUrn: value.video, uploadToken: value.uploadToken, uploadUrlsExpireAt: value.uploadUrlsExpireAt as number, instructions };
+    return { videoUrn: value.video, uploadToken: value.uploadToken, uploadUrlsExpireAt: value.uploadUrlsExpireAt, instructions };
   }
 
   async uploadParts(input: { instructions: VideoUploadInstruction[]; data: Uint8Array; uploadUrlsExpireAt: number }): Promise<string[]> {
