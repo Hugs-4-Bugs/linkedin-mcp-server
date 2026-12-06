@@ -61,6 +61,7 @@ describe('prospect outreach workflow', () => {
   });
 
   it('rejects LinkedIn-owned source URLs and LinkedIn member provenance for prospecting', async () => {
+    const before = await store.listProspects('tenant-a', 'user-a');
     await expect(store.upsertProspect(prospect({
       website: 'https://www.linkedin.com/company/acme',
     }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
@@ -73,7 +74,7 @@ describe('prospect outreach workflow', () => {
     await expect(store.upsertProspect(prospect({
       companyName: 'urn:li:person:abc123',
     }), NOW)).rejects.toMatchObject({ code: 'invalid-input' });
-    expect(await store.listProspects('tenant-a', 'user-a')).toHaveLength(0);
+    expect(await store.listProspects('tenant-a', 'user-a')).toHaveLength(before.length);
   });
 
   it('rejects LinkedIn member URLs and person URNs in prospect notes, draft bodies and outcome notes', async () => {
