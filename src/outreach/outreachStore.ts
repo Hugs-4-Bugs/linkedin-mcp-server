@@ -76,7 +76,7 @@ function safeHttpUrl(raw: string, label: string): URL {
     throw new OutreachError(`${label} must be an http(s) URL without embedded credentials.`, 'invalid-input');
   }
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (['linkedin.com', 'licdn.com', 'lnkd.in'].some((domain) => host === domain || host.endsWith(`.${domain}`))) {
+  if (['linkedin.com', 'linkedin.cn', 'licdn.com', 'lnkd.in'].some((domain) => host === domain || host.endsWith(`.${domain}`))) {
     throw new OutreachError(`${label} cannot reference LinkedIn-owned pages; prospecting must use independently sourced company-level data, never LinkedIn member data.`, 'invalid-input');
   }
   return url;
