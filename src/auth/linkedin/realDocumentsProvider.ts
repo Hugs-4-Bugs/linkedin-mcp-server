@@ -28,8 +28,18 @@ export class LinkedInRealDocumentsProvider implements LinkedInDocumentsProvider 
       headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
       body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${input.memberSub}` } }),
     }, 'documents initializeUpload');
-    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `documents initializeUpload returned ${String(resp.status)}`, resp.status);
-    if (resp.status >= 500) throw new ProviderError('http-status', `documents initializeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
+    if (resp.status >= 500) {
+      // The provider may have allocated an upload resource before returning
+      // a server error. Surface an ambiguous outcome; callers must not
+      // blindly repeat initialization.
+      throw new ProviderError('http-status', `documents initializeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
+    }
+    if (resp.status >= 400) {
+      throw new ProviderError('write-rejected', `documents initializeUpload returned ${String(resp.status)}`, resp.status);
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new ProviderError('http-status', `documents initializeUpload returned unexpected status ${String(resp.status)}`, resp.status);
+    }
     let body: { value?: { uploadUrl?: unknown; document?: unknown } };
     try { body = await resp.json() as { value?: { uploadUrl?: unknown; document?: unknown } }; } catch { throw new ProviderError('invalid-response', 'documents initializeUpload returned non-JSON'); }
     const uploadUrl = body.value?.uploadUrl;
