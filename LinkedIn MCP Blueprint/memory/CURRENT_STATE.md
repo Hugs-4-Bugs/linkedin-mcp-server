@@ -4,7 +4,7 @@
 
 **Latest fully verified code commit:** `develop` commit `ef8f6218bc648a1fe13f6594f08b8e1a42190052`.
 **Latest full CI evidence:** [GitHub Actions #47598533064](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47598533064) passed on that exact commit: 76 test files / 803 tests, typecheck, lint, build, shell syntax, Docker Compose validation, encrypted PostgreSQL backup/restore smoke, dependency audit and secret scan.
-**Current develop HEAD:** `23d1c1b3c64a997f7d19c46fe9957a5c9cfd378e`; this adds only the manual-only documentation publishing workflow. Its CI run [#47598819235](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47598819235) is pending at this snapshot.
+**Current develop HEAD:** `23d1c1b3c64a997f7d19c46fe9957a5c9cfd378e`; this adds only the manual-only documentation publishing workflow. Its CI run [#47598819235](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47598819235) passed on that exact HEAD: 76 test files / 803 tests plus all required checks.
 **Merged implementation PRs:** [#110](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/pull/110), [#111](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/pull/111), [#112](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/pull/112), [#113](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/pull/113).
 **Branch policy:** all implementation targets `develop` only. `main` remains at `d5d04c3bcfc0fe48cd1063254fd73501976cbece` and has not been modified.
 
