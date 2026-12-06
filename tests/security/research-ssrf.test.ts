@@ -49,7 +49,7 @@ describe('LinkedIn member-data exclusion (compliance boundary)', () => {
   it('filters LinkedIn-owned domains out of operator-configured research origins', () => {
     const config = researchConfigFromEnv({
       RESEARCH_ENABLED: 'true',
-      RESEARCH_ALLOWED_ORIGINS: 'docs.example.org,linkedin.com,www.linkedin.com,licdn.com,lnkd.in',
+      RESEARCH_ALLOWED_ORIGINS: 'docs.example.org,linkedin.com,www.linkedin.com,linkedin.cn,licdn.com,lnkd.in',
     });
     expect(config.allowedOrigins).toEqual(['docs.example.org']);
   });
@@ -81,6 +81,7 @@ describe('LinkedIn member-data exclusion (compliance boundary)', () => {
       'https://lnkd.in/example',
       'https://dms.licdn.com/member-data',
       'https://sales.linkedin.com/sales/lead/123',
+      'https://www.linkedin.cn/in/example-member',
     ]) {
       const adapter = new PublicWebAdapter({ enabled: true, allowedOrigins: ['*'] });
       await expect(adapter.research({ query: 'company research', url, limit: 1 }))
