@@ -1,21 +1,22 @@
 # Changelog
 
-## [Unreleased — 2026-12-06] — security evidence and upload ambiguity hardening
+## [Unreleased — 2026-12-06] — analytics seam and LinkedIn data compliance hardening
 
 ### Added
-- Add an evidence-backed threat model covering assets, trust boundaries, 17 threat classes, controls, regression evidence and deployment-only residual checks.
-- Enforce the threat-model matrix in a regression test and correct the test's threat identifiers to match the matrix.
-- Replace obsolete blueprint-only project-state documents with the current implementation inventory, phase status, requirements matrix and repository-side closure gates.
-- Add regression coverage for ambiguous 5xx responses during document/video upload initialization.
-- Enforce provider-issued document/video upload URL expiry metadata and stop transfers when signed URLs expire; never expose the signed URLs to clients.
+- Add an evidence-backed 18-threat security model and enforce the complete matrix in CI.
+- Add a typed, fail-closed LinkedIn analytics provider seam and surface its required product/scopes through the analytics status tool; no live provider is enabled without verified approval.
+- Block LinkedIn-owned domains from the public research fetcher, including operator-configured allowlists.
+- Restrict prospect records to independently sourced company-level data; reject LinkedIn-owned source URLs, LinkedIn source labels, member profile URLs and person URNs in prospect notes, drafts and outcomes.
+- Add regression tests for analytics provider refusal, LinkedIn research-domain blocking and outreach member-data exclusion.
 
 ### Fixed
-- Classify document/video upload initialization server errors as ambiguous outcomes, with explicit no-blind-retry semantics; remove unreachable document-provider status handling.
+- Preserve the policy boundary between independent company research and prohibited LinkedIn member-data sales/recruiting prospecting.
+- Keep all automated LinkedIn messaging unavailable; outreach drafts remain manual handoff only.
 
 ### Verification boundary
-- The prior `develop` baseline passed CI run #457 (73 test files / 772 tests, typecheck, lint, build, PostgreSQL encrypted backup/restore, audit and secret scan). This changelog entry describes the current code-closure branch; its exact-head CI must pass before merge.
-- No live LinkedIn, ChatGPT Web, Claude Web, public HTTPS or independent penetration-test acceptance is implied.
- 
+- The preceding code-closure PR #111 passed GitHub Actions run [#47596828825](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47596828825): 74 test files / 789 tests, typecheck, lint, build, encrypted PostgreSQL backup/restore, dependency audit and secret scan.
+- This analytics/compliance branch still requires exact-head CI before merge. No live LinkedIn analytics approval, real client onboarding, deployment, penetration test or certification is implied.
+
 ## [Unreleased — 2026-12-05] — remote ChatGPT and Claude connector interoperability
 
 ### Added
