@@ -150,6 +150,8 @@ export async function uploadMediaTool(
   ctx: ToolContext,
   input: UploadMediaInput,
 ): Promise<ToolResult> {
+  const confirmed: unknown = input.confirm;
+  if (confirmed !== true) return fail('confirm=true is required before uploading an image asset to LinkedIn.', 'confirmation-required');
   const gate = mediaGate(ctx);
   if (gate !== undefined || ctx.mediaProvider === undefined) return gate ?? fail('Media provider missing.', 'not-available');
   const provider = ctx.mediaProvider;
