@@ -1,6 +1,6 @@
 # Current State — evidence-backed repository snapshot
 
-**Project status:** repository-side implementation and automated hardening are substantially complete. The project is ready to move from coding into controlled local/owner acceptance after the current `develop` CI run completes. It is not production-released.
+**Project status:** repository-side implementation and automated hardening are substantially complete. The project is ready to move from coding into controlled local/owner acceptance; the current `develop` CI run has passed. It is not production-released.
 
 **Latest fully verified code commit:** `develop` commit `ef8f6218bc648a1fe13f6594f08b8e1a42190052`.
 **Latest full CI evidence:** [GitHub Actions #47598533064](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47598533064) passed on that exact commit: 76 test files / 803 tests, typecheck, lint, build, shell syntax, Docker Compose validation, encrypted PostgreSQL backup/restore smoke, dependency audit and secret scan.
