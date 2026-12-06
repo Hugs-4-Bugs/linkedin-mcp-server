@@ -21,11 +21,11 @@ export const VideoUploadInputSchema = z.object({
 }).strict();
 
 export interface VideoUploadInstruction { uploadUrl: string; firstByte: number; lastByte: number; }
-export interface VideoUploadInit { videoUrn: string; uploadToken: string; instructions: VideoUploadInstruction[]; }
+export interface VideoUploadInit { videoUrn: string; uploadToken: string; uploadUrlsExpireAt: number; instructions: VideoUploadInstruction[]; }
 export type VideoStatus = 'WAITING_UPLOAD' | 'PROCESSING' | 'AVAILABLE' | 'PROCESSING_FAILED' | 'UNAVAILABLE';
 
 export class LinkedInRealVideosProvider {
-  constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000) {}
+  constructor(private readonly fetchImpl: typeof fetch = globalThis.fetch, private readonly timeoutMs = 30_000, private readonly now: () => number = () => Date.now()) {}
 
   private async request(url: string, init: RequestInit, label: string, timeoutMs = this.timeoutMs): Promise<Response> {
     const controller = new AbortController();
@@ -44,29 +44,43 @@ export class LinkedInRealVideosProvider {
       headers: { authorization: `Bearer ${input.accessToken}`, 'x-restli-protocol-version': '2.0.0', 'linkedin-version': LINKEDIN_API_VERSION, 'content-type': 'application/json' },
       body: JSON.stringify({ initializeUploadRequest: { owner: `urn:li:person:${input.memberSub}`, fileSizeBytes: input.sizeBytes, uploadCaptions: false, uploadThumbnail: false } }),
     }, 'videos initializeUpload');
-    if (resp.status < 200 || resp.status >= 300) throw new ProviderError(resp.status >= 400 && resp.status < 500 ? 'write-rejected' : 'http-status', `videos initializeUpload returned ${String(resp.status)}`, resp.status);
-    let body: { value?: { video?: unknown; uploadToken?: unknown; uploadInstructions?: unknown } };
+    if (resp.status >= 500) {
+      // The provider may have allocated the video/upload session before
+      // returning a server error. Treat the result as ambiguous.
+      throw new ProviderError('http-status', `videos initializeUpload returned ${String(resp.status)} (outcome unknown)`, resp.status);
+    }
+    if (resp.status >= 400) {
+      throw new ProviderError('write-rejected', `videos initializeUpload returned ${String(resp.status)}`, resp.status);
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw new ProviderError('http-status', `videos initializeUpload returned unexpected status ${String(resp.status)}`, resp.status);
+    }
+    let body: { value?: { video?: unknown; uploadToken?: unknown; uploadUrlsExpireAt?: unknown; uploadInstructions?: unknown } };
     try { body = await resp.json() as typeof body; } catch { throw new ProviderError('invalid-response', 'videos initializeUpload returned non-JSON'); }
     const value = body.value;
-    if (typeof value?.video !== 'string' || !VIDEO_URN_PATTERN.test(value.video) || typeof value.uploadToken !== 'string' || !Array.isArray(value.uploadInstructions) || value.uploadInstructions.length === 0 || value.uploadInstructions.length > 3) {
+    if (typeof value?.video !== 'string' || value.video.length > 256 || !VIDEO_URN_PATTERN.test(value.video) || typeof value.uploadToken !== 'string' || value.uploadToken.length > 4096 || typeof value.uploadUrlsExpireAt !== 'number' || !Number.isSafeInteger(value.uploadUrlsExpireAt) || !Array.isArray(value.uploadInstructions) || value.uploadInstructions.length === 0 || value.uploadInstructions.length > 3) {
       throw new ProviderError('invalid-response', 'videos initializeUpload returned invalid multipart instructions');
+    }
+    if (value.uploadUrlsExpireAt <= this.now()) {
+      throw new ProviderError('upload-expired', 'videos upload instructions are already expired');
     }
     const instructions: VideoUploadInstruction[] = [];
     for (const raw of value.uploadInstructions) {
       if (typeof raw !== 'object' || raw === null) throw new ProviderError('invalid-response', 'invalid video upload part');
       const part = raw as { uploadUrl?: unknown; firstByte?: unknown; lastByte?: unknown };
-      if (typeof part.uploadUrl !== 'string' || !validateUploadUrl(part.uploadUrl).allowed || !Number.isSafeInteger(part.firstByte) || !Number.isSafeInteger(part.lastByte)) {
+      if (typeof part.uploadUrl !== 'string' || part.uploadUrl.length > 8192 || !validateUploadUrl(part.uploadUrl).allowed || !Number.isSafeInteger(part.firstByte) || !Number.isSafeInteger(part.lastByte)) {
         throw new ProviderError('invalid-response', 'video upload part failed URL/range validation');
       }
       instructions.push({ uploadUrl: part.uploadUrl, firstByte: part.firstByte as number, lastByte: part.lastByte as number });
     }
-    return { videoUrn: value.video, uploadToken: value.uploadToken, instructions };
+    return { videoUrn: value.video, uploadToken: value.uploadToken, uploadUrlsExpireAt: value.uploadUrlsExpireAt, instructions };
   }
 
-  async uploadParts(input: { instructions: VideoUploadInstruction[]; data: Uint8Array }): Promise<string[]> {
+  async uploadParts(input: { instructions: VideoUploadInstruction[]; data: Uint8Array; uploadUrlsExpireAt: number }): Promise<string[]> {
     let expectedByte = 0;
     const partIds: string[] = [];
     for (const part of input.instructions) {
+      if (!Number.isSafeInteger(input.uploadUrlsExpireAt) || input.uploadUrlsExpireAt <= this.now()) throw new ProviderError('upload-expired', 'video upload URL expired before all parts were transferred');
       if (part.firstByte !== expectedByte || part.lastByte < part.firstByte || part.lastByte >= input.data.byteLength || part.lastByte - part.firstByte + 1 > VIDEO_PART_BYTES) {
         throw new ProviderError('invalid-response', 'video upload byte ranges are not contiguous or exceed the part limit');
       }

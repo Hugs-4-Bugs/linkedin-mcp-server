@@ -101,7 +101,8 @@ export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof
   } catch { return fail('Invalid base64 document payload.', 'validation'); }
   try {
     const init = await provider.initialize({ accessToken: tokens.accessToken, memberSub: tokens.memberSub, mimeType: input.mimeType });
-    await provider.transfer({ accessToken: tokens.accessToken, uploadUrl: init.uploadUrl, data: new Uint8Array(data), mimeType: input.mimeType });
+    if (init.uploadUrlExpiresAt <= ctx.now()) return fail('LinkedIn document upload URL expired before transfer; request a new upload.', 'upload-expired');
+    await provider.transfer({ accessToken: tokens.accessToken, uploadUrl: init.uploadUrl, uploadUrlExpiresAt: init.uploadUrlExpiresAt, data: new Uint8Array(data), mimeType: input.mimeType });
     const readiness = await waitForReady(provider, tokens.accessToken, init.documentUrn);
     if (readiness.status !== 'AVAILABLE') return fail(`LinkedIn document is not ready (status: ${readiness.status}).`, readiness.timedOut ? 'readiness-timeout' : 'document-not-ready');
     return ok({ uploaded: true, documentUrn: init.documentUrn, title: input.title, status: 'AVAILABLE' });

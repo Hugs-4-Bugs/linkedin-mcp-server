@@ -45,6 +45,15 @@ afterAll(async () => {
 });
 
 describe('durable scheduling store', () => {
+  it('creates the partial due-queue index on SQLite as well', async () => {
+    const indexes = await exec.query({
+      sql: "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'idx_scheduled_posts_due'",
+      params: [],
+    });
+    expect(indexes).toHaveLength(1);
+    expect(String(indexes[0]?.sql)).toMatch(/WHERE\s+status\s*=\s*'scheduled'/i);
+  });
+
   it('inserts a scheduled row that survives a fresh executor on the same file (restart)', async () => {
     await store.insert({ tenantId: 't1', postText: 'restart survives', runAtMs: Date.now() + 60_000 });
     // Simulated restart: a NEW executor instance over the same DB file.
@@ -85,6 +94,23 @@ describe('durable scheduling store', () => {
     const rows = await store.list('t3');
     expect(rows[0]?.status).toBe('scheduled'); // attempts(1) < max(3): requeued
     expect(rows[0]?.lastError).toContain('interrupted');
+  });
+
+  it('retry backoff uses the scheduler-injected clock, not wall-clock time', async () => {
+    const injectedNow = Date.now() + 120_000;
+    const retryStore = new SqlScheduledPostStore(exec, { maxAttempts: 3, retryBackoffMs: 5_000 });
+    const row = await retryStore.insert({
+      tenantId: 'clock-tenant',
+      postText: 'deterministic retry clock',
+      runAtMs: Date.now() - 1_000,
+    });
+    const claim = await retryStore.claimDue(Date.now(), 'clock-tenant');
+    if (!claim.post) throw new Error('expected claim');
+    expect(await retryStore.beginPublication(row.id, claim.post.leaseGeneration)).toBe(true);
+    await retryStore.markFailed(row.id, 'temporary infrastructure failure', true, injectedNow, claim.post.leaseGeneration);
+    const stored = await retryStore.list('clock-tenant');
+    expect(stored[0]?.status).toBe('scheduled');
+    expect(stored[0]?.runAt).toBe(new Date(injectedNow + 5_000).toISOString());
   });
 
   it('bounded retries: a row gets maxAttempts REAL executions; recovery path fails rows already at budget (issue #29 off-by-one fix)', async () => {
@@ -151,6 +177,31 @@ describe('durable scheduling store', () => {
     expect(other.length).toBe(0);
     const mine = await store.list('t6');
     expect(mine.length).toBe(1);
+  });
+});
+
+describe('schedule timezone and DST boundaries', () => {
+  const base = { id: 'scheduled-id', text: 'DST-safe post', confirm: true };
+
+  it('rejects wall-clock timestamps without an explicit UTC offset', () => {
+    expect(UpdateScheduledPostInputSchema.safeParse({
+      ...base,
+      runAtIso: '2026-11-01T01:30:00',
+    }).success).toBe(false);
+  });
+
+  it('distinguishes the repeated fall-back wall time by its explicit offsets', () => {
+    const daylight = UpdateScheduledPostInputSchema.parse({
+      ...base,
+      runAtIso: '2026-11-01T01:30:00-04:00',
+    });
+    const standard = UpdateScheduledPostInputSchema.parse({
+      ...base,
+      runAtIso: '2026-11-01T01:30:00-05:00',
+    });
+    expect(Date.parse(standard.runAtIso) - Date.parse(daylight.runAtIso)).toBe(60 * 60 * 1000);
+    expect(new Date(Date.parse(daylight.runAtIso)).toISOString()).toBe('2026-11-01T05:30:00.000Z');
+    expect(new Date(Date.parse(standard.runAtIso)).toISOString()).toBe('2026-11-01T06:30:00.000Z');
   });
 });
 

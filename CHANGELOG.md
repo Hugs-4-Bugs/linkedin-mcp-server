@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased — 2026-12-06] — security evidence and upload ambiguity hardening
+
+### Added
+- Add an evidence-backed threat model covering assets, trust boundaries, 17 threat classes, controls, regression evidence and deployment-only residual checks.
+- Enforce the threat-model matrix in a regression test and correct the test's threat identifiers to match the matrix.
+- Replace obsolete blueprint-only project-state documents with the current implementation inventory, phase status, requirements matrix and repository-side closure gates.
+- Add regression coverage for ambiguous 5xx responses during document/video upload initialization.
+- Enforce provider-issued document/video upload URL expiry metadata and stop transfers when signed URLs expire; never expose the signed URLs to clients.
+
+### Fixed
+- Classify document/video upload initialization server errors as ambiguous outcomes, with explicit no-blind-retry semantics; remove unreachable document-provider status handling.
+
+### Verification boundary
+- The prior `develop` baseline passed CI run #457 (73 test files / 772 tests, typecheck, lint, build, PostgreSQL encrypted backup/restore, audit and secret scan). This changelog entry describes the current code-closure branch; its exact-head CI must pass before merge.
+- No live LinkedIn, ChatGPT Web, Claude Web, public HTTPS or independent penetration-test acceptance is implied.
+ 
 ## [Unreleased — 2026-12-05] — remote ChatGPT and Claude connector interoperability
 
 ### Added

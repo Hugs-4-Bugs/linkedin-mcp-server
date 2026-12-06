@@ -2,16 +2,25 @@ import { describe, expect, it, vi } from 'vitest';
 import { LinkedInRealDocumentsProvider } from '../../src/auth/linkedin/realDocumentsProvider.js';
 
 describe('LinkedIn Documents API provider safety', () => {
+  it('classifies initializeUpload 5xx as ambiguous and does not retry', async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 503 })));
+    const provider = new LinkedInRealDocumentsProvider(fetcher);
+    await expect(provider.initialize({ accessToken: 'secret', memberSub: 'member-1', mimeType: 'application/pdf' }))
+      .rejects.toMatchObject({ code: 'http-status', status: 503 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('initializes with owner derived from authenticated member identity and refuses redirects', async () => {
     const fetcher = vi.fn((_url: string | URL, init: RequestInit) => {
       expect(init.redirect).toBe('error');
       return Promise.resolve(new Response(JSON.stringify({
-        value: { uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed', document: 'urn:li:document:abc_123' },
+        value: { uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed', document: 'urn:li:document:abc_123', uploadUrlExpiresAt: Date.now() + 60_000 },
       }), { status: 200 }));
     });
     const provider = new LinkedInRealDocumentsProvider(fetcher);
     const result = await provider.initialize({ accessToken: 'secret', memberSub: 'member-1', mimeType: 'application/pdf' });
     expect(result.documentUrn).toBe('urn:li:document:abc_123');
+    expect(result.uploadUrlExpiresAt).toBeGreaterThan(Date.now());
     const call = fetcher.mock.calls[0];
     expect(call?.[1]?.redirect).toBe('error');
     expect(call?.[1]?.body).toEqual(JSON.stringify({ initializeUploadRequest: { owner: 'urn:li:person:member-1' } }));
@@ -27,17 +36,44 @@ describe('LinkedIn Documents API provider safety', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects a provider response with an expired upload URL before transfer', async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(JSON.stringify({
+      value: {
+        uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed',
+        document: 'urn:li:document:abc_123',
+        uploadUrlExpiresAt: Date.now() - 1,
+      },
+    }), { status: 200 })));
+    const provider = new LinkedInRealDocumentsProvider(fetcher);
+    await expect(provider.initialize({ accessToken: 'secret', memberSub: 'member-1', mimeType: 'application/pdf' }))
+      .rejects.toMatchObject({ code: 'upload-expired' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses an expired signed URL before sending document bytes', async () => {
+    const fetcher = vi.fn();
+    const provider = new LinkedInRealDocumentsProvider(fetcher);
+    await expect(provider.transfer({
+      accessToken: 'secret',
+      uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed',
+      uploadUrlExpiresAt: Date.now() - 1,
+      data: new Uint8Array([1]),
+      mimeType: 'application/pdf',
+    })).rejects.toMatchObject({ code: 'upload-expired' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it('rejects foreign upload URLs before network access', async () => {
     const fetcher = vi.fn();
     const provider = new LinkedInRealDocumentsProvider(fetcher);
-    await expect(provider.transfer({ accessToken: 'secret', uploadUrl: 'https://attacker.example/x', data: new Uint8Array([1]), mimeType: 'application/pdf' })).rejects.toThrow(/policy/);
+    await expect(provider.transfer({ accessToken: 'secret', uploadUrl: 'https://attacker.example/x', uploadUrlExpiresAt: Date.now() + 60_000, data: new Uint8Array([1]), mimeType: 'application/pdf' })).rejects.toThrow(/policy/);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('never follows redirects for binary transfer', async () => {
     const fetcher = vi.fn(() => Promise.resolve(new Response(null, { status: 302, headers: { location: 'https://attacker.example' } })));
     const provider = new LinkedInRealDocumentsProvider(fetcher);
-    await expect(provider.transfer({ accessToken: 'secret', uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed', data: new Uint8Array([1]), mimeType: 'application/pdf' })).rejects.toThrow();
+    await expect(provider.transfer({ accessToken: 'secret', uploadUrl: 'https://dms-uploads.linkedin.com/upload/signed', uploadUrlExpiresAt: Date.now() + 60_000, data: new Uint8Array([1]), mimeType: 'application/pdf' })).rejects.toThrow();
     const call = fetcher.mock.calls[0];
     expect(call?.[0]).toBe('https://dms-uploads.linkedin.com/upload/signed');
     expect(call?.[1]?.redirect).toBe('error');

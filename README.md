@@ -59,6 +59,10 @@ A security-first, TypeScript Model Context Protocol (MCP) server that connects a
 | MCP OAuth (remote clients) | OAuth 2.1 authorization server for remote MCP clients (RFC 8414/9728 discovery, RFC 7591 dynamic client registration, authorization code + PKCE S256, `mcp` + `offline_access` scopes, refresh-token rotation with family revocation, RFC 7009 revocation, `WWW-Authenticate` on 401); ChatGPT and Claude remote OAuth contracts tested in CI; live client-account validation remains owner-side |
 | Client targets | ChatGPT Web custom MCP app/plugin and Claude Web custom remote MCP connector (DCR path); Claude Desktop/local stdio remains a separate option. Client plan, workspace permissions and live compatibility vary; see the client integration guides |
 
+## AI client integrations
+
+One remote MCP service and one shared tenant-aware tool catalog serve ChatGPT Web through a custom MCP app/plugin, Claude Web through a custom remote MCP connector, and Claude Desktop through remote MCP or local stdio. AI-client OAuth is separate from the user's LinkedIn OAuth connection. See the [multi-client onboarding guide](LinkedIn%20MCP%20Blueprint/05_INTEGRATIONS/MULTI_CLIENT_ONBOARDING.md) for setup, identity boundaries and live acceptance criteria.
+
 ## Architecture
 
 The initial architecture is a modular monolith. Both transports share the server factory and tool catalog; tool logic is not duplicated between transport implementations.
@@ -233,7 +237,7 @@ Security is designed around least privilege, explicit write confirmation and ten
 - **Logging:** bounded, structured, redacted; sensitive payloads and LinkedIn content are not intended for logs.
 - **Audit:** actions and security outcomes are recorded without unnecessary data payloads.
 
-Review [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md) and [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) for vulnerability reporting and data-retention details. Never submit credentials or live member data in issues, PRs or test fixtures.
+Review the [security threat model and control evidence](03_SECURITY/THREAT_MODEL.md), [security policy](03_SECURITY/SECURITY_POLICY.md) and [data privacy policy](03_SECURITY/DATA_PRIVACY.md) for threat coverage, vulnerability reporting and data-retention details. The threat model distinguishes code/CI evidence from deployment checks and external certification. Never submit credentials or live member data in issues, PRs or test fixtures.
 
 ## Storage and tenancy
 
