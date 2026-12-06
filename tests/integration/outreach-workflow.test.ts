@@ -78,7 +78,7 @@ describe('prospect outreach workflow', () => {
     await expect(store.updateProspect('tenant-a', 'user-a', row.prospect.id, {
       stage: 'qualified',
       qualificationScore: 70,
-      notes: 'Copied from https://www.linkedin.com/in/member-profile',
+      notes: 'Copied from linkedin.com/in/member-profile',
       nextFollowUpAt: null,
     }, NOW)).rejects.toMatchObject({ code: 'invalid-input' });
     await expect(store.createDraft({
