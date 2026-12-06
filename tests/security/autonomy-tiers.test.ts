@@ -44,7 +44,7 @@ describe('autonomy tier model (step 14)', () => {
     }
   });
 
-  it('tier definitions are coherent (C/D gated, A/B free)', () => {
+  it('tier definitions are coherent (C/D/E gated, A/B free)', () => {
     expect(TIERS.A.requiresConfirmation).toBe(false);
     expect(TIERS.B.requiresConfirmation).toBe(false);
     expect(TIERS.C.requiresConfirmation).toBe(true);
@@ -53,6 +53,10 @@ describe('autonomy tier model (step 14)', () => {
     expect(TIERS.C.durableExecutionRequired).toBe(true);
     expect(TIERS.A.sideEffects).toBe('none');
     expect(TIERS.D.sideEffects).toBe('third-party');
+    expect(TIERS.E.requiresConfirmation).toBe(true);
+    expect(TIERS.E.sideEffects).toBe('self-account');
+    expect(TIERS.E.durableExecutionRequired).toBe(false);
+    expect(TIERS.E.perActionConfirmation).toBe(true);
   });
 
   it('tier C tools refuse without confirm; allow with confirm', () => {
@@ -61,6 +65,13 @@ describe('autonomy tier model (step 14)', () => {
     expect(no.tier).toBe('C');
     const yes = classify('linkedin_publish_post', { confirm: true });
     expect(yes.allowed).toBe(true);
+  });
+
+  it('tier E asset uploads require confirmation but not the scheduled-post durable queue', () => {
+    expect(classify('linkedin_upload_media', { confirm: false }).allowed).toBe(false);
+    expect(classify('linkedin_upload_media', { confirm: true, durable: false }).allowed).toBe(true);
+    expect(classify('linkedin_upload_video', { confirm: true, durable: false }).allowed).toBe(true);
+    expect(classify('linkedin_upload_document', { confirm: true, durable: false }).allowed).toBe(true);
   });
 
   it('tier C scheduling refuses non-durable execution', () => {
@@ -101,7 +112,7 @@ describe('autonomy tier model (step 14)', () => {
 });
 
 describe('tier model matches actual tool schema confirmation structure', () => {
-  it('tools whose schema has a confirm literal are exactly the tier-C set', async () => {
+  it('tools whose schema has a confirm literal are exactly the tier-C or tier-E set', async () => {
     const server = createMcpServer(buildRuntime(parseConfig({ ENVIRONMENT: 'local' })));
     const [ct, st] = InMemoryTransport.createLinkedPair();
     await server.connect(st);
@@ -119,12 +130,12 @@ describe('tier model matches actual tool schema confirmation structure', () => {
       .sort();
     // linkedin_connect is tier C but its human gate is the OAuth consent
     // screen itself (the human completes it interactively), not a schema
-    // literal — so the literal set is tier-C minus connect.
-    const tierC = Object.entries(TOOL_TIERS)
-      .filter(([, tier]) => tier === 'C')
+    // literal — so the literal set is tier-C/tier-E minus connect.
+    const confirmedTiers = Object.entries(TOOL_TIERS)
+      .filter(([, tier]) => tier === 'C' || tier === 'E')
       .map(([name]) => name)
       .filter((n) => n !== 'linkedin_connect')
       .sort();
-    expect(confirmTools).toEqual(tierC);
+    expect(confirmTools).toEqual(confirmedTiers);
   });
 });
