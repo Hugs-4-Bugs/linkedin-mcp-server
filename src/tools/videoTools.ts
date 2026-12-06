@@ -62,7 +62,8 @@ async function waitForReady(provider: NonNullable<ToolContext['videosProvider']>
 }
 
 export async function uploadVideoTool(ctx: ToolContext, input: z.infer<typeof VideoUploadInputSchema>): Promise<ToolResult> {
-  if (input.confirm !== true) return fail('confirm=true is required before uploading a video asset to LinkedIn.', 'confirmation-required');
+  const confirmed: unknown = input.confirm;
+  if (confirmed !== true) return fail('confirm=true is required before uploading a video asset to LinkedIn.', 'confirmation-required');
   const gate = videoGate(ctx);
   if (gate !== undefined) return gate;
   const provider = ctx.videosProvider;
