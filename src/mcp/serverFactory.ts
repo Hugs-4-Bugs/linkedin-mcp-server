@@ -43,6 +43,7 @@ import {
   outreachRecordOutcomeTool, outreachEventsTool,
 } from '../tools/outreachTools.js';
 import { SqlAnalyticsStore } from '../analytics/analyticsStore.js';
+import { buildLinkedInAnalyticsProvider } from '../analytics/analyticsProvider.js';
 import { SqlMessagingDraftStore } from '../messaging/messagingDraftStore.js';
 import { buildMessagingRegistry } from '../messaging/messagingProvider.js';
 import { messagingStatusTool, messagingDraftSaveTool, messagingDraftListTool, messagingDraftGetTool,
@@ -225,6 +226,8 @@ export interface AppRuntime {
   messagingDrafts?: import('../messaging/messagingDraftStore.js').SqlMessagingDraftStore | undefined;
   /** Batch 5 (issue #43): analytics metric store. */
   metrics?: import('../analytics/analyticsStore.js').SqlAnalyticsStore | undefined;
+  /** Issue #69: approval-gated LinkedIn analytics provider seam. */
+  analyticsProvider?: import('../analytics/analyticsProvider.js').LinkedInAnalyticsProvider | undefined;
   /**
    * ChatGPT Cloud connector (issues #52/#10): OAuth 2.1 authorization
    * server state for remote MCP clients. Present only when MCP_OAUTH_ISSUER
@@ -294,6 +297,7 @@ export function buildRuntime(config: AppConfig): AppRuntime {
     messaging: buildMessagingRegistry(),
     messagingDrafts: undefined,
     metrics: undefined,
+    analyticsProvider: buildLinkedInAnalyticsProvider(),
     async close(): Promise<void> {
       /* in-memory runtime: nothing to close */
     },
@@ -440,6 +444,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
   const messaging = buildMessagingRegistry();
   const messagingDrafts = new SqlMessagingDraftStore(exec);
   const metrics = new SqlAnalyticsStore(exec);
+  const analyticsProvider = buildLinkedInAnalyticsProvider();
   // ChatGPT Cloud connector (issues #52/#10): the OAuth 2.1 authorization
   // server state store exists only when the deployment is remote-reachable
   // (MCP_OAUTH_ISSUER set) — fail-closed otherwise, no guessed issuer.
@@ -553,6 +558,7 @@ export async function buildPersistentRuntime(config: AppConfig): Promise<AppRunt
     messaging,
     messagingDrafts,
     metrics,
+    analyticsProvider,
     mcpOAuth,
     async close(): Promise<void> {
       runtimeClosing = true;
@@ -591,6 +597,7 @@ function toolContext(runtime: AppRuntime): ToolContext {
     messaging: runtime.messaging,
     messagingDrafts: runtime.messagingDrafts,
     metrics: runtime.metrics,
+    analyticsProvider: runtime.analyticsProvider,
     now: () => Date.now(),
     // Audit sink (M7 #12/#16): tool name + outcome only — never payloads.
     // SQL-backed in remote mode; absent in local stdio (no authStore).
