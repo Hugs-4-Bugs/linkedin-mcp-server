@@ -2,7 +2,7 @@
 
 **Latest fully verified code baseline:** `develop` commit `ef8f6218bc648a1fe13f6594f08b8e1a42190052`.
 **CI evidence:** [GitHub Actions run #47598533064](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47598533064) — 76 test files / 803 tests passed; typecheck, lint, build, shell syntax, Compose validation, encrypted PostgreSQL backup/restore, dependency audit and secret scan passed.
-**Current develop HEAD:** `23d1c1b3c64a997f7d19c46fe9957a5c9cfd378e` adds only manual-only documentation publishing; exact-head CI #47598819235 is pending.
+**Current develop HEAD:** `23d1c1b3c64a997f7d19c46fe9957a5c9cfd378e` adds only manual-only documentation publishing; exact-head CI #47598819235 passed 76 test files / 803 tests plus all required checks.
 **Status vocabulary:** `IMPLEMENTED + CI VERIFIED` means repository tests passed; it does not mean live third-party acceptance.
 
 | # | Requirement | Implementation | Automated evidence | Status / remaining gap |
