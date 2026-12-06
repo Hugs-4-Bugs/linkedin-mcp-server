@@ -44,6 +44,8 @@ Investigation date: 2026-11-29. All evidence is from LinkedIn's OFFICIAL documen
 - **Messaging**: truthful capability/status responses + a clean provider seam (interfaces + config-gated factory stub that reports not-configured). Drafts (compose + review, user-owned) are supported locally — consistent with the existing drafts subsystem. NO fake sending tools, NO inbox simulation.
 - **Analytics**: user-supplied metric records with full provenance (source, imported-at, data-origin: user-supplied), plus derived/view-computed metrics clearly labeled as calculated (not actual). A typed `LinkedInAnalyticsProvider` seam and fail-closed unavailable provider are wired into runtime/status; no live fetch implementation or approved product is claimed.
 
+- **Report scheduling boundary**: `linkedin_metric_summary` is an on-demand report tool over imported metrics. ChatGPT/Claude clients may schedule repeated invocations using their own automation. The MCP server does not create recurring report subscriptions or push notifications because it has no outbound notification transport; live report delivery is not claimed.
+
 ## 6. Owner-side blockers (stated explicitly, per issue #43)
 
 - No LinkedIn app with an approved Community Management API product (either tier) exists for this project; even Development tier requires the vetted application form (https://learn.microsoft.com/en-us/linkedin/marketing/community-management/community-management-app-review?view=li-lms-2026-10).
