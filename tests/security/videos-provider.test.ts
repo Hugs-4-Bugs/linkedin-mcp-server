@@ -20,6 +20,7 @@ describe('LinkedIn Videos API multipart provider', () => {
         value: {
           video: 'urn:li:video:abc_123',
           uploadToken: 'opaque-token',
+          uploadUrlsExpireAt: Date.now() + 60_000,
           uploadInstructions: [{ uploadUrl: 'https://www.linkedin.com/dms-uploads/video/part', firstByte: 0, lastByte: 99_999 }],
         },
       }), { status: 200 }));
@@ -28,6 +29,39 @@ describe('LinkedIn Videos API multipart provider', () => {
     const result = await provider.initialize({ accessToken: 'secret', memberSub: 'member-1', sizeBytes: 100_000 });
     expect(result.videoUrn).toBe('urn:li:video:abc_123');
     expect(result.instructions).toHaveLength(1);
+  });
+
+  it('rejects an already-expired initializeUpload response', async () => {
+    const fetcher = vi.fn(() => Promise.resolve(new Response(JSON.stringify({
+      value: {
+        video: 'urn:li:video:abc_123',
+        uploadToken: 'opaque-token',
+        uploadUrlsExpireAt: Date.now() - 1,
+        uploadInstructions: [{ uploadUrl: 'https://www.linkedin.com/dms-uploads/video/part', firstByte: 0, lastByte: 99_999 }],
+      },
+    }), { status: 200 })));
+    const provider = new LinkedInRealVideosProvider(fetcher);
+    await expect(provider.initialize({ accessToken: 'secret', memberSub: 'member-1', sizeBytes: 100_000 }))
+      .rejects.toMatchObject({ code: 'upload-expired' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops multipart transfer if signed URLs expire between parts', async () => {
+    let now = 1_000;
+    const fetcher = vi.fn(() => {
+      now = 2_000;
+      return Promise.resolve(new Response(null, { status: 200, headers: { etag: '"part-1"' } }));
+    });
+    const provider = new LinkedInRealVideosProvider(fetcher, 30_000, () => now);
+    await expect(provider.uploadParts({
+      instructions: [
+        { uploadUrl: 'https://www.linkedin.com/dms-uploads/video/part-1', firstByte: 0, lastByte: 3 },
+        { uploadUrl: 'https://www.linkedin.com/dms-uploads/video/part-2', firstByte: 4, lastByte: 7 },
+      ],
+      data: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+      uploadUrlsExpireAt: 1_500,
+    })).rejects.toMatchObject({ code: 'upload-expired' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('honors a shorter readiness-status timeout instead of using the provider default', async () => {
@@ -46,6 +80,7 @@ describe('LinkedIn Videos API multipart provider', () => {
     const ids = await provider.uploadParts({
       instructions: [{ uploadUrl: 'https://www.linkedin.com/dms-uploads/video/part', firstByte: 0, lastByte: 3 }],
       data: new Uint8Array([1, 2, 3, 4]),
+      uploadUrlsExpireAt: Date.now() + 60_000,
     });
     expect(ids).toEqual(['part-1']);
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -59,10 +94,12 @@ describe('LinkedIn Videos API multipart provider', () => {
     await expect(provider.uploadParts({
       instructions: [{ uploadUrl: 'https://attacker.example/part', firstByte: 0, lastByte: 3 }],
       data: new Uint8Array([1, 2, 3, 4]),
+      uploadUrlsExpireAt: Date.now() + 60_000,
     })).rejects.toThrow(/URL|range/);
     await expect(provider.uploadParts({
       instructions: [{ uploadUrl: 'https://www.linkedin.com/dms-uploads/video/part', firstByte: 1, lastByte: 3 }],
       data: new Uint8Array([1, 2, 3, 4]),
+      uploadUrlsExpireAt: Date.now() + 60_000,
     })).rejects.toThrow(/byte ranges/);
     expect(fetcher).not.toHaveBeenCalled();
   });
