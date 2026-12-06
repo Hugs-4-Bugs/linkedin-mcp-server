@@ -58,8 +58,11 @@ export class LinkedInRealVideosProvider {
     let body: { value?: { video?: unknown; uploadToken?: unknown; uploadUrlsExpireAt?: unknown; uploadInstructions?: unknown } };
     try { body = await resp.json() as typeof body; } catch { throw new ProviderError('invalid-response', 'videos initializeUpload returned non-JSON'); }
     const value = body.value;
-    if (typeof value?.video !== 'string' || value.video.length > 256 || !VIDEO_URN_PATTERN.test(value.video) || typeof value.uploadToken !== 'string' || value.uploadToken.length > 4096 || typeof value.uploadUrlsExpireAt !== 'number' || !Number.isSafeInteger(value.uploadUrlsExpireAt) || value.uploadUrlsExpireAt <= this.now() || !Array.isArray(value.uploadInstructions) || value.uploadInstructions.length === 0 || value.uploadInstructions.length > 3) {
+    if (typeof value?.video !== 'string' || value.video.length > 256 || !VIDEO_URN_PATTERN.test(value.video) || typeof value.uploadToken !== 'string' || value.uploadToken.length > 4096 || typeof value.uploadUrlsExpireAt !== 'number' || !Number.isSafeInteger(value.uploadUrlsExpireAt) || !Array.isArray(value.uploadInstructions) || value.uploadInstructions.length === 0 || value.uploadInstructions.length > 3) {
       throw new ProviderError('invalid-response', 'videos initializeUpload returned invalid multipart instructions');
+    }
+    if (value.uploadUrlsExpireAt <= this.now()) {
+      throw new ProviderError('upload-expired', 'videos upload instructions are already expired');
     }
     const instructions: VideoUploadInstruction[] = [];
     for (const raw of value.uploadInstructions) {
