@@ -4,7 +4,7 @@
 
 **Latest fully verified code commit:** `ef8f6218bc648a1fe13f6594f08b8e1a42190052`.
 **GitHub Actions:** [#47598533064](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/runs/47598533064) passed 76 test files / 803 tests, typecheck, lint, build, shell syntax, Docker Compose validation, encrypted PostgreSQL backup/restore, dependency audit and secret scan.
-**Current develop HEAD:** `23d1c1b3c64a997f7d19c46fe9957a5c9cfd378e`; docs publishing workflow is manual-only; exact-head CI #47598819235 is pending.
+**Current develop HEAD:** `23d1c1b3c64a997f7d19c46fe9957a5c9cfd378e`; docs publishing is manual-only; exact-head CI #47598819235 passed 76 test files / 803 tests plus all required checks.
 **Merged PRs:** #110 multi-client onboarding; #111 scheduler/PostgreSQL and threat-model hardening; #112 analytics/compliance/media confirmation; #113 manual-only docs publishing.
 **Branch policy:** `develop` only. `main` SHA remains `d5d04c3bcfc0fe48cd1063254fd73501976cbece`.
 
