@@ -26,6 +26,12 @@ import {
 } from './adapterContract.js';
 import { guardedFetchText, type PinnedConnection } from './researchFetcher.js';
 
+/** LinkedIn-owned domains are never research-fetch targets, even if an operator adds them to the allowlist. */
+export function isLinkedInOwnedHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, '');
+  return ['linkedin.com', 'licdn.com', 'lnkd.in'].some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
 /** Owner-configured origin allowlist (env: RESEARCH_ALLOWED_ORIGINS). */
 export interface ResearchAdapterConfig {
   /** Host suffixes the public-web adapter may fetch. */
@@ -46,7 +52,7 @@ export function researchConfigFromEnv(env: NodeJS.ProcessEnv | Record<string, un
   const allowedOrigins = raw
     .split(',')
     .map((s) => s.trim().toLowerCase())
-    .filter((s) => s.length > 0 && s.includes('.'))
+    .filter((s) => s.length > 0 && s.includes('.') && !isLinkedInOwnedHost(s))
     .map((s) => s.replace(/\.$/, ''));
   return { enabled, allowedOrigins };
 }
@@ -123,6 +129,11 @@ export class PublicWebAdapter implements ResearchAdapter {
         'public-web research requires an explicit user-supplied https URL (free-text web search is not offered)',
         'invalid-input',
       );
+    }
+    let targetUrl: URL;
+    try { targetUrl = new URL(target); } catch { throw new ResearchError('research URL must be an absolute HTTPS URL', 'invalid-input'); }
+    if (isLinkedInOwnedHost(targetUrl.hostname)) {
+      throw new ResearchError('LinkedIn-owned pages are not permitted research sources; use independent company-owned or public sources and do not use LinkedIn member data for prospecting.', 'adapter-disabled');
     }
     const fetched = await guardedFetchText(target, {
       allowedHostSuffixes: this.cfg.allowedOrigins,
