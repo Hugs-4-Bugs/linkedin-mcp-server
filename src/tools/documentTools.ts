@@ -77,7 +77,8 @@ async function waitForReady(provider: NonNullable<ToolContext['documentsProvider
 }
 
 export async function uploadDocumentTool(ctx: ToolContext, input: z.infer<typeof DocumentUploadInputSchema>): Promise<ToolResult> {
-  if (input.confirm !== true) return fail('confirm=true is required before uploading a document asset to LinkedIn.', 'confirmation-required');
+  const confirmed: unknown = input.confirm;
+  if (confirmed !== true) return fail('confirm=true is required before uploading a document asset to LinkedIn.', 'confirmation-required');
   const gate = documentGate(ctx);
   if (gate !== undefined) return gate;
   const provider = ctx.documentsProvider;
