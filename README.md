@@ -233,7 +233,7 @@ Security is designed around least privilege, explicit write confirmation and ten
 - **Logging:** bounded, structured, redacted; sensitive payloads and LinkedIn content are not intended for logs.
 - **Audit:** actions and security outcomes are recorded without unnecessary data payloads.
 
-Review [03_SECURITY/SECURITY_POLICY.md](03_SECURITY/SECURITY_POLICY.md) and [03_SECURITY/DATA_PRIVACY.md](03_SECURITY/DATA_PRIVACY.md) for vulnerability reporting and data-retention details. Never submit credentials or live member data in issues, PRs or test fixtures.
+Review the [security threat model and control evidence](03_SECURITY/THREAT_MODEL.md), [security policy](03_SECURITY/SECURITY_POLICY.md) and [data privacy policy](03_SECURITY/DATA_PRIVACY.md) for threat coverage, vulnerability reporting and data-retention details. The threat model distinguishes code/CI evidence from deployment checks and external certification. Never submit credentials or live member data in issues, PRs or test fixtures.
 
 ## Storage and tenancy
 
