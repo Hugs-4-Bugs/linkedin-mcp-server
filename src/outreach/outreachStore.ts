@@ -63,7 +63,7 @@ interface DraftRow {
   status: string; version: number; created_at: string; updated_at: string;
 }
 
-const LINKEDIN_MEMBER_REFERENCE = /(?:urn:li:person:[A-Za-z0-9_-]+|https?:\/\/(?:[a-z0-9-]+\.)*(?:linkedin\.com|licdn\.com|lnkd\.in)(?:[\/:?#]|$))/i;
+const LINKEDIN_MEMBER_REFERENCE = /(?:urn:li:person:[A-Za-z0-9_-]+|(?:https?:\/\/)?(?:[a-z0-9-]+\.)*(?:linkedin\.com|linkedin\.cn|licdn\.com|lnkd\.in)(?:[\/:?#]|$))/i;
 
 function containsLinkedInMemberReference(value: string): boolean {
   return LINKEDIN_MEMBER_REFERENCE.test(value);
