@@ -154,6 +154,31 @@ describe('durable scheduling store', () => {
   });
 });
 
+describe('schedule timezone and DST boundaries', () => {
+  const base = { id: 'scheduled-id', text: 'DST-safe post', confirm: true };
+
+  it('rejects wall-clock timestamps without an explicit UTC offset', () => {
+    expect(UpdateScheduledPostInputSchema.safeParse({
+      ...base,
+      runAtIso: '2026-11-01T01:30:00',
+    }).success).toBe(false);
+  });
+
+  it('distinguishes the repeated fall-back wall time by its explicit offsets', () => {
+    const daylight = UpdateScheduledPostInputSchema.parse({
+      ...base,
+      runAtIso: '2026-11-01T01:30:00-04:00',
+    });
+    const standard = UpdateScheduledPostInputSchema.parse({
+      ...base,
+      runAtIso: '2026-11-01T01:30:00-05:00',
+    });
+    expect(Date.parse(standard.runAtIso) - Date.parse(daylight.runAtIso)).toBe(60 * 60 * 1000);
+    expect(new Date(Date.parse(daylight.runAtIso)).toISOString()).toBe('2026-11-01T05:30:00.000Z');
+    expect(new Date(Date.parse(standard.runAtIso)).toISOString()).toBe('2026-11-01T06:30:00.000Z');
+  });
+});
+
 describe('scheduling MCP tool layer', () => {
   const config = parseConfig({ ENVIRONMENT: 'local' });
   const ctx = {
