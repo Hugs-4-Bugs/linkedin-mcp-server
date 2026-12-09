@@ -3,6 +3,7 @@
 [![CI](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/Hugs-4-Bugs/linkedin-mcp-server/actions)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/License-AGPL--3.0--or--later-blue.svg)](LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-green.svg)](https://nodejs.org/)
+[![M8ven MCP Score](https://m8ven.ai/badge/mcp/hugs-4-bugs-linkedin-mcp-server-vejxt2?v=3095c8f46de03a15519161f7d096476e)](https://m8ven.ai/mcp/hugs-4-bugs-linkedin-mcp-server-vejxt2?s=readme)
 
 A security-first, TypeScript Model Context Protocol (MCP) server that connects an AI client to **official LinkedIn API capabilities** for account connection, profile access, and guarded post publishing. It supports local/self-hosted operation and a separately gated hosted billing mode.
 
